@@ -19,6 +19,11 @@ on:
         description: 'rizin git ref（默认 v0.9.1；上游 file.c 修复后可改 main）'
         required: false
         default: 'v0.9.1'
+      backfill_arm64:
+        description: '把本次编出的 arm64-v8a librz_native.so 回填到仓库 jniLibs 并提交（快速包才会用上新库）'
+        required: false
+        type: boolean
+        default: false
   push:
     paths:
       - '.github/workflows/build-multiabi.yml'
@@ -39,6 +44,9 @@ jobs:
     name: prep-${{ matrix.abi }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
+    # 回填步骤要 push 到 main（只在整个 workflow 手动 dispatch 且勾了 backfill_arm64 时生效）
+    permissions:
+      contents: write
     env:
       # 第三方源码版本集中在这里，便于同时更新 clone 与构建缓存 key（缓存不感知版本会
       # 直接复用旧 libLIEF.a，让升级看起来"成功"其实没生效）。
@@ -320,6 +328,42 @@ jobs:
               sys.exit(1)
           print("ELF 架构校验通过")
           PY
+      # 回填：把本次编出的 librz_native.so 提交回仓库 jniLibs。
+      #
+      # 为什么需要它：arm64-v8a 快速包（build-apk.yml）不跑 cmake，直接用仓库里预编译的
+      # librz_native.so。native 改动如果不回填，快速包就一直跑旧库 —— 调用新符号靠
+      # runCatching 降级，不崩，但一点收益都拿不到。
+      #
+      # 只在手动 dispatch 且勾选 backfill_arm64 时执行：push/tag 触发的构建**不能**自动提交，
+      # 否则「提交 → 触发新一轮构建 → 再提交」会连锁下去。jniLibs 不在本 workflow 的
+      # push.paths 里，所以回填那次 push 不会反过来触发 multiabi（但会触发一次 build-apk，正好验证）。
+      - name: 回填 librz_native.so 到仓库 jniLibs（可选）
+        if: matrix.abi == 'arm64-v8a' && inputs.backfill_arm64 == true
+        run: |
+          set -euo pipefail
+          SRC="build/native-${{ matrix.abi }}/librz_native.so"
+          DST="app/src/main/jniLibs/${{ matrix.abi }}/librz_native.so"
+          [ -s "$SRC" ] || { echo "::error::找不到新编的 $SRC"; exit 1; }
+          cp -f "$SRC" "$DST"
+          ls -l "$DST"
+          if git diff --quiet -- "$DST"; then
+            echo "librz_native.so 内容与仓库一致，无需回填"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config http.postBuffer 524288000
+          git add "$DST"
+          git commit -m "build(native): 回填 arm64-v8a librz_native.so（源提交 ${{ github.sha }}）"
+          for i in 1 2 3; do
+            if git push origin HEAD:main; then echo "回填已提交"; exit 0; fi
+            echo "push 失败，第 $i 次重试（先 rebase 到最新 main）"
+            git pull --rebase --autostash origin main || true
+            sleep 5
+          done
+          echo "::error::回填提交失败（推送到 main 连续三次被拒绝）"
+          exit 1
+
       - uses: actions/upload-artifact@v4
         with:
           name: jniLibs-${{ matrix.abi }}

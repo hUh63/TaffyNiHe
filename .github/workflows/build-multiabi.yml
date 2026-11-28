@@ -328,42 +328,6 @@ jobs:
               sys.exit(1)
           print("ELF 架构校验通过")
           PY
-      # 回填：把本次编出的 librz_native.so 提交回仓库 jniLibs。
-      #
-      # 为什么需要它：arm64-v8a 快速包（build-apk.yml）不跑 cmake，直接用仓库里预编译的
-      # librz_native.so。native 改动如果不回填，快速包就一直跑旧库 —— 调用新符号靠
-      # runCatching 降级，不崩，但一点收益都拿不到。
-      #
-      # 只在手动 dispatch 且勾选 backfill_arm64 时执行：push/tag 触发的构建**不能**自动提交，
-      # 否则「提交 → 触发新一轮构建 → 再提交」会连锁下去。jniLibs 不在本 workflow 的
-      # push.paths 里，所以回填那次 push 不会反过来触发 multiabi（但会触发一次 build-apk，正好验证）。
-      - name: 回填 librz_native.so 到仓库 jniLibs（可选）
-        if: matrix.abi == 'arm64-v8a' && inputs.backfill_arm64 == true
-        run: |
-          set -euo pipefail
-          SRC="build/native-${{ matrix.abi }}/librz_native.so"
-          DST="app/src/main/jniLibs/${{ matrix.abi }}/librz_native.so"
-          [ -s "$SRC" ] || { echo "::error::找不到新编的 $SRC"; exit 1; }
-          cp -f "$SRC" "$DST"
-          ls -l "$DST"
-          if git diff --quiet -- "$DST"; then
-            echo "librz_native.so 内容与仓库一致，无需回填"
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git config http.postBuffer 524288000
-          git add "$DST"
-          git commit -m "build(native): 回填 arm64-v8a librz_native.so（源提交 ${{ github.sha }}）"
-          for i in 1 2 3; do
-            if git push origin HEAD:main; then echo "回填已提交"; exit 0; fi
-            echo "push 失败，第 $i 次重试（先 rebase 到最新 main）"
-            git pull --rebase --autostash origin main || true
-            sleep 5
-          done
-          echo "::error::回填提交失败（推送到 main 连续三次被拒绝）"
-          exit 1
-
       - uses: actions/upload-artifact@v4
         with:
           name: jniLibs-${{ matrix.abi }}
@@ -377,6 +341,57 @@ jobs:
           name: rz-native-${{ matrix.abi }}
           path: app/src/main/jniLibs/${{ matrix.abi }}/librz_native.so
           if-no-files-found: error
+
+      # 回填：把本次编出的 librz_native.so 提交回仓库 jniLibs。
+      #
+      # 为什么需要它：arm64-v8a 快速包（build-apk.yml）不跑 cmake，直接用仓库里预编译的
+      # librz_native.so。native 改动不回填，快速包就一直跑旧库 —— 调用新符号靠
+      # runCatching 降级，不崩，但拿不到任何收益。
+      #
+      # 两个坑：
+      #  ① 必须 strip。带调试符号的产物 237 MB，远超 GitHub 100 MB 单文件限制（第一次尝试
+      #     就是这样被 pre-receive hook 拒掉的）；`--strip-unneeded` 只去 .symtab/调试段，
+      #     动态符号表（JNI 导出）原样保留，与 AGP 打包时做的是同一件事。
+      #  ② 放在 upload-artifact **之后**：artifact 与 package job 继续用未 strip 的版本，
+      #     仓库里存 strip 版（减小仓库体积，功能等价）。
+      #
+      # 只在手动 dispatch 且勾选 backfill_arm64 时执行。jniLibs 不在本 workflow 的
+      # push.paths 里，所以这次提交不会反过来触发 multiabi（会触发一次 build-apk，正好验证）。
+      - name: 回填 librz_native.so 到仓库 jniLibs（可选）
+        if: matrix.abi == 'arm64-v8a' && inputs.backfill_arm64 == true
+        run: |
+          set -euo pipefail
+          SRC="build/native-${{ matrix.abi }}/librz_native.so"
+          DST="app/src/main/jniLibs/${{ matrix.abi }}/librz_native.so"
+          [ -s "$SRC" ] || { echo "::error::找不到新编的 $SRC"; exit 1; }
+          cp -f "$SRC" "$DST"
+          STRIP="$(ls "${ANDROID_NDK_HOME}"/toolchains/llvm/prebuilt/*/bin/llvm-strip 2>/dev/null | head -1 || true)"
+          if [ -z "${STRIP:-}" ]; then STRIP="$(command -v llvm-strip || command -v strip)"; fi
+          BEFORE=$(stat -c%s "$DST")
+          "$STRIP" --strip-unneeded "$DST"
+          AFTER=$(stat -c%s "$DST")
+          echo "strip: $BEFORE -> $AFTER bytes"
+          if [ "$AFTER" -ge 100000000 ]; then
+            echo "::error::strip 后仍有 $AFTER 字节，超过 GitHub 100MB 单文件限制"
+            exit 1
+          fi
+          if git diff --quiet -- "$DST"; then
+            echo "librz_native.so 内容与仓库一致，无需回填"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config http.postBuffer 524288000
+          git add "$DST"
+          git commit -m "build(native): 回填 arm64-v8a librz_native.so（strip 后 $(du -h "$DST" | cut -f1)，源提交 ${{ github.sha }}）"
+          for i in 1 2 3; do
+            if git push origin HEAD:main; then echo "回填已提交"; exit 0; fi
+            echo "push 失败，第 $i 次重试（先 rebase 到最新 main）"
+            git pull --rebase --autostash origin main || true
+            sleep 5
+          done
+          echo "::error::回填提交失败（推送到 main 连续三次被拒绝）"
+          exit 1
 
   package:
     name: package-multiabi-apk

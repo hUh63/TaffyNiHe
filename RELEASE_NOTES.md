@@ -1,3 +1,56 @@
+## 塔菲逆核 v1.6.5 —— native 层：专用入口全部并入共享 RzCore；CFG 画布把每帧的上万次 draw call 压到十几次
+
+### native：同一份 SO 不再被分析五六遍
+
+上版本给 `rzFunctions` / `rzCfg` / `rzXrefs` 加了 Kotlin 侧结果缓存，但**第一次**仍要从头分析。
+这次把根因修掉了：这几个专用 JNI 入口以前各自 `rz_core_new` → load → `rz_core_analysis_all`，
+而 `rzCommand` 早就在用共享 RzCore。现在统一走同一个共享 core（新增 `leaseReadOnly` 租借器）：
+
+| 入口 | 之前 | 现在 |
+|---|---|---|
+| `rzFunctions` | 每次 3~10 秒 | 首次建 core，之后毫秒 |
+| `rzCfg` | 每次 3~10 秒 | 同上 |
+| `rzXrefs` | 每次 3~10 秒（内含一次 `functions()` 全量） | 同上 |
+| `rzSearchBytes` / `rzScanCrypto` | 每次 load | 复用已分析的 core |
+| `rzAnalyze` | 分析完立刻 `rz_core_free`（白跑） | 分析结果留在共享槽位，后续查询直接命中 |
+
+两个刻意**不**改的：
+
+- `rzDecompile`：它**刻意不做全量分析**（注释写明 recursive recovery 会把相邻函数合并成一个
+  `RzAnalysisFunction`，Ghidra 于是把两个函数反编译成一份）。塞进已全量分析的共享 core 会让伪 C
+  退化，保持独立 core。
+- `rzEsilStep`：ESIL 的 `aeim` 每次建内存映射、寄存器状态逐步累积，必须用干净 core。
+
+另外 `rzXrefs` 里的 `seedAarch64BranchXrefs` 会扫遍每个可执行段（每段最多 8 MB），
+而 UI 会反复查同一地址 —— 现在共享 core 里按地址去重，只实际扫一次。
+
+### 新增 `rzCommandBatch`：预热与查询必须原子
+
+`aaa` + `avj`、`aac` + `agC` 这类「先分析再查询」的组合，拆成两次调用时，中间只要别的线程
+把共享 core 丢了（编辑落盘 / 内存回收 / 指纹变化），预热就白跑、查询静默变空 ——
+表现成「点了分析，结果还是空的」。拼成一条 `;` 命令串又分不清哪段失败。
+
+`rzCommandBatch` 一次进入 native，在同一份 core 上串行执行 N 条命令，按段返回
+`{"results":[{"command","text"}]}`；任一条属于写/文件/调试类命令时整批拒绝。
+
+### UI：CFG 画布的每帧 draw call 从「上万」降到「十几」
+
+拖动时手机发烫的根因不是布局，是**每帧的 draw call 数量**：
+
+- **背景网格**：原来每个点一次 `drawCircle`，1080p 屏 16px 间距下约 1 万次调用/帧。
+  改成一次 `drawPoints` 提交整个点阵，间距下限 16px → 20px。
+- **小地图**：原来每帧对每个块 `drawRect` 一次（千块级图 = 在主画布之外再画一遍全部节点）。
+  节点几何只跟「布局 + 小地图尺寸」有关（缩放/平移只影响视口框），现在缓存成两条 `Path`，
+  每帧两次 `drawPath`。
+- **主画布节点**：大图 / 手势中 / 缩放过小时不画文字，矩形按角色色合并成 6~7 条 `Path`
+  （fill 一次 + stroke 一次），取代每帧 2~3 千次 `drawRoundRect`。节点不重叠，视觉等价。
+
+### 说明
+
+`arm64-v8a` 快速包用的是仓库里预编译的 `librz_native.so`（CI 不编 native），
+所以这些 native 改动只在多 ABI 发行包里生效；快速包调用新符号时走 `runCatching` 降级，不会崩。
+多 ABI APK 的四个包全部来自源码编译，改动完整生效。
+
 ## 塔菲逆核 v1.6.4 —— 重型 rizin 查询开始复用结果，CFG 入口兜底不再重复分析
 
 ### 问题在哪

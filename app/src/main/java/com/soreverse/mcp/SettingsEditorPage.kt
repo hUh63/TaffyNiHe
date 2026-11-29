@@ -466,6 +466,10 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     var pendingConflict by remember { mutableStateOf<SaveConflict?>(null) }
     var pendingRestore by remember { mutableStateOf<List<EditorTab>?>(null) }
     var sessionEntries by remember { mutableStateOf<List<SessionEntry>>(emptyList()) }
+    var tabs by remember {
+        mutableStateOf(listOf(EditorTabs.blank(zh)))
+    }
+    var activeTab by remember { mutableIntStateOf(0) }
     val consoleScroll = rememberScrollState()
     // 查找/替换
     var showFind by remember { mutableStateOf(false) }
@@ -647,63 +651,6 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
             f.inputStream().use { ins -> bak.outputStream().use { outs -> ins.copyTo(outs) } }
             bakDir.listFiles { it -> it.name.startsWith("$base.") }
                 ?.sortedByDescending { it.lastModified() }?.drop(5)?.forEach { it.delete() }
-        }
-    }
-
-    fun loadWsFile(path: String) {
-        scope.safeLaunch {
-            val text = withContext(Dispatchers.IO) {
-                runCatchingCancellable {
-                    val f = File(path)
-                    // 与 SAF 选择路径统一上限：原来是 64 MiB，比 SAF 宽 8 倍。几十 MB 的文本
-                    // 塞进 BasicTextField 不是「慢一点」，是整个界面卡死（甚至有 OOM）。
-                    when {
-                        f.length() > 8L * 1024 * 1024 -> null
-                        FileSniff.sniffFile(f) != FileSniff.Kind.TEXT -> null
-                        else -> f.readText()
-                    }
-                }.getOrNull()
-            }
-            if (text != null) {
-                snapshotIfChanged(path)
-                val detected = CodeHighlighter.Lang.fromExt(File(path).extension)
-                val existing = tabs.indexOfFirst { it.path == path }
-                if (existing >= 0) {
-                    // 已经打开过：用磁盘内容刷新那个标签并切过去（不再覆盖当前标签）
-                    tabs = EditorTabs.update(
-                        tabs, existing,
-                        code = text, savedCode = text, mode = detected, name = File(path).name,
-                    )
-                    if (existing != activeTab) switchTab(existing)
-                } else {
-                    snapshotCurrent()
-                    tabs = tabs + EditorTab(File(path).name, path, text, detected, false, text)
-                    activeTab = tabs.size - 1
-                }
-                code = text
-                tf = TextFieldValue(text)
-                cm.setText(text, text.length)
-                refreshUndoState()
-                savedCode = text
-                currentFilePath = path
-                currentFile = File(path).name
-                // 记录打开瞬间的文件指纹，供保存前的「外部修改」冲突检测比对（sha256 在 IO 线程算）
-                val st = withContext(Dispatchers.IO) { FileStampUtil.stamp(File(path)) }
-                if (st != null) fileStamps[path] = st else fileStamps.remove(path)
-                mode = detected
-                if (detected == CodeHighlighter.Lang.EXT) {
-                    CodeHighlighter.activePack = com.soreverse.mcp.core.EditorSyntaxPacks.forExt(File(path).extension)
-                }
-            } else {
-                val kind = withContext(Dispatchers.IO) {
-                    runCatchingCancellable { FileSniff.sniffFile(File(path)) }.getOrDefault(FileSniff.Kind.TEXT)
-                }
-                if (kind != FileSniff.Kind.TEXT) {
-                    appendOut("\n[${kind.labelZh} —— ${FileSniff.hint(kind, zh)}]\n")
-                } else {
-                    appendOut("\n[无法读取: $path]（不存在、无权限，或超过 8 MiB 上限）\n")
-                }
-            }
         }
     }
 
@@ -913,10 +860,6 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     }
 
     // ── 多 tab ──
-    var tabs by remember {
-        mutableStateOf(listOf(EditorTabs.blank(zh)))
-    }
-    var activeTab by remember { mutableIntStateOf(0) }
     val autosaveFile = remember { File(context.filesDir, "editor_files/autosave.json") }
 
     LaunchedEffect(Unit) {
@@ -1071,6 +1014,64 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
         tabs = tabs + EditorTab(name, path, "", CodeHighlighter.Lang.PYTHON, path == null)
         activeTab = tabs.size - 1
     }
+
+    fun loadWsFile(path: String) {
+        scope.safeLaunch {
+            val text = withContext(Dispatchers.IO) {
+                runCatchingCancellable {
+                    val f = File(path)
+                    // 与 SAF 选择路径统一上限：原来是 64 MiB，比 SAF 宽 8 倍。几十 MB 的文本
+                    // 塞进 BasicTextField 不是「慢一点」，是整个界面卡死（甚至有 OOM）。
+                    when {
+                        f.length() > 8L * 1024 * 1024 -> null
+                        FileSniff.sniffFile(f) != FileSniff.Kind.TEXT -> null
+                        else -> f.readText()
+                    }
+                }.getOrNull()
+            }
+            if (text != null) {
+                snapshotIfChanged(path)
+                val detected = CodeHighlighter.Lang.fromExt(File(path).extension)
+                val existing = tabs.indexOfFirst { it.path == path }
+                if (existing >= 0) {
+                    // 已经打开过：用磁盘内容刷新那个标签并切过去（不再覆盖当前标签）
+                    tabs = EditorTabs.update(
+                        tabs, existing,
+                        code = text, savedCode = text, mode = detected, name = File(path).name,
+                    )
+                    if (existing != activeTab) switchTab(existing)
+                } else {
+                    snapshotCurrent()
+                    tabs = tabs + EditorTab(File(path).name, path, text, detected, false, text)
+                    activeTab = tabs.size - 1
+                }
+                code = text
+                tf = TextFieldValue(text)
+                cm.setText(text, text.length)
+                refreshUndoState()
+                savedCode = text
+                currentFilePath = path
+                currentFile = File(path).name
+                // 记录打开瞬间的文件指纹，供保存前的「外部修改」冲突检测比对（sha256 在 IO 线程算）
+                val st = withContext(Dispatchers.IO) { FileStampUtil.stamp(File(path)) }
+                if (st != null) fileStamps[path] = st else fileStamps.remove(path)
+                mode = detected
+                if (detected == CodeHighlighter.Lang.EXT) {
+                    CodeHighlighter.activePack = com.soreverse.mcp.core.EditorSyntaxPacks.forExt(File(path).extension)
+                }
+            } else {
+                val kind = withContext(Dispatchers.IO) {
+                    runCatchingCancellable { FileSniff.sniffFile(File(path)) }.getOrDefault(FileSniff.Kind.TEXT)
+                }
+                if (kind != FileSniff.Kind.TEXT) {
+                    appendOut("\n[${kind.labelZh} —— ${FileSniff.hint(kind, zh)}]\n")
+                } else {
+                    appendOut("\n[无法读取: $path]（不存在、无权限，或超过 8 MiB 上限）\n")
+                }
+            }
+        }
+    }
+
 
     // ── 代码智能 ──
     // 文档内的标识符集合（补全候选）：只在 code 变化时重算一次，避免每键对全文跑正则

@@ -1,3 +1,33 @@
+## 塔菲逆核 v1.6.8 —— 编辑器按 Xed-Editor 骨架重排
+
+### 编辑器：整体版式换成 Xed-Editor 骨架
+
+这次不是「调按钮颜色」，而是照 Xed-Editor 的真实骨架重排（对照其
+`MainContent.kt` / `tabs/editor/EditorTab.kt` / `search/EditorSearch.kt` 逐项实现）：
+
+- **顶栏 = M3 TopAppBar**：左侧 ☰ 打开文件面板，右侧命令动作（48dp IconButton，
+  图标或文字，开关态用主色），放不下的收进 MoreVert 溢出菜单。原来自绘的整排彩色
+  pill 全部删掉 —— 那是「壳像个调试面板」的根源。
+- **页签 = PrimaryScrollableTabRow**：`edgePadding = 0`、去掉自带分隔线，选中项主色 +
+  中等字重 + 未保存圆点，选中页签内直接带 ×；下方一条 HorizontalDivider。
+- **搜索面板 = EditorSearchPanel 版式**：展开箭头 + 输入框（MoreVert 里放区分大小写 /
+  正则）+ ✕，底部一行 [上一个][下一个][替换][全部替换] + 右侧 n/m 计数，打开时自动聚焦。
+- **代码区全幅**：去掉圆角卡片、外描边与 6dp 内边距，代码铺满整块（Xed 就是这样）。
+- **ExtraKeys = 32×32dp / 8dp 圆角 / surfaceContainerHigh**：8dp 间距、外层 8dp 内边距，
+  拆成「命令键 / 符号键」两行。
+- 行列与语言切换收进一条 22dp 的极细状态行（Xed 靠 sora 自带提示，塔菲保留一条信息条）。
+
+### 汇编：机器码列变成可切换的列开关
+
+`地址 + 指令` 两列默认布局不变，计数行新增「机器码」开关：打开后在地址后插入 78dp 的
+等宽机器码列，关闭则完全让位给指令列（默认关，patch 时才需要）。
+
+### 伪C：纯引擎日志不再占位
+
+`Removing unreachable block` / `Possible PIC construction` / `No calling convention`
+这类分析过程日志属于引擎实现细节，除已折叠外，**当面板里只剩这类日志时整块不渲染**
+（原来还会留一行「N 条引擎日志已折叠」占位置，让人以为伪C 出了问题）。
+
 ## 塔菲逆核 v1.6.7 —— 汇编不再截断、伪C 警告降噪、调用图可用、编辑器换芯
 
 ### 汇编：两列自适应，指令完整可见

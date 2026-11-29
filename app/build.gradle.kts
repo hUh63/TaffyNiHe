@@ -253,6 +253,11 @@ dependencies {
     implementation("io.ktor:ktor-server-core-jvm:3.6.0")
     implementation("io.ktor:ktor-server-cio-jvm:3.6.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.0")
+    // ===== 代码编辑器：sora-editor（Xed-Editor 同款内核，LGPL-2.1）=====
+    // 渲染层从 WebView+CodeMirror6 换回 sora：原生 TextView 级手感（放大镜、双击选词、括号匹配、
+    // 增量高亮由 AnalyzeManager 驱动）。词法/折叠块/差异行由本仓库的 EditorLexer + EditorAnalyzer 提供。
+    implementation("io.github.rosemoe:editor:0.24.6")
+    implementation("io.github.rosemoe:language-java:0.24.6")
     implementation("com.squareup.okhttp3:okhttp-sse:5.5.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.11.0")
     implementation("com.github.rikkahub:markdown:d79a97cc8e")

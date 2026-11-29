@@ -489,7 +489,8 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     // 编辑器渲染层：WebView + CodeMirror 6；业务层通过它设文本/选区、跳行、取选中内容。
     // 渲染层换成 WebView + CodeMirror 6：文本真源在 JS 侧，这里持一份同步影子副本
     // （cm.currentText()），界面派生计算读节流的 code，打字路径不整页重算。
-    val cm = remember { CodeMirrorHandle() }
+    // 渲染层 = sora-editor（Xed-Editor 同款）；SoraEditorAdapter 提供与 CM6 句柄相同的 API
+    val cm = remember { SoraEditorAdapter() }
     fun liveText(): String = cm.currentText()
     val editorScroll = rememberScrollState()
     val editorLineCount = remember(code) { code.count { c -> c == '\n' } + 1 }
@@ -2016,9 +2017,13 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
 
             // 编辑器：Xed 里代码区是整块铺满（没有圆角卡片与外框），这里同样全幅
             Box(Modifier.fillMaxWidth().weight(1f).background(edBg)) {
-                CodeMirrorEditor(
-                    handle = cm,
-                    colors = CmColors(
+                SoraEditorView(
+                    handle = cm.handle,
+                    text = code,
+                    readOnly = readOnly || viewerMode,
+                    lang = mode,
+                    dark = editorDark,
+                    colors = SoraColors(
                         background = edBg,
                         text = edFg,
                         gutter = edBg,
@@ -2026,14 +2031,15 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                         selection = edCursor.copy(alpha = 0.26f),
                         currentLine = edFg.copy(alpha = 0.05f),
                         accent = edCursor,
-                        accentOn = edBg,
-                        panel = edBg,
-                        border = edBorder,
                     ),
-                    dark = editorDark,
-                    fontSizeSp = contentFontSize.value.toInt(),
-                    readOnly = readOnly || viewerMode,
+                    fontSizeSp = contentFontSize.value,
+                    lineNumbers = showLineNumbers,
+                    wordWrap = softWrap,
                     modifier = Modifier.fillMaxSize(),
+                    marks = marks,
+                    markColors = markColors,
+                    onTextChanged = { txt, a, b -> cm.onEditorText(txt, a, b) },
+                    onCursorMoved = { line0, col0 -> cm.onCursor(line0, col0) },
                 )
 
                 // WebView 加载 assets 有几百毫秒的空白期：盖一层同色底，避免闪白

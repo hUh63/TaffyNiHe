@@ -1675,8 +1675,15 @@ internal fun CfgCanvas(
      * 工具条会顶上来，二者曾重叠。
      */
     showRankDir: Boolean = false,
+    /**
+     * 覆盖布局引擎。调用图的「完整模式」节点上千时，分层布局（ELK/自研）会把图拉成一条
+     * 极长的链 —— fit 之后 scale 掉到 0.0x，整张图看起来就是「一条线」，既看不清也拖不动。
+     * 这种规模下改用紧凑网格布局（layoutCfgGrid）才有意义：行列均衡、节点尺寸可读。
+     */
+    layoutOverride: String? = null,
 ) {
     val density = LocalDensity.current.density
+    val layoutModeEff = layoutOverride ?: ui.layoutMode
     val baseGraph = remember(json) { cfgParseCached(json) }
     // 块内容模式：summary=首行摘要；asm=块内显示该块完整指令（对标 Exbin BLOCK_CONTENT_ASM）。
     val asmBlocks = ui.contentMode != "summary" && blockLines.isNotEmpty()
@@ -1691,7 +1698,7 @@ internal fun CfgCanvas(
     }
     // 布局在后台线程算（ELK 大图可达几十秒；原先在 composition 里同步跑会把 UI 线程卡死 → 手势全部失灵）。
     // 布局键：引擎 / 方向 / 块行数（随 asmBlocks 变）+ JSON 内容指纹。切回已算过的模式时它完全一致。
-    val layoutKey = "${ui.layoutMode}|${ui.rankDir}|$maxLines|${json.length}:${json.hashCode()}"
+    val layoutKey = "$layoutModeEff|${ui.rankDir}|$maxLines|${json.length}:${json.hashCode()}"
     // 布局代次：只有最新一代的结果才允许写回状态（切换模式后旧任务完成时必须丢弃）。
     val layoutGen = remember { AtomicInteger(0) }
     // 切模式时状态**同步**重置为该模式的缓存值（命中则立即可用，不再闪一帧加载态、也不残留上一个模式的图）。
@@ -1708,7 +1715,7 @@ internal fun CfgCanvas(
         val gen = layoutGen.incrementAndGet()
         val g = graph
         val d = density
-        val mode = ui.layoutMode
+        val mode = layoutModeEff
         val rd = ui.rankDir
         val ml = maxLines
         layoutReady = false
@@ -1793,7 +1800,9 @@ internal fun CfgCanvas(
         val w = layout.width.coerceAtLeast(1f) + 80f
         val h = layout.height.coerceAtLeast(1f) + 80f
         // 对标 Exbin CfgCanvasView.resetView()：fitAll + 40px 内边距、居中显示（画布无悬浮面板，无需预留安全区）。
-        scale = min(viewport.width / w, viewport.height / h).coerceIn(CFG_MIN_SCALE, 2.5f)
+        // 下限 0.22：完整模式动辄几百个块，真正 fit 下来只有 0.02 —— 那时每个节点不到 2px，
+        // 整张图糊成一条线，用户按 + 也找不回内容。宁可只显示一部分、靠拖动浏览，也要保持可读。
+        scale = min(viewport.width / w, viewport.height / h).coerceIn(0.22f, 2.5f)
         pan = Offset.Zero
     }
 
@@ -1886,7 +1895,13 @@ internal fun CfgCanvas(
                 },
         ) {
             Canvas(Modifier.fillMaxSize()) {
-                drawCfgScene(effective, colors, density, scale, pan, size, simpleView || interacting, selected, ui.bgStyle, ui.routing, highlightTexts)
+                drawCfgScene(
+                    effective, colors, density, scale, pan, size,
+                    simpleView || interacting, selected, ui.bgStyle, ui.routing, highlightTexts,
+                    // 手势进行中不画箭头（每帧上千次 drawLine 会把拖动压死）；静止时画，
+                    // 否则大图（>260 块进 simpleView）永远没有方向指示，看不出调用指向。
+                    arrows = !interacting && effective.routes.size <= 1200,
+                )
             }
 
             // 布局在后台线程计算中（ELK 大图尤其慢）：显示加载态，而不是先闪一屏「空图」
@@ -2021,7 +2036,7 @@ internal fun CfgCanvas(
                     heightPx = h.toInt(),
                     density = densityObj,
                 ) {
-                    drawCfgScene(effective, colors, density, 1f, Offset.Zero, Size(w, h), false, -1, ui.bgStyle, ui.routing, emptySet())
+                    drawCfgScene(effective, colors, density, 1f, Offset.Zero, Size(w, h), false, -1, ui.bgStyle, ui.routing, emptySet(), arrows = true)
                 }
                 Toast.makeText(
                     ctx,
@@ -2160,6 +2175,8 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCfgScene(
     bgStyle: String = "grid",
     routing: String = "ortho",
     highlight: Set<String> = emptySet(),
+    /** 是否绘制箭头。手势中置 false（成本高），静止时按边数上限决定。 */
+    arrows: Boolean = true,
 ) {
     val jumpColor = colors.primary
     val failColor = AppPalette.orange
@@ -2177,8 +2194,10 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCfgScene(
     // 简化视图（大图 / 手势进行中）不画背景图案：几千个网格点/六边形每帧重画纯属浪费，而且这个缩放下根本看不清
     if (!simpleView) drawCfgBackground(bgStyle, colors, density, sc, viewportSize, originX, originY)
 
-    val scl = sc.coerceIn(0.5f, 2f)
-    val strokeW = max(1f, 1.35f * density * scl)
+    // 视觉线宽不随缩小而变细：原来下限 0.5 时缩放小的图线宽只有 ~0.7dp，
+    // 在深色底上几乎看不见（用户反馈「CFG 的线条看不到」）。
+    val scl = sc.coerceIn(1f, 2f)
+    val strokeW = max(1.2f * density, 1.35f * density * scl)
     val arrowSize = max(4.5f, 7.5f * density * scl)
     val dash = PathEffect.dashPathEffect(floatArrayOf(9f * scl, 6f * scl), 0f)
 
@@ -2187,7 +2206,7 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCfgScene(
     // 几十毫秒一帧 → 手势完全失灵（即「切到完整模式后图控制不了」）。边多时只画线不画箭头，
     // 再多则整段跳过（缩到 0.42 以下本来已降级为圆点，边也看不清）。
     val drawEdges = layout.routes.size <= 4000
-    val drawEdgeArrows = !simpleView && layout.routes.size <= 900
+    val drawEdgeArrows = arrows && layout.routes.size <= 1200
     if (drawEdges && layout.routes.isNotEmpty()) {
         // 旧实现每帧给每条边 new Path + new List<Offset>：完整模式（上千条边）下每帧几十到上百毫秒，
         // 拖动事件全被丢掉 —— 表现为「图卡住拖不动，但按钮还有反应」。

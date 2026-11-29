@@ -28,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -75,6 +76,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
@@ -268,46 +270,46 @@ private fun MiniAction(
     icon: ImageVector? = null,
     onClick: () -> Unit,
 ) {
+    // 对齐 Xed-Editor / Material 3 的命令条：整块 pill（全圆角）+ 无衬线中等字重，
+    // 选中态用 primaryContainer。旧实现是 28dp 的小灰方块 + 等宽字，一眼看上去像
+    // 一排「调试按钮」，是整个编辑器壳显得廉价的主要原因之一。
+    val cs = MaterialTheme.colorScheme
     val bgc = when {
-        !enabled -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.35f)
-        accent -> MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
-        else -> MaterialTheme.colorScheme.surfaceContainerHigh
+        !enabled -> cs.surfaceContainerHigh.copy(alpha = 0.38f)
+        accent -> cs.primaryContainer
+        else -> cs.surfaceContainerHighest
     }
     val fgc = when {
-        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-        accent -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.onSurface
+        !enabled -> cs.onSurfaceVariant.copy(alpha = 0.38f)
+        accent -> cs.onPrimaryContainer
+        else -> cs.onSurfaceVariant
     }
-    Box(
+    Row(
         Modifier
-            .height(28.dp)
-            .clip(RoundedCornerShape(AppShape.sm))
+            .height(32.dp)
+            .clip(CircleShape)
             .background(bgc)
             .clickable(enabled = enabled) { onClick() }
-            .padding(horizontal = 9.dp),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            if (icon != null) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = fgc,
-                    modifier = Modifier.size(14.dp),
-                )
-            }
-            Text(
-                label,
-                fontSize = AppText.label,
-                color = fgc,
-                fontFamily = FontFamily.Monospace,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fgc,
+                modifier = Modifier.size(14.dp),
             )
         }
+        Text(
+            label,
+            fontSize = AppText.body,
+            fontWeight = FontWeight.Medium,
+            color = fgc,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -321,12 +323,12 @@ private fun KeyCap(
     onKey: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
-    val base = if (accent) MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
-    else MaterialTheme.colorScheme.surfaceContainerHigh
+    val base = if (accent) MaterialTheme.colorScheme.primaryContainer
+    else MaterialTheme.colorScheme.surfaceContainerHighest
     Box(
         Modifier
-            .size(width = 40.dp, height = 32.dp)
-            .clip(RoundedCornerShape(AppShape.sm))
+            .size(width = 38.dp, height = 34.dp)
+            .clip(RoundedCornerShape(9.dp))
             .background(if (enabled) base else base.copy(alpha = 0.35f))
             .holdable(
                 enabled = enabled,
@@ -341,10 +343,11 @@ private fun KeyCap(
         Text(
             label,
             fontSize = AppText.bodyStrong,
+            fontWeight = FontWeight.Medium,
             fontFamily = FontFamily.Monospace,
             color = when {
                 !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                accent -> MaterialTheme.colorScheme.primary
+                accent -> MaterialTheme.colorScheme.onPrimaryContainer
                 else -> MaterialTheme.colorScheme.onSurface
             },
             maxLines = 1,
@@ -1648,24 +1651,29 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
             items(tabs.size) { i ->
                 val tabItem = tabs[i]
                 val sel = i == activeTab
+                // 标签用 M3 的「选中填充 / 未选透明」两态：选中 primaryContainer，
+                // 未选只给文字色 —— 一排实心灰块是旧壳最显廉价的观感来源。
+                val cs = MaterialTheme.colorScheme
                 Row(
                     Modifier
-                        .clip(RoundedCornerShape(AppShape.sm))
-                        .background(if (sel) MaterialTheme.colorScheme.primary.copy(alpha = 0.20f) else MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .height(34.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (sel) cs.primaryContainer else cs.surfaceContainerLow)
                         .clickable { switchTab(i) }
-                        .padding(start = 9.dp, end = if (sel) 2.dp else 9.dp, top = 5.dp, bottom = 5.dp),
+                        .padding(start = 12.dp, end = if (sel) 4.dp else 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         (if (sel && dirty) "● " else "") + (if (tabItem.untitled) (if (zh) "草稿" else "Draft") else tabItem.name),
-                        fontSize = AppText.label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = AppText.body, fontWeight = if (sel) FontWeight.Medium else FontWeight.Normal,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = if (sel) cs.onPrimaryContainer else cs.onSurfaceVariant,
                         modifier = Modifier.widthIn(max = 150.dp),
                     )
                     if (sel) {
                         Text(
-                            "×", fontSize = AppText.bodyStrong, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.clip(RoundedCornerShape(AppShape.xs)).clickable { closeTab(i) }.padding(horizontal = 4.dp),
+                            "×", fontSize = AppText.bodyStrong, color = cs.onPrimaryContainer.copy(alpha = 0.7f),
+                            modifier = Modifier.clip(CircleShape).clickable { closeTab(i) }.padding(horizontal = 6.dp, vertical = 2.dp),
                         )
                     }
                 }

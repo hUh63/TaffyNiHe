@@ -797,8 +797,26 @@ internal fun StructuralEvidenceSection(workspaceId: String, zh: Boolean, context
 }
 
 /**
- * 伪 C 的反编译警告面板：`// WARNING:` 注释与 boundaryWarning 集中在这里，默认收起。
- * 旧实现把警告混进代码行、单行 Ellipsis —— 结果「满屏红字报错且每行都被截断」。
+ * rz-ghidra / r2dec 的「分析过程日志」类警告。
+ *
+ * 这些是引擎内部的实现细节（跳过不可达块、PIC 构造改写、没有调用约定），
+ * 对使用者没有动作含义，却占了整页红框的 90% —— 之前的表现是「伪 C 页一打开
+ * 半屏都是红字警告，正文被挤到下面」。
+ */
+private fun pseudoWarnIsEngineNoise(w: String): Boolean {
+    val m = w.lowercase()
+    return m.contains("removing unreachable") ||
+        m.contains("possible pic construction") ||
+        m.contains("no calling convention") ||
+        m.contains("radare2 flags")
+}
+
+/**
+ * 伪 C 的反编译提示条。
+ *
+ * 默认只占一行（`⚠ 反编译提示 N 条 · M 条引擎日志已折叠`），点开才看细节；
+ * 颜色从 errorContainer 换成中性 surfaceContainerHigh —— 绝大多数情况下这不是错误，
+ * 用一整块红色只会让用户以为伪 C 出问题了。
  */
 @Composable
 internal fun PseudoWarnPanel(
@@ -809,48 +827,62 @@ internal fun PseudoWarnPanel(
     zh: Boolean,
 ) {
     val cs = MaterialTheme.colorScheme
+    val real = warns.filterNot { pseudoWarnIsEngineNoise(it) }
+    val noiseCount = warns.size - real.size
+    val total = real.size + (if (boundary.isNotBlank()) 1 else 0)
     Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
         shape = RoundedCornerShape(AppShape.sm),
-        color = cs.errorContainer.copy(alpha = 0.35f),
-        border = BorderStroke(1.dp, cs.error.copy(alpha = 0.35f)),
+        color = cs.surfaceContainerHigh,
+        border = BorderStroke(1.dp, cs.outlineVariant),
     ) {
-        Column(
-            Modifier.fillMaxWidth().clickable { onToggle() }.padding(horizontal = 10.dp, vertical = 7.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Filled.Warning, null, tint = cs.error, modifier = Modifier.size(15.dp))
+        Column(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)) {
+            Row(
+                Modifier.fillMaxWidth().clickable { onToggle() },
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(Icons.Filled.Warning, null, tint = cs.tertiary, modifier = Modifier.size(14.dp))
                 Text(
                     buildString {
-                        append(if (zh) "反编译警告" else "Decompiler warnings")
-                        if (warns.isNotEmpty()) append(" ").append(warns.size)
-                        if (boundary.isNotBlank()) append(if (zh) " · 有越界输出" else " · boundary")
+                        append(if (zh) "反编译提示 $total 条" else "Decompiler notes: $total")
+                        if (noiseCount > 0) {
+                            append(if (zh) " · $noiseCount 条引擎日志已折叠" else " · $noiseCount engine log lines hidden")
+                        }
                     },
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = cs.onSurface,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cs.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
                 Text(
                     if (open) (if (zh) "收起" else "Hide") else (if (zh) "展开" else "Show"),
                     style = MaterialTheme.typography.labelSmall,
-                    color = cs.error,
+                    color = cs.primary,
                 )
             }
             if (open) {
                 Column(
-                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    Modifier.fillMaxWidth().padding(top = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (boundary.isNotBlank()) {
                         Text(boundary, style = MaterialTheme.typography.bodySmall, color = cs.onSurface)
                     }
-                    warns.forEachIndexed { i, w ->
+                    real.forEachIndexed { i, w ->
                         Text(
                             "${i + 1}.  $w",
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
                             color = cs.onSurface.copy(alpha = 0.9f),
+                        )
+                    }
+                    if (noiseCount > 0) {
+                        Text(
+                            if (zh) "…另有 $noiseCount 条分析过程日志（跳过不可达块 / PIC 构造改写 / 未设置调用约定 等）已省略"
+                            else "…$noiseCount engine log lines hidden (unreachable blocks / PIC rewrites / missing calling convention)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant,
                         )
                     }
                 }

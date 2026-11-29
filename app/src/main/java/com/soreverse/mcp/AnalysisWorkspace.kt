@@ -4927,7 +4927,6 @@ private fun DisasmView(
             t.first.contains(query, true) || t.second.contains(query, true) || t.third.contains(query, true)
         }
     }
-    val hs = rememberScrollState()
     val mono12 = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = AppText.body)
 
     Column(Modifier.fillMaxSize()) {
@@ -5046,51 +5045,44 @@ private fun DisasmView(
                 hint = if (zh) "换个关键字再试" else "Try another keyword",
             )
         } else {
-            Box(Modifier.weight(1f).fillMaxWidth().horizontalScroll(hs)) {
-                Column(
-                    Modifier.fillMaxHeight().verticalScroll(rememberScrollState())
-                        .width(IntrinsicSize.Max).padding(bottom = 10.dp),
-                ) {
-                    shown.forEachIndexed { idx, (a, bytes, instr) ->
-                        // item_insn/AsmAdapter：内容内边距 10 / 6 / 12 / 6，addr 100dp、bytes 140dp、asm 自适应
-                        val nr = instrIsNoreturn(instr)
-                        Row(
-                            Modifier
-                                .then(if (selecting) Modifier.clickable { sel = if (idx in sel) sel - idx else sel + idx } else Modifier)
-                                .then(if (idx in sel) Modifier.background(cs.primaryContainer) else Modifier)
-                                .padding(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                a,
-                                style = mono12,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.width(100.dp).clickable { if (!selecting && a.isNotBlank()) copyToClipboard(context, a, zh) },
-                            )
-                            Text(
-                                bytes.ifBlank { " " },
-                                style = mono12,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.width(140.dp),
-                            )
-                            Text(
-                                disasmInstrAnnotated(instr, cs),
-                                style = mono12,
-                                color = if (nr) cs.onSurfaceVariant.copy(alpha = 0.55f) else cs.onSurface,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            if (nr) {
-                                Spacer(Modifier.size(6.dp))
-                                TypeBadge(if (zh) "不返回" else "noreturn", cs.tertiary)
-                            }
+            // 两列自适应：地址 + 指令（自动换行）。旧实现是 addr/bytes/asm 三列塞进
+            // 横向滚动里（bytes 140dp + addr 100dp 占掉 240dp，指令列在 360dp 屏上只剩 100dp，
+            // `stp fp, lr, [sp, #-0x40]!` 这类指令全部被截断，必须往右滑才看得全）。
+            // 机器码是 patch 时才偶尔要用的信息，不该挤占指令列 —— 指令完整可见优先。
+            Column(
+                Modifier.weight(1f).fillMaxWidth()
+                    .verticalScroll(rememberScrollState()).padding(bottom = 10.dp),
+            ) {
+                shown.forEachIndexed { idx, (a, _, instr) ->
+                    val nr = instrIsNoreturn(instr)
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .then(if (selecting) Modifier.clickable { sel = if (idx in sel) sel - idx else sel + idx } else Modifier)
+                            .then(if (idx in sel) Modifier.background(cs.primaryContainer) else Modifier)
+                            .padding(start = 10.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            a,
+                            style = mono12,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.width(96.dp).clickable { if (!selecting && a.isNotBlank()) copyToClipboard(context, a, zh) },
+                        )
+                        Text(
+                            disasmInstrAnnotated(instr, cs),
+                            style = mono12,
+                            color = if (nr) cs.onSurfaceVariant.copy(alpha = 0.55f) else cs.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (nr) {
+                            Spacer(Modifier.size(6.dp))
+                            TypeBadge(if (zh) "不返回" else "noreturn", cs.tertiary)
                         }
                     }
                 }
@@ -13021,7 +13013,7 @@ private fun buildCallSubgraph(
     // 因此交互画布的上限收到 1500（Exbin 用的是自绘 View + dotMode，能扛 50000）；被截断时统计行的
     //「显示 N/总数」会如实标出。用户显式填了更大的值则按其值（最多 5000）。
     val cap = if (mode == "full") {
-        (if (maxNodes <= 120) 800 else maxNodes).coerceIn(100, 5000)
+        (if (maxNodes <= 120) 400 else maxNodes).coerceIn(100, 5000)
     } else {
         maxNodes.coerceIn(10, 2000)
     }
@@ -13753,6 +13745,9 @@ private fun CallGraphGraphPane(
                         cfgPopup = name to va
                     },
                     showRankDir = true,
+                    // 节点上千时分层布局会把图拉成一条极长的链（fit 后 scale 只有 0.0x，
+                    // 整张图看起来「被压成一条线」且拖动无感）。这种规模改用紧凑网格布局。
+                    layoutOverride = if (subPair.first.size > 220) "grid" else null,
                 )
             }
         }

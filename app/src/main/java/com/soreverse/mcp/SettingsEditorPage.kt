@@ -154,14 +154,6 @@ private val PYTHON_WORDS = listOf(
     "threading", "pathlib", "ctypes", "traceback", "argparse", "logging",
 )
 
-/** 编辑器多 tab 的标签快照（借鉴 Xed-Editor 多文件编辑）。 */
-private data class EditorTab(
-    val name: String,
-    val path: String?,
-    val code: String,
-    val mode: CodeHighlighter.Lang,
-    val untitled: Boolean = false,
-)
 
 /** 大纲条目（符号导航：类型 + 名称 + 行号）。 */
 private data class OutlineItem(val kind: String, val name: String, val line: Int)
@@ -649,10 +641,11 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
             val f = File(path)
             if (!f.isFile) return
             val bakDir = File(context.filesDir, "editor_files/backup").apply { mkdirs() }
-            val bak = File(bakDir, "${f.name}.${System.currentTimeMillis()}.bak")
+            val base = EditorTabs.safeFileBase(f.name)
+            val bak = File(bakDir, "$base.${System.currentTimeMillis()}.bak")
             if (f.length() > 256L * 1024 * 1024) return
             f.inputStream().use { ins -> bak.outputStream().use { outs -> ins.copyTo(outs) } }
-            bakDir.listFiles { it -> it.name.startsWith(f.name) }
+            bakDir.listFiles { it -> it.name.startsWith("$base.") }
                 ?.sortedByDescending { it.lastModified() }?.drop(5)?.forEach { it.delete() }
         }
     }
@@ -673,6 +666,20 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
             }
             if (text != null) {
                 snapshotIfChanged(path)
+                val detected = CodeHighlighter.Lang.fromExt(File(path).extension)
+                val existing = tabs.indexOfFirst { it.path == path }
+                if (existing >= 0) {
+                    // 已经打开过：用磁盘内容刷新那个标签并切过去（不再覆盖当前标签）
+                    tabs = EditorTabs.update(
+                        tabs, existing,
+                        code = text, savedCode = text, mode = detected, name = File(path).name,
+                    )
+                    if (existing != activeTab) switchTab(existing)
+                } else {
+                    snapshotCurrent()
+                    tabs = tabs + EditorTab(File(path).name, path, text, detected, false, text)
+                    activeTab = tabs.size - 1
+                }
                 code = text
                 tf = TextFieldValue(text)
                 cm.setText(text, text.length)
@@ -683,7 +690,6 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                 // 记录打开瞬间的文件指纹，供保存前的「外部修改」冲突检测比对（sha256 在 IO 线程算）
                 val st = withContext(Dispatchers.IO) { FileStampUtil.stamp(File(path)) }
                 if (st != null) fileStamps[path] = st else fileStamps.remove(path)
-                val detected = CodeHighlighter.Lang.fromExt(File(path).extension)
                 mode = detected
                 if (detected == CodeHighlighter.Lang.EXT) {
                     CodeHighlighter.activePack = com.soreverse.mcp.core.EditorSyntaxPacks.forExt(File(path).extension)
@@ -706,8 +712,9 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     // 快照目录与 autosave.json、editor_files/backup 三者并存：backup 是「最近一次」单档（EditorDiffMarks 的
     // diff 基线），checkpoint 是「多历史点」栈，autosave 是「未保存正文」。
 
-    /** 快照键：有文件路径用路径，草稿用 untitled/<标题>。 */
-    fun sessionKey(): String = currentFilePath ?: ("untitled/" + (currentFile ?: "draft"))
+    /** 快照键：有文件路径用路径，草稿用标签 uid（旧实现所有草稿共用一个键，快照互相污染）。 */
+    fun sessionKey(): String =
+        tabs.getOrNull(activeTab)?.key ?: currentFilePath ?: "untitled/draft"
 
     /** 重新读快照列表（IO 线程）。 */
     fun reloadCheckpoints(key: String = sessionKey()) {
@@ -907,7 +914,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
 
     // ── 多 tab ──
     var tabs by remember {
-        mutableStateOf(listOf(EditorTab(if (zh) "草稿" else "Draft", null, "", CodeHighlighter.Lang.PYTHON, true)))
+        mutableStateOf(listOf(EditorTabs.blank(zh)))
     }
     var activeTab by remember { mutableIntStateOf(0) }
     val autosaveFile = remember { File(context.filesDir, "editor_files/autosave.json") }
@@ -919,7 +926,19 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
         for (i in 0 until saved.length()) {
             val o = saved.optJSONObject(i) ?: continue
             val m = runCatching { CodeHighlighter.Lang.valueOf(o.optString("mode", "PYTHON")) }.getOrDefault(CodeHighlighter.Lang.PYTHON)
-            list.add(EditorTab(o.optString("name", if (zh) "草稿" else "Draft"), o.optString("path").ifBlank { null }, o.optString("code"), m, o.optBoolean("untitled", true)))
+            val codeTxt = o.optString("code")
+            // 恢复时磁盘内容未知：会话里带了 savedCode 就按它还原 dirty
+            val saved = if (o.optBoolean("savedCodeKnown", false)) o.optString("savedCode", codeTxt) else codeTxt
+            list.add(
+                EditorTab(
+                    name = o.optString("name", if (zh) "草稿" else "Draft"),
+                    path = o.optString("path").ifBlank { null },
+                    code = codeTxt,
+                    mode = m,
+                    untitled = o.optBoolean("untitled", true),
+                    savedCode = saved,
+                )
+            )
         }
         if (list.isEmpty()) return@LaunchedEffect
         // 崩溃/被杀后的恢复改成「问一句再恢复」：先读会话元信息，弹框让用户选 恢复 / 忽略
@@ -942,15 +961,16 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                 savingTabs.forEach { tb ->
                     val big = tb.code.length > EditorSessionStore.MAX_INLINE_BYTES
                     arr.put(JSONObject().put("name", tb.name).put("path", tb.path ?: "").put("code", if (big) "" else tb.code)
-                        .put("mode", tb.mode.name).put("untitled", tb.untitled).put("omitted", big))
+                        .put("mode", tb.mode.name).put("untitled", tb.untitled).put("omitted", big)
+                        .put("savedCodeKnown", !big).put("savedCode", if (big) "" else tb.savedCode))
                 }
                 autosaveFile.writeText(arr.toString())
                 EditorSessionStore.save(context, savingTabs.mapIndexed { idx, tb ->
                     SessionEntry(
                         name = tb.name,
                         path = tb.path,
-                        // 只有 active 标签的脏标记是准的；非 active 标签无正文对比基线，草稿一律算脏
-                        dirty = if (idx == activeTab) activeDirty else tb.path == null,
+                        // 每个标签都有自己的 savedCode 基线，dirty 直接读它
+                        dirty = tb.dirty,
                         sizeBytes = tb.code.length.toLong(),
                         omitted = tb.code.length > EditorSessionStore.MAX_INLINE_BYTES,
                     )
@@ -978,7 +998,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
         cm.setText(first.code, first.code.length)
         refreshUndoState()
         // 上次会话里首个标签是脏的，就保持「未保存」标记（savedCode 置空即 dirty）
-        savedCode = if (sessionEntries.firstOrNull()?.dirty == true) "" else first.code
+        savedCode = first.savedCode
         mode = first.mode
         currentFile = if (first.untitled) null else first.name
         currentFilePath = first.path
@@ -1005,7 +1025,8 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
         activeTab = i
         val tb = tabs[i]
         setCode(tb.code)
-        savedCode = tb.code
+        // 用标签自己的基线（不是 code）：否则切走再切回，未保存标记会被抹掉
+        savedCode = tb.savedCode
         mode = tb.mode
         currentFile = if (tb.untitled) null else tb.name
         currentFilePath = tb.path
@@ -1013,38 +1034,50 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     }
 
     fun closeTab(i: Int) {
+        if (i !in tabs.indices) return
         val closing = tabs[i]
         val closingCode = if (i == activeTab) liveText() else closing.code
         if (closingCode.isNotBlank()) {
             runCatching {
                 val bakDir = File(context.filesDir, "editor_files/backup").apply { mkdirs() }
-                File(bakDir, "${closing.name}.${System.currentTimeMillis()}.bak").writeText(closingCode)
-                bakDir.listFiles { f -> f.name.startsWith(closing.name) }
+                // 文件名消毒 + 带 uid 前缀：草稿名是「草稿/Draft」，直接当文件名会互相覆盖，
+                // 按前缀清理时还会把别的标签的备份一起删掉。
+                val base = EditorTabs.safeFileBase(closing.name) + "-" + closing.uid.take(8)
+                File(bakDir, "$base.${System.currentTimeMillis()}.bak").writeText(closingCode)
+                bakDir.listFiles { f -> f.name.startsWith("$base.") }
                     ?.sortedByDescending { it.lastModified() }?.drop(5)?.forEach { it.delete() }
             }
         }
-        val nt = tabs.toMutableList().also { it.removeAt(i) }
-        val finalTabs = if (nt.isEmpty()) listOf(EditorTab(if (zh) "草稿" else "Draft", null, "", CodeHighlighter.Lang.PYTHON, true)) else nt
-        val na = (if (i < activeTab) activeTab - 1 else if (i == activeTab) activeTab.coerceAtMost(finalTabs.size - 1) else activeTab)
-            .coerceIn(0, finalTabs.size - 1)
+        val (finalTabs, na) = EditorTabs.close(tabs, activeTab, i, zh)
         tabs = finalTabs
         activeTab = na
         val tb = finalTabs[na]
         setCode(tb.code)
-        savedCode = tb.code
+        savedCode = tb.savedCode
         mode = tb.mode
         currentFile = if (tb.untitled) null else tb.name
         currentFilePath = tb.path
     }
 
     fun ensureTab(name: String, path: String?) {
-        if (path != null && tabs.any { it.path == path }) return
+        if (path != null) {
+            val hit = tabs.indexOfFirst { it.path == path }
+            if (hit >= 0) {
+                switchTab(hit)
+                return
+            }
+        }
         snapshotCurrent()
         tabs = tabs + EditorTab(name, path, "", CodeHighlighter.Lang.PYTHON, path == null)
         activeTab = tabs.size - 1
     }
 
     // ── 代码智能 ──
+    // 文档内的标识符集合（补全候选）：只在 code 变化时重算一次，避免每键对全文跑正则
+    val docSymbols = remember(code) {
+        Regex("\\b([A-Za-z_][A-Za-z0-9_]{2,})\\b").findAll(code).map { it.value }.toSet()
+    }
+
     fun showCompletionsFor(items: List<JSONObject>, via: String) {
         completions = items
         completionVia = via
@@ -1063,8 +1096,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
             val before = liveText().substring(0, tf.selection.start)
             val word = Regex("[A-Za-z0-9_]+$").find(before)?.value.orEmpty()
             if (word.length >= 2) {
-                val docSyms = Regex("\\b([A-Za-z_][A-Za-z0-9_]{2,})\\b").findAll(code).map { it.value }.toSet()
-                val local = (PYTHON_WORDS + docSyms).filter { it.startsWith(word) && it != word }
+                val local = (PYTHON_WORDS + docSymbols).filter { it.startsWith(word) && it != word }
                     .sorted().take(24)
                     .map { JSONObject().put("name", it).put("type", "local").put("doc", if (zh) "本地即时补全" else "instant local") }
                 if (local.isNotEmpty()) {
@@ -1299,6 +1331,11 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                 scope.safeLaunch {
                     val path = withContext(Dispatchers.IO) {
                         val dir = File(context.filesDir, "editor_files").apply { mkdirs() }
+                        // 清掉旧的运行临时文件（保留最近 4 份）：原来只写不删，长期占私有目录
+                        runCatching {
+                            dir.listFiles { f -> f.name.startsWith("_run_") && f.name.endsWith(".py") }
+                                ?.sortedByDescending { it.lastModified() }?.drop(4)?.forEach { it.delete() }
+                        }
                         val f = File(dir, "_run_${System.currentTimeMillis()}.py")
                         f.writeText(live); f.absolutePath
                     }
@@ -1327,14 +1364,14 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                 if (formatted != null) appendOut("\n✅ JSON 有效，已格式化：\n$formatted\n")
                 else appendOut("\n❌ JSON 无效\n")
             }
-            CodeHighlighter.Lang.TEXT -> appendOut("\n[文本模式] ${code.lines().size} 行 / ${code.length} 字符\n")
+            CodeHighlighter.Lang.TEXT -> appendOut("\n[文本模式] ${live.lines().size} 行 / ${live.length} 字符\n")
             else -> appendOut(
                 when (mode) {
                     CodeHighlighter.Lang.SMALI -> "\n[Smali] 语法检查请用 taffy_apk_rebuild(build) 的 smali 汇编；运行请在终端/工作区完成\n"
                     CodeHighlighter.Lang.C -> "\n[C/C++] 无本地编译器——可在终端（Linux 环境 rootfs 内 gcc/clang）或插件中编译\n"
                     CodeHighlighter.Lang.JAVA -> "\n[Java/Kt] 无本地编译器——可在终端（rootfs 内 javac/kotlinc）编译\n"
-                    CodeHighlighter.Lang.XML -> "\n[XML] ${code.lines().size} 行（Manifest 修改请用 taffy_apk_manifest_edit）\n"
-                    else -> "\n[Markdown] ${code.lines().size} 行 / ${code.length} 字符\n"
+                    CodeHighlighter.Lang.XML -> "\n[XML] ${live.lines().size} 行（Manifest 修改请用 taffy_apk_manifest_edit）\n"
+                    else -> "\n[Markdown] ${live.lines().size} 行 / ${live.length} 字符\n"
                 }
             )
         }
@@ -1389,7 +1426,10 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                     written to if (written) "已保存: ${f.absolutePath}" else "保存失败（私有目录不可写？）"
                 }
             }
-            if (ok) savedCode = text
+            if (ok) {
+                savedCode = text
+                tabs = EditorTabs.update(tabs, activeTab, code = text, savedCode = text)
+            }
             appendOut("\n[$result]\n")
             pushCheckpoint(if (zh) "手动保存" else "manual save")
             refreshRecent()
@@ -1413,6 +1453,11 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                 currentFilePath = target.absolutePath
                 val fresh = withContext(Dispatchers.IO) { FileStampUtil.stamp(target) }
                 if (fresh != null) fileStamps[target.absolutePath] = fresh
+                tabs = EditorTabs.update(
+                    tabs, activeTab,
+                    code = text, savedCode = text, name = target.name,
+                    path = target.absolutePath, untitled = false,
+                )
                 appendOut("\n[已另存为副本: ${target.absolutePath}]\n")
                 pushCheckpoint(if (zh) "另存" else "save-as")
                 refreshRecent()
@@ -1455,6 +1500,11 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                 if (detected == CodeHighlighter.Lang.EXT) {
                     CodeHighlighter.activePack = com.soreverse.mcp.core.EditorSyntaxPacks.forExt(name.substringAfterLast('.', ""))
                 }
+                tabs = EditorTabs.update(
+                    tabs, activeTab,
+                    code = text, savedCode = text, mode = detected,
+                    name = name, untitled = false,
+                )
             }
         }
     }
@@ -1463,7 +1513,9 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
         val name = currentFile
         if (name == null) { appendOut("\n[先打开或保存一个文件]\n"); return }
         val bakDir = File(context.filesDir, "editor_files/backup")
-        val latest = bakDir.listFiles { it -> it.name.startsWith("$name.") && it.name.endsWith(".bak") }
+        val cur = tabs.getOrNull(activeTab)
+        val base = if (cur != null) EditorTabs.safeFileBase(cur.name) + "-" + cur.uid.take(8) else name
+        val latest = bakDir.listFiles { it -> it.name.startsWith("$base.") && it.name.endsWith(".bak") }
             ?.maxByOrNull { it.lastModified() }
         if (latest == null) { appendOut("\n[没有可回滚的备份]\n") } else {
             scope.safeLaunch {
@@ -1474,9 +1526,11 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     }
 
     fun newFile() {
+        // 新开一个标签：旧实现直接覆盖当前标签，等于把当前未保存内容扔掉
         snapshotCurrent()
+        tabs = tabs + EditorTab(if (zh) "草稿" else "Draft", null, "", mode, true, "")
+        activeTab = tabs.size - 1
         setCode(""); savedCode = ""; currentFile = null; currentFilePath = null; showCompletions = false
-        tabs = tabs.toMutableList().also { it[activeTab] = EditorTab(if (zh) "草稿" else "Draft", null, "", mode, true) }
     }
 
     fun performJump(raw: String) {
@@ -1847,6 +1901,8 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
         ) {
             tabs.forEachIndexed { i, tabItem ->
                 val sel = i == activeTab
+                // 选中标签用实时 dirty（tabs 里的 code 有 250ms/2s 延迟），其余标签用自己的基线
+                val tabDirty = if (sel) dirty else tabItem.dirty
                 Tab(
                     selected = sel,
                     onClick = { switchTab(i) },
@@ -1854,7 +1910,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                     unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     text = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (sel && dirty) {
+                            if (tabDirty) {
                                 Box(
                                     Modifier
                                         .size(7.dp)

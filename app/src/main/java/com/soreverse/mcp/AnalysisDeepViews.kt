@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.layout.width
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.soreverse.mcp.core.EngineProvider
@@ -808,7 +809,9 @@ private fun pseudoWarnIsEngineNoise(w: String): Boolean {
     return m.contains("removing unreachable") ||
         m.contains("possible pic construction") ||
         m.contains("no calling convention") ||
-        m.contains("radare2 flags")
+        m.contains("radare2 flags") ||
+        m.contains("unreachable block") ||
+        m.contains("failed to recover")
 }
 
 /**
@@ -826,10 +829,13 @@ internal fun PseudoWarnPanel(
     onToggle: () -> Unit,
     zh: Boolean,
 ) {
-    val cs = MaterialTheme.colorScheme
     val real = warns.filterNot { pseudoWarnIsEngineNoise(it) }
     val noiseCount = warns.size - real.size
     val total = real.size + (if (boundary.isNotBlank()) 1 else 0)
+    // 全是引擎日志（跳过不可达块 / PIC 改写 / 无调用约定）时整块不出现：
+    // 这些提示对使用者没有任何动作含义，占一行位置也只会让人以为伪 C 出了问题。
+    if (total == 0) return
+    val cs = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
         shape = RoundedCornerShape(AppShape.sm),
@@ -889,4 +895,18 @@ internal fun PseudoWarnPanel(
             }
         }
     }
+}
+
+/** 指令行的机器码列（列开关打开时出现）：固定 78dp，等宽小字，超出省略。 */
+@Composable
+internal fun AsmBytesCell(hex: String, color: androidx.compose.ui.graphics.Color) {
+    Text(
+        hex,
+        style = MaterialTheme.typography.labelSmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+        color = color,
+        maxLines = 1,
+        softWrap = false,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        modifier = Modifier.width(78.dp),
+    )
 }

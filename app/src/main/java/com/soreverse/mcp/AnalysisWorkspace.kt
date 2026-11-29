@@ -4921,6 +4921,7 @@ private fun DisasmView(
     var query by rememberSaveable { mutableStateOf("") }
     var selecting by remember { mutableStateOf(false) }
     var sel by remember { mutableStateOf(emptySet<Int>()) }
+    var showBytes by rememberSaveable { mutableStateOf(false) }   // 机器码列开关（窄屏挤掉指令列，默认关）
     val shown = remember(parsed, query) {
         if (query.isBlank()) parsed
         else parsed.filter { t ->
@@ -4971,6 +4972,10 @@ private fun DisasmView(
                 modifier = Modifier.weight(1f),
             )
             if (shown.isNotEmpty()) {
+                SmallAction(
+                    if (showBytes) (if (zh) "机器码 ✓" else "Bytes ✓") else (if (zh) "机器码" else "Bytes"),
+                    active = showBytes,
+                ) { showBytes = !showBytes }
                 SmallAction(
                     if (selecting) (if (zh) "退出多选" else "Exit select") else (if (zh) "多选" else "Select"),
                     active = selecting,
@@ -5053,7 +5058,7 @@ private fun DisasmView(
                 Modifier.weight(1f).fillMaxWidth()
                     .verticalScroll(rememberScrollState()).padding(bottom = 10.dp),
             ) {
-                shown.forEachIndexed { idx, (a, _, instr) ->
+                shown.forEachIndexed { idx, (a, hexBytes, instr) ->
                     val nr = instrIsNoreturn(instr)
                     Row(
                         Modifier
@@ -5072,6 +5077,7 @@ private fun DisasmView(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.width(96.dp).clickable { if (!selecting && a.isNotBlank()) copyToClipboard(context, a, zh) },
                         )
+                        if (showBytes && hexBytes.isNotBlank()) AsmBytesCell(hexBytes, cs.onSurfaceVariant.copy(alpha = 0.7f))
                         Text(
                             disasmInstrAnnotated(instr, cs),
                             style = mono12,

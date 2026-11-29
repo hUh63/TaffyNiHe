@@ -24,6 +24,19 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -313,7 +326,41 @@ private fun MiniAction(
     }
 }
 
-/** 键盘上方的符号/命令键帽（Xed-Editor 的 ExtraKeys）：40×32dp、圆角、触感、长按连发。 */
+/**
+ * 顶栏命令按钮 —— 与 Xed-Editor 的 ToolbarAction 完全一致：
+ * 48dp 的 IconButton、无背景色块、图标或文字标签（preferText）、开关态用 primary 着色。
+ * 旧实现是带圆角背景的 pill，一整排彩色块是「壳看起来廉价」的主因。
+ */
+@Composable
+private fun XedActionButton(
+    label: String,
+    enabled: Boolean = true,
+    accent: Boolean = false,
+    icon: ImageVector? = null,
+    onClick: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val tint = when {
+        !enabled -> cs.onSurfaceVariant.copy(alpha = 0.38f)
+        accent -> cs.primary
+        else -> cs.onSurfaceVariant
+    }
+    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.size(48.dp)) {
+        if (icon != null) {
+            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
+        } else {
+            Text(
+                label,
+                fontSize = AppText.label,
+                fontWeight = FontWeight.Medium,
+                color = tint,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** 键盘上方的符号/命令键帽（Xed-Editor 的 ExtraKeys）：32×32dp、8dp 圆角、surfaceContainerHigh、长按连发。 */
 @Composable
 private fun KeyCap(
     label: String,
@@ -324,11 +371,11 @@ private fun KeyCap(
 ) {
     val haptic = LocalHapticFeedback.current
     val base = if (accent) MaterialTheme.colorScheme.primaryContainer
-    else MaterialTheme.colorScheme.surfaceContainerHighest
+    else MaterialTheme.colorScheme.surfaceContainerHigh
     Box(
         Modifier
-            .size(width = 38.dp, height = 34.dp)
-            .clip(RoundedCornerShape(9.dp))
+            .size(width = 32.dp, height = 32.dp)
+            .clip(RoundedCornerShape(8.dp))
             .background(if (enabled) base else base.copy(alpha = 0.35f))
             .holdable(
                 enabled = enabled,
@@ -368,6 +415,7 @@ private enum class EditorPanel { CONSOLE, FILES, OUTLINE }
  *  - 键帽：[Modifier.holdable] 统一实现长按连发与触感
  *  - 终端：控制台改用 :terminal-view 的 TerminalScreen（终端内核已下沉到 :terminal-emulator）
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     val editorContext = LocalContext.current.applicationContext
@@ -434,6 +482,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     var findRegex by remember { mutableStateOf(false) }
     var findCaseSensitive by remember { mutableStateOf(true) }
     var replaceExpanded by remember { mutableStateOf(false) }
+    var showFindOptions by remember { mutableStateOf(false) }
     // 大文件窗口化
     var viewerMode by remember { mutableStateOf(false) }
     // 编辑区
@@ -1639,230 +1688,300 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
         )
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .imePadding()
-            .padding(horizontal = 6.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        // 文件标签条（紧凑 chip；语言选择已移入底部状态栏，节省一整行）
-        LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            items(tabs.size) { i ->
-                val tabItem = tabs[i]
-                val sel = i == activeTab
-                // 标签用 M3 的「选中填充 / 未选透明」两态：选中 primaryContainer，
-                // 未选只给文字色 —— 一排实心灰块是旧壳最显廉价的观感来源。
-                val cs = MaterialTheme.colorScheme
-                Row(
-                    Modifier
-                        .height(34.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (sel) cs.primaryContainer else cs.surfaceContainerLow)
-                        .clickable { switchTab(i) }
-                        .padding(start = 12.dp, end = if (sel) 4.dp else 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        (if (sel && dirty) "● " else "") + (if (tabItem.untitled) (if (zh) "草稿" else "Draft") else tabItem.name),
-                        fontSize = AppText.body, fontWeight = if (sel) FontWeight.Medium else FontWeight.Normal,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = if (sel) cs.onPrimaryContainer else cs.onSurfaceVariant,
-                        modifier = Modifier.widthIn(max = 150.dp),
-                    )
-                    if (sel) {
-                        Text(
-                            "×", fontSize = AppText.bodyStrong, color = cs.onPrimaryContainer.copy(alpha = 0.7f),
-                            modifier = Modifier.clip(CircleShape).clickable { closeTab(i) }.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-            }
-        }
+    // ══════════════════════ UI：Xed-Editor 骨架 ══════════════════════
+    // 版式逐项照 Xed-Editor（MainContent.kt + tabs/editor/EditorTab.kt）：
+    //   ① TopAppBar：☰（文件抽屉）+ 命令动作（48dp 一项，按可用宽度裁切）+ MoreVert 溢出
+    //   ② PrimaryScrollableTabRow(edgePadding = 0, divider = {}) + HorizontalDivider
+    //   ③ 内容 Column：搜索面板 → 进度条 → 编辑器(weight = 1) → ExtraKeys
+    // Xed 的顶栏 title 为空（动作条优先占宽），文件名交给页签条。
+    val findFocus = remember { FocusRequester() }
+    LaunchedEffect(showFind) { if (showFind) runCatching { findFocus.requestFocus() } }
+    // 正则是否合法只取决于 pattern，别每次重组都跑一遍全文匹配
+    val regexErr = remember(showFind, findQuery, findRegex) {
+        showFind && findRegex && findQuery.isNotEmpty() && currentMatches() == null
+    }
+    val hitIndex = remember(matchCount, tf.selection.start) {
+        val k = matchCount.indexOfFirst { it >= tf.selection.start }
+        if (k < 0) matchCount.size else k
+    }
 
-        // 命令工具条（注册表驱动 + 溢出进命令面板）
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            BoxWithConstraints(Modifier.weight(1f)) {
-                val itemWidth = 74.dp
-                val slots = (maxWidth / itemWidth).toInt().coerceAtLeast(1)
-                val ids = toolbarIds.take((slots - 1).coerceAtLeast(1))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(ids) { id ->
-                        val cmd = EditorCommands.byId(id) ?: return@items
-                        MiniAction(
-                            label = cmd.label(zh),
-                            icon = cmd.icon,
-                            enabled = cmd.enabled(host),
-                            accent = cmd.isOn(host),
-                        ) { cmd.perform(host) }
-                    }
-                    items(textActions) { action ->
-                        if (action.showWhen(host)) MiniAction(label = action.label(zh)) { action.perform(host) }
-                    }
-                }
-            }
-            // 「历史」入口：checkpoint 栈（没有 History 图标可用，用文字符号，避免 Unresolved reference）
-            Box {
-                IconButton(
-                    onClick = { showHistoryMenu = true; reloadCheckpoints() },
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Text("⟲", fontSize = AppText.bodyStrong, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                DropdownMenu(expanded = showHistoryMenu, onDismissRequest = { showHistoryMenu = false }) {
-                    Text(
-                        (if (zh) "历史快照 · " else "History · ") + EditorCheckpointStore.MAX_COUNT + " +${EditorCheckpointStore.MAX_BYTES / (1024 * 1024)}MB",
-                        fontSize = AppText.label,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+    Column(Modifier.fillMaxSize().imePadding()) {
+        // ── ① 顶栏 ──
+        TopAppBar(
+            windowInsets = WindowInsets(0, 0, 0, 0),
+            navigationIcon = {
+                IconButton(onClick = { panel = if (panel == EditorPanel.FILES) null else EditorPanel.FILES }) {
+                    Icon(
+                        Icons.Default.Menu,
+                        if (zh) "文件" else "Files",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    if (checkpoints.isEmpty()) {
-                        DropdownMenuItem(
-                            text = { Text(if (zh) "暂无快照（编辑 8 秒后自动生成）" else "No checkpoints yet", fontSize = AppText.label) },
-                            onClick = { showHistoryMenu = false },
-                        )
-                    }
-                    checkpoints.forEach { cp ->
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    "#" + (cp.id % 10000) + " · " + cp.label + " · " + cp.lines + (if (zh) " 行" else "L"),
-                                    fontSize = AppText.label,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            onClick = { showHistoryMenu = false; restoreCheckpoint(cp) },
-                        )
-                    }
-                    if (checkpoints.isNotEmpty()) {
-                        DropdownMenuItem(
-                            text = { Text(if (zh) "清空历史快照" else "Clear checkpoints", fontSize = AppText.label, color = MaterialTheme.colorScheme.error) },
-                            onClick = {
-                                showHistoryMenu = false
-                                val key = sessionKey()
-                                scope.safeLaunch {
-                                    withContext(Dispatchers.IO) { EditorCheckpointStore.clear(context, key) }
-                                    reloadCheckpoints(key)
-                                }
-                            },
-                        )
-                    }
                 }
-            }
-            Box {
-                IconButton(onClick = { showMoreMenu = true }, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Default.MoreVert, if (zh) "更多" else "More", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
-                    DropdownMenuItem(
-                        text = { Text(if (zh) "命令面板 / 自定义工具条" else "Command palette / toolbar") },
-                        leadingIcon = { Icon(Icons.Default.Search, null) },
-                        onClick = { showMoreMenu = false; cmdQuery = ""; showCommandPalette = true },
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                (if (zh) "离开前确认" else "Confirm on exit") + " · " +
-                                    if (EditorSession.confirmOnExit) (if (zh) "开" else "on") else (if (zh) "关" else "off")
+            },
+            // Xed 的顶栏标题是空的（动作条优先占宽），文件名由下方的页签条显示
+            title = {},
+            actions = {
+                run {
+                    // 手机竖屏顶栏放得下：☰ + 3 个动作 + 溢出。Xed 是按 64dp 一项算宽度，
+                    // 但它的 title 为空且依赖父约束；这里固定 3 项，任何宽度都不会把标题区挤爆。
+                    val shown = if (toolbarIds.size > 4) toolbarIds.take(3) else toolbarIds
+                    val hidden = toolbarIds.drop(shown.size)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        shown.forEach { id ->
+                            val cmd = EditorCommands.byId(id) ?: return@forEach
+                            XedActionButton(
+                                label = cmd.label(zh),
+                                enabled = cmd.enabled(host),
+                                accent = cmd.isOn(host),
+                                icon = cmd.icon,
+                                onClick = { cmd.perform(host) },
                             )
-                        },
-                        onClick = {
-                            showMoreMenu = false
-                            val v = !EditorSession.confirmOnExit
-                            EditorSession.confirmOnExit = v
-                            EditorCommands.setConfirmOnExit(context, v)
-                        },
-                    )
-                    EditorCommands.grouped().forEach { (_, cmds) ->
-                        // 每组全部列出来：菜单本身可滚动，截断只会让新命令「找不到」
-                        cmds.forEach { cmd ->
-                            DropdownMenuItem(
-                                text = { Text(cmd.label(zh), color = if (cmd.enabled(host)) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant) },
-                                leadingIcon = if (cmd.icon != null) {
-                                    {
-                                        Icon(
-                                            imageVector = cmd.icon!!,
-                                            contentDescription = null,
-                                            tint = if (cmd.enabled(host)) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(18.dp),
+                        }
+                        if (hidden.isNotEmpty()) {
+                            Box(Modifier.wrapContentSize(Alignment.TopEnd)) {
+                                IconButton(onClick = { showMoreMenu = true }, modifier = Modifier.size(48.dp)) {
+                                    Icon(Icons.Default.MoreVert, if (zh) "更多" else "More", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                                    DropdownMenuItem(
+                                        text = { Text(if (zh) "命令面板 / 自定义工具条" else "Command palette / toolbar") },
+                                        leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(18.dp)) },
+                                        onClick = { showMoreMenu = false; cmdQuery = ""; showCommandPalette = true },
+                                    )
+                                    hidden.forEach { id ->
+                                        val cmd = EditorCommands.byId(id) ?: return@forEach
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    cmd.label(zh),
+                                                    color = if (cmd.isOn(host)) MaterialTheme.colorScheme.primary else Color.Unspecified,
+                                                )
+                                            },
+                                            leadingIcon = if (cmd.icon != null) {
+                                                { Icon(cmd.icon!!, null, modifier = Modifier.size(18.dp)) }
+                                            } else null,
+                                            enabled = cmd.enabled(host),
+                                            onClick = { showMoreMenu = false; cmd.perform(host) },
                                         )
                                     }
-                                } else null,
-                                enabled = cmd.enabled(host),
-                                onClick = { showMoreMenu = false; cmd.perform(host) },
-                            )
+                                    // 文本动作（Xed 的 EditorTextActionWindow）收进同一菜单
+                                    val shownActions = textActions.filter { it.showWhen(host) }
+                                    if (shownActions.isNotEmpty()) {
+                                        HorizontalDivider()
+                                        shownActions.forEach { action ->
+                                            DropdownMenuItem(
+                                                text = { Text(action.label(zh)) },
+                                                onClick = { showMoreMenu = false; action.perform(host) },
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider()
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                (if (zh) "离开前确认" else "Confirm on exit") + " · " +
+                                                    if (EditorSession.confirmOnExit) (if (zh) "开" else "on") else (if (zh) "关" else "off")
+                                            )
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            val v = !EditorSession.confirmOnExit
+                                            EditorSession.confirmOnExit = v
+                                            EditorCommands.setConfirmOnExit(context, v)
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text(if (zh) "历史快照" else "History snapshots") },
+                                        leadingIcon = { Text("⟲", fontSize = AppText.label, color = MaterialTheme.colorScheme.onSurfaceVariant) },
+                                        onClick = { showMoreMenu = false; showHistoryMenu = true; reloadCheckpoints() },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+            },
+        )
+
+        // ── ② 页签条 ──
+        PrimaryScrollableTabRow(
+            selectedTabIndex = activeTab.coerceIn(0, (tabs.size - 1).coerceAtLeast(0)),
+            modifier = Modifier.fillMaxWidth(),
+            edgePadding = 0.dp,
+            divider = {},
+        ) {
+            tabs.forEachIndexed { i, tabItem ->
+                val sel = i == activeTab
+                Tab(
+                    selected = sel,
+                    onClick = { switchTab(i) },
+                    selectedContentColor = MaterialTheme.colorScheme.primary,
+                    unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (sel && dirty) {
+                                Box(
+                                    Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary)
+                                )
+                                Spacer(Modifier.size(5.dp))
+                            }
+                            Text(
+                                if (tabItem.untitled) (if (zh) "草稿" else "Draft") else tabItem.name,
+                                fontSize = AppText.label,
+                                fontWeight = if (sel) FontWeight.Medium else FontWeight.Normal,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 132.dp),
+                            )
+                            if (sel) {
+                                Spacer(Modifier.size(2.dp))
+                                Text(
+                                    "×",
+                                    fontSize = AppText.bodyStrong,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable { closeTab(i) }
+                                        .padding(horizontal = 5.dp),
+                                )
+                            }
+                        }
+                    },
+                )
             }
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        // 查找/替换
-        if (showFind) {
-            val regexErr = findRegex && currentMatches() == null
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(AppShape.md))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(
-                        value = findQuery,
-                        onValueChange = { findQuery = it },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true,
-                        isError = regexErr,
-                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = AppText.body),
-                        label = { Text(if (zh) "查找" else "Find", fontSize = AppText.label) },
-                    )
-                    Text(
-                        if (regexErr) (if (zh) "正则错误" else "bad regex")
-                        else if (findQuery.isEmpty()) "" else "${matchCount.size} ${if (zh) "处" else "hits"}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (regexErr) MaterialTheme.colorScheme.error else edCursor,
-                    )
-                    MiniAction("Aa", accent = findCaseSensitive, enabled = !findRegex) { findCaseSensitive = !findCaseSensitive }
-                    MiniAction(".*", accent = findRegex) { findRegex = !findRegex }
-                    MiniAction("↑", matchCount.isNotEmpty()) { jumpToMatch(-1) }
-                    MiniAction("↓", matchCount.isNotEmpty()) { jumpToMatch(1) }
-                    MiniAction("⇄", accent = replaceExpanded) { replaceExpanded = !replaceExpanded }
-                    MiniAction("✕") { showFind = false }
-                }
-                if (replaceExpanded) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedTextField(
-                            value = replaceQuery,
-                            onValueChange = { replaceQuery = it },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = AppText.body),
-                            label = { Text(if (zh) "替换为" else "Replace with", fontSize = AppText.label) },
+        // ── ③ 内容 ──
+        Column(Modifier.fillMaxWidth().weight(1f)) {
+            // 搜索面板（EditorSearchPanel 版式：展开箭头 + 输入框 + MoreVert 选项 + ✕，底部 [上一个][下一个]…n/m）
+            if (showFind) {
+                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).fillMaxWidth()) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(onClick = { replaceExpanded = !replaceExpanded }) {
+                                    Text(
+                                        if (replaceExpanded) "▴" else "▾",
+                                        fontSize = AppText.bodyStrong,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                OutlinedTextField(
+                                    value = findQuery,
+                                    onValueChange = { findQuery = it },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 46.dp)
+                                        .focusRequester(findFocus),
+                                    singleLine = true,
+                                    isError = regexErr,
+                                    shape = RoundedCornerShape(8.dp),
+                                    textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                    trailingIcon = {
+                                        Box(Modifier.wrapContentSize(Alignment.TopEnd)) {
+                                            IconButton(onClick = { showFindOptions = true }) {
+                                                Icon(
+                                                    Icons.Default.MoreVert,
+                                                    if (zh) "选项" else "Options",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                            DropdownMenu(expanded = showFindOptions, onDismissRequest = { showFindOptions = false }) {
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                            Checkbox(checked = findCaseSensitive, onCheckedChange = null)
+                                                            Spacer(Modifier.size(12.dp))
+                                                            Text(if (zh) "区分大小写" else "Match case")
+                                                        }
+                                                    },
+                                                    onClick = { findCaseSensitive = !findCaseSensitive; showFindOptions = false },
+                                                )
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                                            Checkbox(checked = findRegex, onCheckedChange = null)
+                                                            Spacer(Modifier.size(12.dp))
+                                                            Text(if (zh) "正则表达式" else "Regex")
+                                                        }
+                                                    },
+                                                    onClick = { findRegex = !findRegex; showFindOptions = false },
+                                                )
+                                            }
+                                        }
+                                    },
+                                )
+                                IconButton(onClick = { showFind = false }) {
+                                    Text("✕", fontSize = AppText.bodyStrong, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            if (replaceExpanded) {
+                                Row(Modifier.fillMaxWidth()) {
+                                    Spacer(Modifier.size(48.dp))
+                                    OutlinedTextField(
+                                        value = replaceQuery,
+                                        onValueChange = { replaceQuery = it },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 46.dp)
+                                            .padding(horizontal = 8.dp),
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(8.dp),
+                                        textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                        placeholder = { Text(if (zh) "替换为" else "Replace", fontSize = AppText.label) },
+                                    )
+                                    Spacer(Modifier.size(48.dp))
+                                }
+                            }
+                        }
+                    }
+                    Spacer(Modifier.size(2.dp))
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.Start,
+                        ) {
+                            TextButton(onClick = { jumpToMatch(-1) }, enabled = matchCount.isNotEmpty()) {
+                                Text((if (zh) "上一个" else "Prev").uppercase(), fontSize = AppText.label)
+                            }
+                            TextButton(onClick = { jumpToMatch(1) }, enabled = matchCount.isNotEmpty()) {
+                                Text((if (zh) "下一个" else "Next").uppercase(), fontSize = AppText.label)
+                            }
+                            if (replaceExpanded) {
+                                TextButton(onClick = { replaceCurrentMatch() }, enabled = matchCount.isNotEmpty()) {
+                                    Text((if (zh) "替换" else "Replace").uppercase(), fontSize = AppText.label)
+                                }
+                                TextButton(onClick = { replaceAllMatches() }, enabled = matchCount.isNotEmpty()) {
+                                    Text((if (zh) "全部替换" else "Replace all").uppercase(), fontSize = AppText.label)
+                                }
+                            }
+                        }
+                        Text(
+                            if (regexErr) (if (zh) "正则错误" else "bad regex")
+                            else (if (matchCount.isEmpty()) "0/0" else "${hitIndex + 1}/${matchCount.size}"),
+                            fontSize = AppText.label,
+                            color = if (regexErr) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp),
                         )
-                        MiniAction(if (zh) "替换" else "Replace", matchCount.isNotEmpty()) { replaceCurrentMatch() }
-                        MiniAction(
-                            (if (zh) "全部 " else "All ") + matchCount.size,
-                            matchCount.isNotEmpty(),
-                        ) { replaceAllMatches() }
                     }
                 }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
-        }
 
-        // 编辑区
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .heightIn(min = 180.dp)
-                .clip(RoundedCornerShape(AppShape.md))
-                .background(edBg)
-                .border(1.dp, edBorder, RoundedCornerShape(AppShape.md)),
-        ) {
-            Box(Modifier.fillMaxSize()) {
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+
+            // 编辑器：Xed 里代码区是整块铺满（没有圆角卡片与外框），这里同样全幅
+            Box(Modifier.fillMaxWidth().weight(1f).background(edBg)) {
                 CodeMirrorEditor(
                     handle = cm,
                     colors = CmColors(
@@ -1901,7 +2020,6 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                     Text(
                         if (zh) "只读" else "read-only",
                         style = MaterialTheme.typography.labelSmall,
-                        // 深色编辑底用亮橙、浅色用压暗橙（AppPalette.orange 在白底上只有 3.15:1）
                         color = statusWarning(editorDark),
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -1968,160 +2086,157 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                     }
                 }
             }
-        }
 
-        // 输出预览条
-        if (output.isNotBlank()) {
+            // 输出预览条
+            if (output.isNotBlank()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(AppShape.sm))
+                        .background(TerminalColors.bg)
+                        .clickable { panel = EditorPanel.CONSOLE }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text("$", color = TerminalColors.prompt, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace))
+                    Text(
+                        output.lineSequence().lastOrNull { it.isNotBlank() } ?: "",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = TerminalColors.fg,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(if (zh) "展开 ⌃" else "open ⌃", style = MaterialTheme.typography.labelSmall, color = TerminalColors.dim)
+                }
+            }
+
+            // 细状态行（Xed 靠 sora 自带的滚动条提示位置，这里保留一条 22dp 的极细信息条）
             Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(AppShape.sm))
-                    .background(TerminalColors.bg)
-                    .clickable { panel = EditorPanel.CONSOLE }
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                Modifier.fillMaxWidth().height(22.dp).padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("$", color = TerminalColors.prompt, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace))
                 Text(
-                    output.lineSequence().lastOrNull { it.isNotBlank() } ?: "",
+                    "Ln $curLn:$curCol",
                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = TerminalColors.fg,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    "$editorLineCount ${if (zh) "行" else "L"} · ${code.length} ${if (zh) "字符" else "ch"}",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Text(if (zh) "展开 ⌃" else "open ⌃", style = MaterialTheme.typography.labelSmall, color = TerminalColors.dim)
-            }
-        }
-
-        // 键盘上方符号/命令键行
-        if (showExtraKeys) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item { KeyCap("Tab") { insertText(if (mode == CodeHighlighter.Lang.SHELL || mode == CodeHighlighter.Lang.SMALI) "\t" else "    ") } }
-                    item { KeyCap("←", repeatOnHold = true) { moveCaretTo(EditorTextOps.moveCaret(liveText(), tf.selection.start, -1)) } }
-                    item { KeyCap("→", repeatOnHold = true) { moveCaretTo(EditorTextOps.moveCaret(liveText(), tf.selection.start, 1)) } }
-                    item { KeyCap("↑", repeatOnHold = true) { moveCaretTo(EditorTextOps.moveCaretVertical(liveText(), tf.selection.start, -1)) } }
-                    item { KeyCap("↓", repeatOnHold = true) { moveCaretTo(EditorTextOps.moveCaretVertical(liveText(), tf.selection.start, 1)) } }
-                    item { KeyCap("Home") { moveCaretTo(EditorTextOps.moveCaretEdge(liveText(), tf.selection.start, false)) } }
-                    item { KeyCap("End") { moveCaretTo(EditorTextOps.moveCaretEdge(liveText(), tf.selection.start, true)) } }
-                    item {
-                        KeyCap("⌫", repeatOnHold = true) {
-                            applyTextOp(EditorTextOps.deleteBackward(liveText(), tf.selection.min, tf.selection.max))
-                        }
-                    }
-                    item { KeyCap("⏎") { insertText("\n") } }
-                    item { KeyCap("↶", accent = true, enabled = undoable) { doUndo() } }
-                    item {
-                        KeyCap("A-") {
-                            editorFontSize = (if (editorFontSize == 0) 13 else editorFontSize - 1).coerceIn(10, 24)
-                            persistInt("editor_font_size", editorFontSize)
-                        }
-                    }
-                    item {
-                        KeyCap("A+") {
-                            editorFontSize = (if (editorFontSize == 0) 13 else editorFontSize + 1).coerceIn(10, 24)
-                            persistInt("editor_font_size", editorFontSize)
-                        }
-                    }
-                    item {
-                        KeyCap("()", enabled = editorBracket != null) {
-                            editorBracket?.let { moveCaretTo(it.close) }
-                        }
-                    }
-                    item {
-                        val pct = if (!softWrap && editorHScroll.maxValue > 0) {
-                            (editorHScroll.value * 100 / editorHScroll.maxValue)
-                        } else 0
-                        Text(
-                            "↔$pct%",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                            color = edDim,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.width(48.dp),
-                        )
-                    }
-                    item {
-                        KeyCap("⇤", enabled = !softWrap, repeatOnHold = true) {
-                            scope.safeLaunch { editorHScroll.scrollBy(-320f) }
-                        }
-                    }
-                    item {
-                        KeyCap("⇥", enabled = !softWrap, repeatOnHold = true) {
-                            scope.safeLaunch { editorHScroll.scrollBy(320f) }
-                        }
-                    }
-                    item {
-                        KeyCap("⚠", accent = editorDiags.isNotEmpty(), enabled = editorDiags.isNotEmpty()) {
-                            editorDiags.firstOrNull()?.let { jumpToLine(it.line) }
-                        }
-                    }
-                    item { KeyCap("↷", enabled = redoable) { doRedo() } }
-                    item { KeyCap("💾", accent = true) { saveFile() } }
+                if (marks.isNotEmpty()) {
+                    Text(
+                        "±${marks.size}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = statusWarning(editorDark),
+                    )
                 }
-                LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(
-                        listOf(
-                            "{", "}", "(", ")", "[", "]", "<", ">", "\"", "'", "=", "+", "-", "*", "/", "\\",
-                            "|", "&", "!", "?", "#", "@", "_", ";", ":", ",", ".", "$", "%", "~", "^", "`",
-                        )
-                    ) { s ->
-                        KeyCap(s) { insertText(s) }
+                Box {
+                    Text(
+                        langLabel(mode, zh) + " ▾",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = edCursor,
+                        modifier = Modifier.clip(RoundedCornerShape(AppShape.xs)).clickable { showLangMenu = true }.padding(horizontal = 2.dp),
+                    )
+                    DropdownMenu(expanded = showLangMenu, onDismissRequest = { showLangMenu = false }) {
+                        CodeHighlighter.Lang.entries.forEach { m ->
+                            DropdownMenuItem(
+                                text = { Text((if (mode == m) "✓ " else "") + langLabel(m, zh)) },
+                                onClick = {
+                                    mode = m
+                                    if (m == CodeHighlighter.Lang.EXT) {
+                                        val ext = File(currentFilePath).extension
+                                        CodeHighlighter.activePack = com.soreverse.mcp.core.EditorSyntaxPacks.forExt(ext)
+                                            ?: com.soreverse.mcp.core.EditorSyntaxPacks.packs.firstOrNull()
+                                    }
+                                    showLangMenu = false
+                                },
+                            )
+                        }
                     }
                 }
-            }
-        }
-
-        // 状态条
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                "Ln $curLn : Col $curCol",
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                "$editorLineCount ${if (zh) "行" else "L"} · ${code.length} ${if (zh) "字符" else "ch"}",
-                style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            if (marks.isNotEmpty()) {
                 Text(
-                    "±${marks.size}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = statusWarning(editorDark),
-                )
-            }
-            Box {
-                Text(
-                    langLabel(mode, zh) + " ▾",
+                    (if (dirty) "● " else "✓ ") + (if (zh) "未保存" else "unsaved"),
                     style = MaterialTheme.typography.labelSmall,
-                    color = edCursor,
-                    modifier = Modifier.clip(RoundedCornerShape(AppShape.xs)).clickable { showLangMenu = true }.padding(horizontal = 2.dp),
+                    color = if (dirty) statusWarning(editorDark) else statusSuccess(editorDark),
                 )
-                DropdownMenu(expanded = showLangMenu, onDismissRequest = { showLangMenu = false }) {
-                    CodeHighlighter.Lang.entries.forEach { m ->
-                        DropdownMenuItem(
-                            text = { Text((if (mode == m) "✓ " else "") + langLabel(m, zh)) },
-                            onClick = {
-                                mode = m
-                                if (m == CodeHighlighter.Lang.EXT) {
-                                    val ext = File(currentFilePath).extension
-                                    CodeHighlighter.activePack = com.soreverse.mcp.core.EditorSyntaxPacks.forExt(ext)
-                                        ?: com.soreverse.mcp.core.EditorSyntaxPacks.packs.firstOrNull()
-                                }
-                                showLangMenu = false
-                            },
-                        )
+            }
+
+            // ExtraKeys（Xed: LazyRow + 32dp 键帽 + 8dp 间距 + 外层 8dp 内边距，拆成 命令 / 符号 两行）
+            if (showExtraKeys) {
+                Column(
+                    Modifier.fillMaxWidth().padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        item { KeyCap("Tab") { insertText(if (mode == CodeHighlighter.Lang.SHELL || mode == CodeHighlighter.Lang.SMALI) "\t" else "    ") } }
+                        item { KeyCap("←", repeatOnHold = true) { moveCaretTo(EditorTextOps.moveCaret(liveText(), tf.selection.start, -1)) } }
+                        item { KeyCap("→", repeatOnHold = true) { moveCaretTo(EditorTextOps.moveCaret(liveText(), tf.selection.start, 1)) } }
+                        item { KeyCap("↑", repeatOnHold = true) { moveCaretTo(EditorTextOps.moveCaretVertical(liveText(), tf.selection.start, -1)) } }
+                        item { KeyCap("↓", repeatOnHold = true) { moveCaretTo(EditorTextOps.moveCaretVertical(liveText(), tf.selection.start, 1)) } }
+                        item { KeyCap("Home") { moveCaretTo(EditorTextOps.moveCaretEdge(liveText(), tf.selection.start, false)) } }
+                        item { KeyCap("End") { moveCaretTo(EditorTextOps.moveCaretEdge(liveText(), tf.selection.start, true)) } }
+                        item {
+                            KeyCap("⌫", repeatOnHold = true) {
+                                applyTextOp(EditorTextOps.deleteBackward(liveText(), tf.selection.min, tf.selection.max))
+                            }
+                        }
+                        item { KeyCap("⏎") { insertText("\n") } }
+                        item { KeyCap("↶", accent = true, enabled = undoable) { doUndo() } }
+                        item { KeyCap("↷", enabled = redoable) { doRedo() } }
+                        item {
+                            KeyCap("A-") {
+                                editorFontSize = (if (editorFontSize == 0) 13 else editorFontSize - 1).coerceIn(10, 24)
+                                persistInt("editor_font_size", editorFontSize)
+                            }
+                        }
+                        item {
+                            KeyCap("A+") {
+                                editorFontSize = (if (editorFontSize == 0) 13 else editorFontSize + 1).coerceIn(10, 24)
+                                persistInt("editor_font_size", editorFontSize)
+                            }
+                        }
+                        item {
+                            KeyCap("()", enabled = editorBracket != null) {
+                                editorBracket?.let { moveCaretTo(it.close) }
+                            }
+                        }
+                        item {
+                            KeyCap("⇤", enabled = !softWrap, repeatOnHold = true) {
+                                scope.safeLaunch { editorHScroll.scrollBy(-320f) }
+                            }
+                        }
+                        item {
+                            KeyCap("⇥", enabled = !softWrap, repeatOnHold = true) {
+                                scope.safeLaunch { editorHScroll.scrollBy(320f) }
+                            }
+                        }
+                        item {
+                            KeyCap("⚠", accent = editorDiags.isNotEmpty(), enabled = editorDiags.isNotEmpty()) {
+                                editorDiags.firstOrNull()?.let { jumpToLine(it.line) }
+                            }
+                        }
+                        item { KeyCap("💾", accent = true) { saveFile() } }
+                    }
+                    LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(
+                            listOf(
+                                "{", "}", "(", ")", "[", "]", "<", ">", "\"", "'", "=", "+", "-", "*", "/", "\\",
+                                "|", "&", "!", "?", "#", "@", "_", ";", ":", ",", ".", "$", "%", "~", "^", "`",
+                            )
+                        ) { s ->
+                            KeyCap(s) { insertText(s) }
+                        }
                     }
                 }
             }
-            Text(
-                (if (dirty) "● " else "✓ ") + (if (zh) "未保存" else "unsaved"),
-                style = MaterialTheme.typography.labelSmall,
-                color = if (dirty) statusWarning(editorDark) else statusSuccess(editorDark),
-            )
         }
     }
 

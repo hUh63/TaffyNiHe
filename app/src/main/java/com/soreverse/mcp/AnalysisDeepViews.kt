@@ -910,3 +910,27 @@ internal fun AsmBytesCell(hex: String, color: androidx.compose.ui.graphics.Color
         modifier = Modifier.width(78.dp),
     )
 }
+
+/**
+ * 热点模式选点：按「两端度数之和」挑最热的调用关系，返回这些边的端点。
+ *
+ * 旧实现取度数 Top-N 节点 —— 这些热点函数（printf / memcpy 这类）之间往往互不调用，
+ * 子图里一条边都没有，画出来就是一片孤立方块（用户报告「热点模式的线呢」）。
+ */
+internal fun pickHotNodes(
+    edges: List<Pair<String, String>>,
+    inDeg: Map<String, Int>,
+    cap: Int,
+    deg: (String) -> Int,
+): List<String> {
+    val ranked = edges
+        .filter { it.first != it.second && inDeg.containsKey(it.first) && inDeg.containsKey(it.second) }
+        .sortedByDescending { deg(it.first) + deg(it.second) }
+        .take((cap / 2).coerceAtLeast(20))
+    val picked = LinkedHashSet<String>()
+    ranked.forEach { (f, t) ->
+        if (picked.size < cap) picked.add(f)
+        if (picked.size < cap) picked.add(t)
+    }
+    return picked.toList()
+}

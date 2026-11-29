@@ -81,6 +81,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -1800,9 +1801,10 @@ internal fun CfgCanvas(
         val w = layout.width.coerceAtLeast(1f) + 80f
         val h = layout.height.coerceAtLeast(1f) + 80f
         // 对标 Exbin CfgCanvasView.resetView()：fitAll + 40px 内边距、居中显示（画布无悬浮面板，无需预留安全区）。
-        // 下限 0.22：完整模式动辄几百个块，真正 fit 下来只有 0.02 —— 那时每个节点不到 2px，
-        // 整张图糊成一条线，用户按 + 也找不回内容。宁可只显示一部分、靠拖动浏览，也要保持可读。
-        scale = min(viewport.width / w, viewport.height / h).coerceIn(0.22f, 2.5f)
+        // 下限 0.05：完整模式要能一眼看到整张图。之前卡在 0.22 时 400 块只显示中间一小块、
+        // 还偏在右下角，用户以为「视图卡住/控制不了」。缩到 0.05 时节点走 dotMode（屏幕固定半径
+        // 的圆点）、连线宽度也不随缩放变细，所以「小但看得见」。
+        scale = min(viewport.width / w, viewport.height / h).coerceIn(0.05f, 2.5f)
         pan = Offset.Zero
     }
 
@@ -2256,6 +2258,28 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCfgScene(
     val radius = CornerRadius(8f * density * scl)
     val barW = 3.5f * density * scl
     if (!showText) {
+        // 全景视角（fit 到全图，sc 很小）用圆点：矩形在这个尺寸下只剩几条 1px 的线，
+        // 混着连线看就是「一坨错乱的线」。圆点半径按屏幕像素固定（不随缩放消失），
+        // 按角色色合并成几条 Path 一次画完。
+        if (sc < TEXT_HIDE_SCALE) {
+            val dotR = 2.6f * density
+            val groups = LinkedHashMap<Color, Path>()
+            layout.boxes.forEach { box ->
+                if (box.isDummy) return@forEach
+                val c = when {
+                    box.index == selected -> colors.primary
+                    box.index == layout.entryIndex -> entryColor
+                    layout.returnIndices.contains(box.index) -> returnColor
+                    layout.loopHeadIndices.contains(box.index) -> loopColor
+                    else -> colors.onSurfaceVariant
+                }
+                groups.getOrPut(c) { Path() }.addOval(
+                    Rect(center = Offset(px(box.cx), py(box.cy)), radius = dotR)
+                )
+            }
+            groups.forEach { (c, path) -> drawPath(path, c) }
+            return
+        }
         // 大图 / 手势进行中 / 缩放过小：不画文字，并把节点矩形按角色色合并成 6~7 条 Path。
         // 逐节点 drawRoundRect 在千块级图上是每帧 2~3 千次 draw call（再加上小地图和网格点），
         // 拖动时 Frametime 直接爆掉 —— 这是「图能拖但手机发烫、拖动掉帧」的主因。

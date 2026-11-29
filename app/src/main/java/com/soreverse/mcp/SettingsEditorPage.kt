@@ -1743,6 +1743,24 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                                     Icon(Icons.Default.MoreVert, if (zh) "更多" else "More", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 DropdownMenu(expanded = showMoreMenu, onDismissRequest = { showMoreMenu = false }) {
+                                    // Xed 没有底部状态栏：行列/语言/未保存这些信息收进这里（未保存状态另有页签圆点）
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                "Ln $curLn:$curCol · $editorLineCount ${if (zh) "行" else "L"}" +
+                                                    (if (dirty) (if (zh) " · 未保存" else " · unsaved") else ""),
+                                                fontSize = AppText.label,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        },
+                                        onClick = {},
+                                        enabled = false,
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text((if (zh) "语言" else "Language") + " · " + langLabel(mode, zh)) },
+                                        onClick = { showMoreMenu = false; showLangMenu = true },
+                                    )
+                                    HorizontalDivider()
                                     DropdownMenuItem(
                                         text = { Text(if (zh) "命令面板 / 自定义工具条" else "Command palette / toolbar") },
                                         leadingIcon = { Icon(Icons.Default.Search, null, modifier = Modifier.size(18.dp)) },
@@ -1795,6 +1813,22 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                                         leadingIcon = { Text("⟲", fontSize = AppText.label, color = MaterialTheme.colorScheme.onSurfaceVariant) },
                                         onClick = { showMoreMenu = false; showHistoryMenu = true; reloadCheckpoints() },
                                     )
+                                }
+                                DropdownMenu(expanded = showLangMenu, onDismissRequest = { showLangMenu = false }) {
+                                    CodeHighlighter.Lang.entries.forEach { m ->
+                                        DropdownMenuItem(
+                                            text = { Text((if (mode == m) "✓ " else "") + langLabel(m, zh)) },
+                                            onClick = {
+                                                mode = m
+                                                if (m == CodeHighlighter.Lang.EXT) {
+                                                    val ext = File(currentFilePath).extension
+                                                    CodeHighlighter.activePack = com.soreverse.mcp.core.EditorSyntaxPacks.forExt(ext)
+                                                        ?: com.soreverse.mcp.core.EditorSyntaxPacks.packs.firstOrNull()
+                                                }
+                                                showLangMenu = false
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -2110,63 +2144,6 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                     )
                     Text(if (zh) "展开 ⌃" else "open ⌃", style = MaterialTheme.typography.labelSmall, color = TerminalColors.dim)
                 }
-            }
-
-            // 细状态行（Xed 靠 sora 自带的滚动条提示位置，这里保留一条 22dp 的极细信息条）
-            Row(
-                Modifier.fillMaxWidth().height(22.dp).padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    "Ln $curLn:$curCol",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    "$editorLineCount ${if (zh) "行" else "L"} · ${code.length} ${if (zh) "字符" else "ch"}",
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (marks.isNotEmpty()) {
-                    Text(
-                        "±${marks.size}",
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-                        color = statusWarning(editorDark),
-                    )
-                }
-                Box {
-                    Text(
-                        langLabel(mode, zh) + " ▾",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = edCursor,
-                        modifier = Modifier.clip(RoundedCornerShape(AppShape.xs)).clickable { showLangMenu = true }.padding(horizontal = 2.dp),
-                    )
-                    DropdownMenu(expanded = showLangMenu, onDismissRequest = { showLangMenu = false }) {
-                        CodeHighlighter.Lang.entries.forEach { m ->
-                            DropdownMenuItem(
-                                text = { Text((if (mode == m) "✓ " else "") + langLabel(m, zh)) },
-                                onClick = {
-                                    mode = m
-                                    if (m == CodeHighlighter.Lang.EXT) {
-                                        val ext = File(currentFilePath).extension
-                                        CodeHighlighter.activePack = com.soreverse.mcp.core.EditorSyntaxPacks.forExt(ext)
-                                            ?: com.soreverse.mcp.core.EditorSyntaxPacks.packs.firstOrNull()
-                                    }
-                                    showLangMenu = false
-                                },
-                            )
-                        }
-                    }
-                }
-                Text(
-                    (if (dirty) "● " else "✓ ") + (if (zh) "未保存" else "unsaved"),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (dirty) statusWarning(editorDark) else statusSuccess(editorDark),
-                )
             }
 
             // ExtraKeys（Xed: LazyRow + 32dp 键帽 + 8dp 间距 + 外层 8dp 内边距，拆成 命令 / 符号 两行）

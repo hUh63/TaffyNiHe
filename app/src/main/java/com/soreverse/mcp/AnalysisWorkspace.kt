@@ -13039,7 +13039,7 @@ private fun buildCallSubgraph(
                 seen.toList()
             }
         }
-        else -> all.sortedByDescending { deg(it) }
+        else -> pickHotNodes(edges, inDeg, cap, ::deg).ifEmpty { all.sortedByDescending { deg(it) }.take(cap) }
     }
     val selected: List<String> = if (picked.size > cap) picked.take(cap) else picked
     val idx = HashMap<String, Int>(selected.size * 2)

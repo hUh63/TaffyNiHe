@@ -30,8 +30,10 @@ internal class SoraEditorAdapter {
     val readyState = mutableStateOf(false)
 
     var lang: CodeHighlighter.Lang = CodeHighlighter.Lang.TEXT
-    var gutter = true
-    var wrap = false
+
+    // 注意：属性名不能叫 gutter/wrap —— 会和下面的 setGutter/setWordWrap 撞 JVM 签名。
+    private var gutterOn = true
+    private var wrapOn = false
 
     /** CM6 时代把 WebView 的日志丢进控制台；sora 没有 JS 层，留个空钩子。 */
     var onLog: ((String) -> Unit)? = null
@@ -106,11 +108,11 @@ internal class SoraEditorAdapter {
     }
 
     fun setGutter(on: Boolean) {
-        gutter = on
+        gutterOn = on
     }
 
     fun setWordWrap(on: Boolean) {
-        wrap = on
+        wrapOn = on
     }
 
     fun setDiffMarks(marks: List<Triple<Int, String, String>>) {

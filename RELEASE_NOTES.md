@@ -1,3 +1,45 @@
+## 塔菲逆核 v1.6.6 —— arm64 快速包换到共享 Rizin SDK 架构，与多 ABI 包用同一套原生库
+
+### 这次改的是「仓库里的预编译 so」，不是 Kotlin / C++ 代码
+
+v1.6.5 的 native 优化（专用入口并入共享 RzCore、外加 `rzCommandBatch`）只对多 ABI 发行包生效：
+arm64 快速包用的是仓库 `jniLibs` 里的预编译 `librz_native.so`，CI 不编 native。
+
+回填时才暴露问题：仓库里那份是**很久以前「静态链接 rizin」** 的 60.7 MB 单文件，
+而 CI 现在产出的是**共享 Rizin SDK** 架构（4 MB 的 `librz_native.so` + 一整套 `librz_*.so`）。
+只替换其中任何一个文件，快速包都会在 `dlopen` 阶段直接失败（缺 `librz_core.so`）。
+
+这次把整套换掉：
+
+```
+librz_native.so 4.0MB · librz_arch.so 45MB · librz_core.so 2.7MB · librz_bin.so 2.2MB
+libcore_ghidra.so 9.7MB · libexbin_decomp.so 1.9MB · librz_util/type/io/hash/debug/…
+libc++_shared.so 1.4MB（NDK 30 版，与新的 librz 匹配）
+```
+
+依赖闭合已校验：`librz_native.so` 需要 9 个 `librz_*.so`、`libcore_ghidra.so` 需要 27 个，
+全部在 `jniLibs` 里（读 ELF 的 `DT_NEEDED` 逐条对过）。
+
+### 顺带修了 CI 的回填能力
+
+`build-multiabi.yml` 新增 `backfill_arm64` 开关：手动 dispatch 时勾上，就把本次编出的原生库
+自动 strip 后提交回 `jniLibs`。两个坑都写进了注释：①未 strip 的 `librz_native.so` 有 237 MB，
+超过 GitHub 100 MB 单文件限制（第一次就是这么被 `pre-receive hook` 拒掉的）；
+②只能 `git add` 明确清单，不能加整个目录——同目录还有 `libfrida_server.so`(51MB) 和
+4 个 `libblutter_*.so`(各 41MB)。
+
+### 影响
+
+- **arm64 快速包**现在跑共享 SDK 架构，与 4 个多 ABI 发行包同一套原生库 ——
+  v1.6.5 的 native 收益（CFG/函数列表/交叉引用不再各自从头全量分析）在快速包上也生效了。
+- **多 ABI 发行包本身功能与 v1.6.5 一致**，本次没有 Kotlin / C++ 代码改动。
+- 仓库体积增长约 56 MB（60.7 MB 的单文件被 4 MB + 一整套 `librz_*.so` 替换）。
+
+### 建议实测
+
+换架构后建议装一次快速包确认：打开 SO → 函数列表能出 → CFG 能画 → 伪 C 能出。
+任何一步出现 `RIZIN_UNAVAILABLE` 说明 `dlopen` 链没走通，`git revert e19128772` 可退回旧架构。
+
 ## 塔菲逆核 v1.6.5 —— native 层：专用入口全部并入共享 RzCore；CFG 画布把每帧的上万次 draw call 压到十几次
 
 ### native：同一份 SO 不再被分析五六遍

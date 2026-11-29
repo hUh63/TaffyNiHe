@@ -342,48 +342,49 @@ jobs:
           path: app/src/main/jniLibs/${{ matrix.abi }}/librz_native.so
           if-no-files-found: error
 
-      # 回填：把本次编出的 librz_native.so 提交回仓库 jniLibs。
+      # 回填：把本次编出的原生库提交回仓库 jniLibs。
       #
-      # 为什么需要它：arm64-v8a 快速包（build-apk.yml）不跑 cmake，直接用仓库里预编译的
-      # librz_native.so。native 改动不回填，快速包就一直跑旧库 —— 调用新符号靠
-      # runCatching 降级，不崩，但拿不到任何收益。
+      # 为什么必须**整套**回填，而不是只换 librz_native.so：
+      # CI 编出来的是「共享 Rizin SDK」架构 —— librz_native.so 只有约 4 MB，DT_NEEDED 里
+      # 依赖 librz_core.so 等一整套 librz_*.so；而仓库里现存的是很久以前「静态链接 rizin」
+      # 的 60.7 MB 单文件版本。只替换其中任何一个，arm64 快速包都会在 dlopen 阶段直接失败
+      # （实测：只换 librz_native.so 时它缩到 4.1 MB，缺 librz_core.so 一定加载不起来）。
       #
-      # 两个坑：
-      #  ① 必须 strip。带调试符号的产物 237 MB，远超 GitHub 100 MB 单文件限制（第一次尝试
-      #     就是这样被 pre-receive hook 拒掉的）；`--strip-unneeded` 只去 .symtab/调试段，
-      #     动态符号表（JNI 导出）原样保留，与 AGP 打包时做的是同一件事。
-      #  ② 放在 upload-artifact **之后**：artifact 与 package job 继续用未 strip 的版本，
-      #     仓库里存 strip 版（减小仓库体积，功能等价）。
+      # 另外必须 strip：带调试符号的产物 237 MB，远超 GitHub 100 MB 单文件限制。
+      # `--strip-unneeded` 只去 .symtab/调试段，动态符号表（JNI 导出）原样保留。
+      # strip 放在 artifact 上传之后，package job 与 artifact 继续用未 strip 的版本。
       #
       # 只在手动 dispatch 且勾选 backfill_arm64 时执行。jniLibs 不在本 workflow 的
       # push.paths 里，所以这次提交不会反过来触发 multiabi（会触发一次 build-apk，正好验证）。
-      - name: 回填 librz_native.so 到仓库 jniLibs（可选）
+      - name: 回填原生库到仓库 jniLibs（可选）
         if: matrix.abi == 'arm64-v8a' && inputs.backfill_arm64 == true
         run: |
           set -euo pipefail
-          SRC="build/native-${{ matrix.abi }}/librz_native.so"
-          DST="app/src/main/jniLibs/${{ matrix.abi }}/librz_native.so"
-          [ -s "$SRC" ] || { echo "::error::找不到新编的 $SRC"; exit 1; }
-          cp -f "$SRC" "$DST"
+          D="app/src/main/jniLibs/${{ matrix.abi }}"
+          [ -s "$D/librz_core.so" ] || { echo "::error::缺少 $D/librz_core.so —— 当前构建不是共享 SDK 架构，拒绝回填"; exit 1; }
           STRIP="$(ls "${ANDROID_NDK_HOME}"/toolchains/llvm/prebuilt/*/bin/llvm-strip 2>/dev/null | head -1 || true)"
           if [ -z "${STRIP:-}" ]; then STRIP="$(command -v llvm-strip || command -v strip)"; fi
-          BEFORE=$(stat -c%s "$DST")
-          "$STRIP" --strip-unneeded "$DST"
-          AFTER=$(stat -c%s "$DST")
-          echo "strip: $BEFORE -> $AFTER bytes"
-          if [ "$AFTER" -ge 100000000 ]; then
-            echo "::error::strip 后仍有 $AFTER 字节，超过 GitHub 100MB 单文件限制"
-            exit 1
-          fi
-          if git diff --quiet -- "$DST"; then
-            echo "librz_native.so 内容与仓库一致，无需回填"
-            exit 0
-          fi
+          FILES="$(ls "$D"/librz_native.so "$D"/librz_*.so "$D"/libcore_ghidra.so "$D"/libexbin_decomp.so "$D"/libxanso_native.so "$D"/libc++_shared.so 2>/dev/null | sort -u)"
+          echo "回填清单："
+          for f in $FILES; do
+            [ -f "$f" ] || continue
+            before=$(stat -c%s "$f")
+            "$STRIP" --strip-unneeded "$f" 2>/dev/null || true
+            after=$(stat -c%s "$f")
+            printf '  %-46s %10s -> %10s\n' "$(basename "$f")" "$before" "$after"
+            if [ "$after" -ge 100000000 ]; then
+              echo "::error::$(basename "$f") strip 后仍有 $after 字节，超过 GitHub 100MB 单文件限制"
+              exit 1
+            fi
+          done
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git config http.postBuffer 524288000
-          git add "$DST"
-          git commit -m "build(native): 回填 arm64-v8a librz_native.so（strip 后 $(du -h "$DST" | cut -f1)，源提交 ${{ github.sha }}）"
+          # 只加清单里的文件：jniLibs 目录下还有 libfrida_server(51MB)/libblutter(41MB×4) 等
+          # 与本改动无关的大库，不能一起提交
+          for f in $FILES; do [ -f "$f" ] && git add "$f"; done
+          if git diff --cached --quiet; then echo "原生库无变化，跳过提交"; exit 0; fi
+          git commit -m "build(native): 回填 arm64-v8a 共享 Rizin SDK 整套原生库（源提交 ${{ github.sha }}）"
           for i in 1 2 3; do
             if git push origin HEAD:main; then echo "回填已提交"; exit 0; fi
             echo "push 失败，第 $i 次重试（先 rebase 到最新 main）"

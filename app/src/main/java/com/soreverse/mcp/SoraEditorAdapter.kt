@@ -61,20 +61,27 @@ internal class SoraEditorAdapter {
         syncSel()
     }
 
-    fun canUndo(): Boolean = handle.canUndo()
+    /** 撤销/重做可用性（CM6 版是 State，这里保持同形状，事件回调时刷新）。 */
+    val canUndo = mutableStateOf(false)
+    val canRedo = mutableStateOf(false)
 
-    fun canRedo(): Boolean = handle.canRedo()
+    private fun syncUR() {
+        canUndo.value = handle.canUndo()
+        canRedo.value = handle.canRedo()
+    }
 
     fun undo() {
         handle.undo()
         snapText.value = handle.currentText()
         syncSel()
+        syncUR()
     }
 
     fun redo() {
         handle.redo()
         snapText.value = handle.currentText()
         syncSel()
+        syncUR()
     }
 
     fun foldAll() = Unit
@@ -136,6 +143,7 @@ internal class SoraEditorAdapter {
             lines = e?.text?.lineCount ?: 1,
             len = e?.text?.length ?: 0,
         )
+        syncUR()
     }
 
     /** 光标移动（不改变文本时也同步行/列）。 */
@@ -150,6 +158,7 @@ internal class SoraEditorAdapter {
             lines = e?.text?.lineCount ?: 1,
             len = e?.text?.length ?: 0,
         )
+        syncUR()
     }
 
     private fun syncSel() {
@@ -163,5 +172,6 @@ internal class SoraEditorAdapter {
             lines = e?.text?.lineCount ?: 1,
             len = e?.text?.length ?: 0,
         )
+        syncUR()
     }
 }

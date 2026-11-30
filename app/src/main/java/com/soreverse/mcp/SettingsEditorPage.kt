@@ -230,7 +230,12 @@ private fun cmLangName(m: CodeHighlighter.Lang): String = when (m) {
                         "method" to Regex("^\\s*\\.method[^\\n]*?\\s([\\w$<>]+)\\("),
                         "class" to Regex("^\\s*\\.class[^\\n]*?L([\\w/$]+);"),
                     )
+                    CodeHighlighter.Lang.JSON -> listOf(
+                        "key" to Regex("^\\s{0,4}\"([^\"]{1,60})\"\\s*:"),
+                    )
                     CodeHighlighter.Lang.XML -> listOf(
+                        // 元素名（排除闭合标签 </x>）
+                        "tag" to Regex("^\\s*<([a-zA-Z][\\w.:-]*)[\\s>/]"),
                         "id" to Regex("android:id=\"@\\+id/([\\w.]+)\""),
                     )
                     // 汇编：标签就是跳转目标；.globl/.type 给出的符号名也一并列出
@@ -1316,6 +1321,14 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     }
     fun sendRepl(cmd: String) {
         if (cmd.isBlank() || !sessionActive) return
+        if (Regex("^\\s*[!$]?\\s*pip3?\\b").containsMatchIn(cmd)) {
+            replInput = ""
+            appendOut(
+                "\n[内置 Python 只带标准库，没有 pip]\n" +
+                    "装第三方包：在 shell 里用系统 Python（pip3 install xxx），或推到 Linux rootfs 里 pip install\n"
+            )
+            return
+        }
         replInput = ""
         appendOut(">>> $cmd\n")
         writeToSession(cmd)

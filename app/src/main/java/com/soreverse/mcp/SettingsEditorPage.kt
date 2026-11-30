@@ -1747,9 +1747,10 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     LaunchedEffect(cm.snapText.value) {
         val snap = cm.snapText.value
         if (code != snap) {
+            // 只有「文本变长」才算一次输入：删字/整段替换后弹补全是最烦人的
+            val grew = snap.length >= code.length
             code = snap
-            // 用户输入的时间点：自动补全按「停顿多久」决定是否触发
-            lastInputAt = System.currentTimeMillis()
+            if (grew) lastInputAt = System.currentTimeMillis()
         }
     }
     val cmSelNow = cm.sel.value

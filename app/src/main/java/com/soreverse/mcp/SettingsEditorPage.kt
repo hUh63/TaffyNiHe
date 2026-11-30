@@ -194,19 +194,6 @@ private fun langLabel(m: CodeHighlighter.Lang, zh: Boolean): String = when (m) {
 }
 
 /** 塔菲的语言枚举 → CM 语言包名（assets/editor/cm.js 的 LANG 表）。 */
-private fun cmLangName(m: CodeHighlighter.Lang): String = when (m) {
-    CodeHighlighter.Lang.PYTHON -> "python"
-    CodeHighlighter.Lang.SHELL -> "plain"
-    CodeHighlighter.Lang.JSON -> "json"
-    CodeHighlighter.Lang.SMALI -> "smali"
-    CodeHighlighter.Lang.C -> "cpp"
-    CodeHighlighter.Lang.JAVA -> "java"
-    CodeHighlighter.Lang.XML -> "xml"
-    CodeHighlighter.Lang.MD -> "markdown"
-    CodeHighlighter.Lang.ASM -> "asm"
-    CodeHighlighter.Lang.EXT -> "plain"
-    CodeHighlighter.Lang.TEXT -> "plain"
-}
 
     private val outlineRuleCache = java.util.concurrent.ConcurrentHashMap<CodeHighlighter.Lang, List<Pair<String, Regex>>>()
 
@@ -488,10 +475,8 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     // 大文件窗口化
     var viewerMode by remember { mutableStateOf(false) }
     // 编辑区
-    // 编辑器渲染层：WebView + CodeMirror 6；业务层通过它设文本/选区、跳行、取选中内容。
-    // 渲染层换成 WebView + CodeMirror 6：文本真源在 JS 侧，这里持一份同步影子副本
-    // （cm.currentText()），界面派生计算读节流的 code，打字路径不整页重算。
-    // 渲染层 = sora-editor（Xed-Editor 同款）；SoraEditorAdapter 提供与 CM6 句柄相同的 API
+    // 渲染层 = sora-editor（Xed-Editor 同款）。SoraEditorAdapter 给它套了一层
+    // 「全文读写 / 选区 / 撤销 / 诊断 / 差异标记」的门面，业务代码不直接碰 CodeEditor。
     val cm = remember { SoraEditorAdapter() }
     fun liveText(): String = cm.currentText()
     val editorScroll = rememberScrollState()
@@ -1766,7 +1751,6 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
         }
     }
     // 语言 / 行号 / 折行 / 差异标记：全部交给 CM 的扩展重新配置
-    LaunchedEffect(mode) { cm.setLanguage(cmLangName(mode)) }
     LaunchedEffect(showLineNumbers) { cm.setGutter(showLineNumbers) }
     LaunchedEffect(softWrap) { cm.setWordWrap(softWrap) }
     LaunchedEffect(marks) {

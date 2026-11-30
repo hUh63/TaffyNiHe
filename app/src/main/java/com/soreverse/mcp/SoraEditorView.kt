@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.soreverse.mcp.core.EditorLexer
 import io.github.rosemoe.sora.event.ContentChangeEvent
+import io.github.rosemoe.sora.event.EditorKeyEvent
 import io.github.rosemoe.sora.event.SelectionChangeEvent
 import io.github.rosemoe.sora.lang.EmptyLanguage
 import io.github.rosemoe.sora.lang.analysis.AnalyzeManager
@@ -216,6 +217,20 @@ internal class SoraEditorHandle {
         e.setDiagnostics(container)
     }
 
+    /**
+     * 光标在 View 内的像素坐标（x, y = 光标所在行的顶部，已含滚动偏移）。
+     * 用来把补全弹层贴到光标处 —— 旧实现把弹层钉在编辑区底部，光标在屏幕上半部时
+     * 用户要横跨半屏去点候选项。
+     */
+    fun cursorPoint(): Pair<Float, Float> {
+        val e = editor ?: return 0f to 0f
+        return runCatching {
+            val c = e.cursor
+            val off = e.layout.getCharLayoutOffset(c.leftLine, c.leftColumn)
+            off[1] to off[0]
+        }.getOrDefault(0f to 0f)
+    }
+
     fun cursorLine0(): Int = editor?.cursor?.leftLine ?: 0
 
     fun lineCount(): Int = editor?.text?.lineCount ?: 1
@@ -389,9 +404,12 @@ internal fun SoraEditorView(
     markColors: Map<EditorDiffMarks.Mark, Color> = emptyMap(),
     onTextChanged: (text: String?, selectionStart: Int, selectionEnd: Int) -> Unit,
     onCursorMoved: (line0: Int, column0: Int) -> Unit,
+    /** 外接键盘的 Ctrl 组合键（save/undo/redo/find/findReplace/selectall/dup/comment/jump）。 */
+    onShortcut: ((String) -> Unit)? = null,
 ) {
     val onText = rememberUpdatedState(onTextChanged)
     val onCursor = rememberUpdatedState(onCursorMoved)
+    val onShort = rememberUpdatedState(onShortcut)
     val density = LocalDensity.current
     val fontPx = with(density) { fontSizeSp.sp.toPx() }
     val scheme = remember(dark, colors) { TaffyScheme(dark, colors) }
@@ -438,6 +456,28 @@ internal fun SoraEditorView(
                     val full: String? = if (this.text.length <= 2_000_000) this.text.toString() else null
                     handle.lastEmitted = full
                     onText.value(full, a, b)
+                }
+                // 外接键盘：Ctrl+S/Z/Y/F/H/A/D//（与桌面编辑器一致）。命中就吃掉事件，
+                // 不让 sora 自己再处理一遍（否则 Ctrl+Z 会撤销两回）。
+                subscribeEvent(EditorKeyEvent::class.java) { e, _ ->
+                    if (e.action != android.view.KeyEvent.ACTION_DOWN || !e.isCtrlPressed) return@subscribeEvent
+                    val cmd = when (e.keyCode) {
+                        android.view.KeyEvent.KEYCODE_S -> "save"
+                        android.view.KeyEvent.KEYCODE_Z -> if (e.isShiftPressed) "redo" else "undo"
+                        android.view.KeyEvent.KEYCODE_Y -> "redo"
+                        android.view.KeyEvent.KEYCODE_F -> "find"
+                        android.view.KeyEvent.KEYCODE_H -> "replace"
+                        android.view.KeyEvent.KEYCODE_A -> "selectall"
+                        android.view.KeyEvent.KEYCODE_D -> "duplicate"
+                        android.view.KeyEvent.KEYCODE_SLASH -> "comment"
+                        android.view.KeyEvent.KEYCODE_G -> "gotoline"
+                        android.view.KeyEvent.KEYCODE_SPACE -> "completion"
+                        else -> null
+                    }
+                    if (cmd != null && onShort.value != null) {
+                        onShort.value?.invoke(cmd)
+                        e.result(true)
+                    }
                 }
                 subscribeEvent(SelectionChangeEvent::class.java) { _, _ ->
                     runCatching {

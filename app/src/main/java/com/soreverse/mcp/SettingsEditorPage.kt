@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -618,7 +619,25 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                 }.getOrNull()
             }
             if (text != null) {
-                code = text; tf = TextFieldValue(text); cm.setText(text, 0); savedCode = text; currentFile = null; currentFilePath = null
+                val dispName = runCatching {
+                    context.contentResolver.query(uri, null, null, null, null)?.use { c ->
+                        val i = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                        if (i >= 0 && c.moveToFirst()) c.getString(i) else null
+                    }
+                }.getOrNull() ?: (uri.lastPathSegment ?: "picked.txt").substringAfterLast('/')
+                val detected = CodeHighlighter.Lang.fromExt(dispName.substringAfterLast('.', ""))
+                // 先快照当前标签（局部函数 snapshotCurrent 定义在后面，这里内联）
+                tabs = tabs.toMutableList().also { it[activeTab] = it[activeTab].copy(code = cm.currentText(), mode = mode) }
+                // SAF 选的文件没有文件系统路径：开一个新标签，保存时落到私有目录
+                tabs = tabs + EditorTab(dispName, null, text, detected, false, text)
+                activeTab = tabs.size - 1
+                code = text
+                tf = TextFieldValue(text)
+                cm.setText(text, 0)
+                savedCode = text
+                currentFile = dispName
+                currentFilePath = null
+                mode = detected
                 refreshUndoState()
             }
         }
@@ -823,7 +842,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     // 光标所在括号块的行范围：参考线用它把「正在改的那块」画成主色，
     // 大纲用它显示每个符号的块区间（折叠的可用替代——不改文档内容，只做导航）。
     val blockLineRange = remember(code, tf.selection.min) {
-        runCatching {
+        if (code.length > 200_000) null else runCatching {
             val blk = EditorCodeIntel.enclosingBlock(code, tf.selection.min) ?: return@runCatching null
             EditorTextOps.lineOf(code, blk.first) to EditorTextOps.lineOf(code, blk.second)
         }.getOrNull()
@@ -1378,11 +1397,16 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
         }
     }
 
-    val aiReady = remember { runCatching { EditorAiHelper.isReady(EditorAiHelper.config(SettingsStore(context))) }.getOrDefault(false) }
     var aiBusy by remember { mutableStateOf(false) }
 
     fun requestAiAssist(question: String = "解释这段代码的功能、潜在问题，并给出改进建议（含代码）。") {
         if (liveText().isBlank()) { appendOut("\n[AI] 代码为空，先写点内容\n"); return }
+        // 每次请求前读一次配置：旧实现用 remember 缓存的 aiReady，改完 AI 配置要退出重进才生效
+        val cfgNow = EditorAiHelper.config(SettingsStore(context))
+        if (!runCatching { EditorAiHelper.isReady(cfgNow) }.getOrDefault(false)) {
+            appendOut("\n[AI 未配置] 到「设置 → AI」填端点 / Key / 模型后再试\n")
+            return
+        }
         aiBusy = true
         panel = EditorPanel.CONSOLE
         appendOut("\n── 🤖 AI 助手 ──\n[发送中] $question\n")
@@ -2097,6 +2121,27 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                     markColors = markColors,
                     onTextChanged = { txt, a, b -> cm.onEditorText(txt, a, b) },
                     onCursorMoved = { line0, col0 -> cm.onCursor(line0, col0) },
+                    // 外接键盘：Ctrl+S/Z/Y/F/H/A/D// 等（桌面编辑器习惯）
+                    onShortcut = { cmd ->
+                        when (cmd) {
+                            "save" -> saveFile()
+                            "undo" -> doUndo()
+                            "redo" -> doRedo()
+                            "find" -> showFind = true
+                            "replace" -> {
+                                showFind = true
+                                replaceExpanded = true
+                            }
+                            "gotoline" -> showJump = true
+                            "completion" -> requestCompletion("complete")
+                            "selectall" -> {
+                                moveCaretTo(0)
+                                cm.setSelectionOffsets(0, liveText().length)
+                            }
+                            "duplicate" -> EditorCommands.byId("line.dup")?.let { if (it.enabled(host)) it.perform(host) }
+                            "comment" -> EditorCommands.byId("line.comment")?.let { if (it.enabled(host)) it.perform(host) }
+                        }
+                    },
                 )
 
                 // WebView 加载 assets 有几百毫秒的空白期：盖一层同色底，避免闪白
@@ -2128,13 +2173,25 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                 }
 
                 if (showCompletions && mode != CodeHighlighter.Lang.TEXT) {
-                    Column(
-                        Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .heightIn(max = 190.dp)
-                            .background(edBg.copy(alpha = 0.96f), RoundedCornerShape(AppShape.md)),
-                    ) {
+                    // 弹层贴在光标那一行下方（放不下就翻到上方）：原来钉在编辑区底部，
+                    // 光标在屏幕上半部时用户要横跨半屏去点候选项。
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val dn = LocalDensity.current
+                        val panelW = minOf(340.dp, maxWidth - 8.dp)
+                        val panelMaxH = minOf(190.dp, maxHeight - 8.dp)
+                        val pt = remember(curLn, curCol, showCompletions) { cm.cursorPoint() }
+                        val xDp = with(dn) { pt.first.toDp() }
+                        val yDp = with(dn) { pt.second.toDp() }
+                        val x = xDp.coerceIn(4.dp, (maxWidth - panelW - 4.dp).coerceAtLeast(4.dp))
+                        val below = yDp + 24.dp
+                        val y = if (below + panelMaxH > maxHeight) (yDp - panelMaxH).coerceAtLeast(0.dp) else below
+                        Column(
+                            Modifier
+                                .offset(x = x, y = y)
+                                .width(panelW)
+                                .heightIn(max = panelMaxH)
+                                .background(edBg.copy(alpha = 0.97f), RoundedCornerShape(AppShape.md)),
+                        ) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 (completionVia.ifBlank { if (zh) "补全" else "Completion" }) + if (completing) " · 分析中…" else "",
@@ -2179,6 +2236,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                                     )
                                 }
                             }
+                        }
                         }
                     }
                 }

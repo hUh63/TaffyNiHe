@@ -1643,7 +1643,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                 "toggle:pairs" -> {
                     autoPair = !autoPair
                     persistBool("editor_auto_pair", autoPair)
-                    appendOut("\n[自动配对括号由编辑器库提供，始终生效]\n")
+                    appendOut(if (autoPair) "\n[自动补右括号: 开]\n" else "\n[自动补右括号: 关]\n")
                 }
                 "toggle:guides" -> {
                     showIndentGuides = !showIndentGuides
@@ -1663,7 +1663,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                 "toggle:autoindent" -> {
                     autoIndent = !autoIndent
                     persistBool("editor_auto_indent", autoIndent)
-                    appendOut("\n[自动缩进由编辑器库提供，始终生效]\n")
+                    appendOut(if (autoIndent) "\n[回车自动缩进: 开]\n" else "\n[回车自动缩进: 关]\n")
                 }
                 "nav:bracket" -> {
                     val m = editorBracket
@@ -2120,6 +2120,8 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                     fontSizeSp = contentFontSize.value,
                     lineNumbers = showLineNumbers,
                     wordWrap = softWrap,
+                    autoPair = autoPair,
+                    autoIndent = autoIndent,
                     modifier = Modifier.fillMaxSize(),
                     marks = marks,
                     markColors = markColors,

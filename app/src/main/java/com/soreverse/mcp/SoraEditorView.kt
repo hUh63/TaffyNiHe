@@ -243,6 +243,8 @@ private class TaffyCodeEditor(context: Context) : CodeEditor(context) {
     var appliedFontPx: Float = -1f
     var appliedWrap: Boolean? = null
     var appliedLineNumbers: Boolean? = null
+    var appliedPairs: Boolean? = null
+    var appliedIndent: Boolean? = null
     var appliedDiff: Map<Int, Int>? = null
     var analyzer: EditorAnalyzer? = null
 }
@@ -259,13 +261,16 @@ private class TaffyCodeEditor(context: Context) : CodeEditor(context) {
 private class TaffyLanguage(
     private val analyzer: AnalyzeManager,
     private val syntax: EditorLexer.Syntax,
+    private val autoPair: Boolean = true,
+    private val autoIndent: Boolean = true,
 ) : EmptyLanguage() {
 
     override fun getAnalyzeManager(): AnalyzeManager = analyzer
 
-    override fun getSymbolPairs(): SymbolPairMatch = SYMBOL_PAIRS
+    override fun getSymbolPairs(): SymbolPairMatch = if (autoPair) SYMBOL_PAIRS else EMPTY_PAIRS
 
     override fun getIndentAdvance(text: ContentReference, line: Int, column: Int): Int {
+        if (!autoIndent) return 0
         val src = runCatching {
             val l = text.getLine(line)
             l.substring(0, column.coerceIn(0, l.length))
@@ -298,6 +303,8 @@ private class TaffyLanguage(
     }
 
     companion object {
+        private val EMPTY_PAIRS = SymbolPairMatch()
+
         private val SYMBOL_PAIRS = SymbolPairMatch().apply {
             putPair("(", SymbolPairMatch.SymbolPair("(", ")"))
             putPair("[", SymbolPairMatch.SymbolPair("[", "]"))
@@ -399,6 +406,9 @@ internal fun SoraEditorView(
     fontSizeSp: Float,
     lineNumbers: Boolean,
     wordWrap: Boolean,
+    /** 自动补全右括号 / 自动缩进：由语言层实现，切换后立即生效。 */
+    autoPair: Boolean = true,
+    autoIndent: Boolean = true,
     modifier: Modifier = Modifier,
     marks: Map<Int, EditorDiffMarks.Mark> = emptyMap(),
     markColors: Map<EditorDiffMarks.Mark, Color> = emptyMap(),
@@ -494,7 +504,7 @@ internal fun SoraEditorView(
                 ed.setColorScheme(scheme)
                 ed.appliedScheme = scheme
             }
-            if (ed.appliedLang != lang) {
+            if (ed.appliedLang != lang || ed.appliedPairs != autoPair || ed.appliedIndent != autoIndent) {
                 val syntax = lang.lexerSyntax()
                 if (syntax == null) {
                     ed.analyzer = null
@@ -504,10 +514,12 @@ internal fun SoraEditorView(
                     val analyzer = EditorAnalyzer(syntax, KIND_COLOR_IDS)
                     analyzer.setDiffLines(diffLines)
                     ed.analyzer = analyzer
-                    ed.setEditorLanguage(TaffyLanguage(analyzer, syntax))
+                    ed.setEditorLanguage(TaffyLanguage(analyzer, syntax, autoPair, autoIndent))
                     ed.appliedDiff = diffLines
                 }
                 ed.appliedLang = lang
+                ed.appliedPairs = autoPair
+                ed.appliedIndent = autoIndent
             }
             // 差异行变了：换 map + 重跑一次分析（LineBackground 只能由分析结果整体产出）。
             // 用内容比较而不是引用比较 —— 调用方会周期性重算出新 map，

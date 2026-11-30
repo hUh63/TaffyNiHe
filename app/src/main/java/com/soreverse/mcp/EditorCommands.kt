@@ -250,12 +250,15 @@ internal object EditorCommands {
         EditorCommand("view.pairs", "自动配对括号", "Auto pairs", G_VIEW, icon = Icons.Filled.Code, isOn = { it.flag("pairs") }) { it.act("toggle:pairs") },
         EditorCommand("view.autoindent", "自动缩进", "Auto indent", G_VIEW, icon = Icons.Filled.FormatIndentIncrease, isOn = { it.flag("autoindent") }) { it.act("toggle:autoindent") },
         EditorCommand("view.wrap", "自动换行", "Word wrap", G_VIEW, icon = Icons.Filled.AspectRatio, isOn = { it.flag("wrap") }) { it.act("toggle:wrap") },
-        EditorCommand("view.guides", "缩进参考线", "Indent guides", G_VIEW, icon = Icons.Filled.FormatIndentIncrease, isOn = { it.flag("guides") }) { it.act("toggle:guides") },
+        // sora 0.24 没有缩进参考线能力：置灰，避免「点了什么都不发生」的假按钮
+        EditorCommand("view.guides", "缩进参考线（当前内核不支持）", "Indent guides (unsupported)", G_VIEW, icon = Icons.Filled.FormatIndentIncrease, enabled = { false }) { it.act("toggle:guides") },
         EditorCommand("nav.bracket", "跳到配对括号", "Jump to match", G_NAV, icon = Icons.Filled.MyLocation) { it.act("nav:bracket") },
         // 折叠：CM6 自带 foldAll/unfoldAll，关掉行号也照样能折（折叠槽是独立 gutter）
-        EditorCommand("view.foldall", "折叠全部", "Fold all", G_VIEW, icon = Icons.Filled.KeyboardArrowUp) { it.act("fold:all") },
-        EditorCommand("view.unfoldall", "展开全部", "Unfold all", G_VIEW, icon = Icons.Filled.KeyboardArrowDown) { it.act("fold:none") },
-        EditorCommand("view.foldcur", "折叠/展开当前块", "Toggle fold", G_VIEW, icon = Icons.Filled.Code) { it.act("fold:current") },
+        // sora 没有「隐藏行」的折叠内核：置灰（行号槽三角仍由 EditorAnalyzer 的 CodeBlock 绘制），
+        // 需要按块移动时用下面的「上一块 / 下一块」。
+        EditorCommand("view.foldall", "折叠全部（当前内核不支持）", "Fold all (unsupported)", G_VIEW, icon = Icons.Filled.KeyboardArrowUp, enabled = { false }) { it.act("fold:all") },
+        EditorCommand("view.unfoldall", "展开全部（当前内核不支持）", "Unfold all (unsupported)", G_VIEW, icon = Icons.Filled.KeyboardArrowDown, enabled = { false }) { it.act("fold:none") },
+        EditorCommand("view.foldcur", "折叠当前块（当前内核不支持）", "Toggle fold (unsupported)", G_VIEW, icon = Icons.Filled.Code, enabled = { false }) { it.act("fold:current") },
         EditorCommand("nav.prevblock", "上一块", "Prev block", G_NAV, icon = Icons.Filled.ArrowUpward) { it.act("nav:prevblock") },
         EditorCommand("nav.nextblock", "下一块", "Next block", G_NAV, icon = Icons.Filled.ArrowDownward) { it.act("nav:nextblock") },
         EditorCommand("nav.block", "选中所在块", "Select block", G_NAV, icon = Icons.Filled.SelectAll) { it.act("nav:block") },

@@ -656,7 +656,9 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
             val bakDir = File(context.filesDir, "editor_files/backup").apply { mkdirs() }
             val base = EditorTabs.safeFileBase(f.name)
             val bak = File(bakDir, "$base.${System.currentTimeMillis()}.bak")
-            if (f.length() > 256L * 1024 * 1024) return
+            // 编辑器只打开 ≤8 MiB 的文本：备份上限跟着收到 16 MiB
+            // （原来是 256 MiB，保留 5 份 = 最多 1.3 GB 私有目录）
+            if (f.length() > 16L * 1024 * 1024) return
             f.inputStream().use { ins -> bak.outputStream().use { outs -> ins.copyTo(outs) } }
             bakDir.listFiles { it -> it.name.startsWith("$base.") }
                 ?.sortedByDescending { it.lastModified() }?.drop(5)?.forEach { it.delete() }
@@ -1207,11 +1209,19 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                 runCatchingCancellable {
                     if (!LspClient.ensureStarted(context)) return@runCatchingCancellable false
                     LspClient.didChange(liveText())
-                    Thread.sleep(1200)
+                    kotlinx.coroutines.delay(1200)
                     true
                 }.getOrDefault(false)
             }
-            val diags = if (ok) LspClient.takeDiagnostics() else emptyList()
+            if (!ok) {
+                // 没配置/没启动语言服务器 ≠ 没有问题：旧实现会输出「（无诊断问题）」，误导
+                appendOut(
+                    "\n── 诊断 (LSP) ──\n[LSP 未启动] 到「设置 → 编辑器 → LSP」配置语言服务器后重试；" +
+                        "内置的结构性检查（括号/语法）在编辑时实时显示\n"
+                )
+                return@safeLaunch
+            }
+            val diags = LspClient.takeDiagnostics()
             // 同时把诊断画到编辑器里（整行波浪线）：只在控制台里列文字太远，
             // 原来的自绘红底已经随 BasicTextField 一起去掉了。
             cm.setDiagnostics(
@@ -1700,8 +1710,10 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     val dirty = code != savedCode
     // 换文件后不能留着上一个文件的波浪线
     LaunchedEffect(currentFile) { cm.setDiagnostics(emptyList()) }
-    // 未保存状态暴露给 MainActivity（切换底部导航时做「离开前确认」）
-    LaunchedEffect(dirty) { EditorSession.dirty = dirty }
+    // 未保存状态暴露给 MainActivity（切换底部导航时做「离开前确认」）：
+    // 旧实现只看当前标签，后台标签有改动时切走不会提示。
+    val anyTabDirty = dirty || tabs.any { it.dirty }
+    LaunchedEffect(anyTabDirty) { EditorSession.dirty = anyTabDirty }
     LaunchedEffect(Unit) { EditorSession.confirmOnExit = EditorCommands.confirmOnExit(context) }
     // 光标行列由 onCursorMoved 回传：原来每次重组都对着 liveText() 从头扫到光标，
     // 2 MB 文件里这就是每帧几十万次字符比较。

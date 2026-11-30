@@ -2177,8 +2177,8 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                     // 光标在屏幕上半部时用户要横跨半屏去点候选项。
                     BoxWithConstraints(Modifier.fillMaxSize()) {
                         val dn = LocalDensity.current
-                        val panelW = minOf(340.dp, maxWidth - 8.dp)
-                        val panelMaxH = minOf(190.dp, maxHeight - 8.dp)
+                        val panelW = 340.dp.coerceAtMost(maxWidth - 8.dp)
+                        val panelMaxH = 190.dp.coerceAtMost(maxHeight - 8.dp)
                         val pt = remember(curLn, curCol, showCompletions) { cm.cursorPoint() }
                         val xDp = with(dn) { pt.first.toDp() }
                         val yDp = with(dn) { pt.second.toDp() }

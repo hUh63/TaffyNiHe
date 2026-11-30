@@ -46,6 +46,9 @@ internal class SoraEditorAdapter {
 
     fun currentText(): String = handle.currentText()
 
+    /** 光标在编辑区内的像素坐标（x, y=行顶），补全弹层贴光标用。 */
+    fun cursorPoint(): Pair<Float, Float> = handle.cursorPoint()
+
     fun setText(text: String, caret: Int = -1) {
         handle.setText(text, caret)
         snapText.value = text

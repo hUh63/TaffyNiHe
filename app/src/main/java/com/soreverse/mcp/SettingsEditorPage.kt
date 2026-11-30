@@ -1539,9 +1539,13 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
         if (name == null) { appendOut("\n[先打开或保存一个文件]\n"); return }
         val bakDir = File(context.filesDir, "editor_files/backup")
         val cur = tabs.getOrNull(activeTab)
-        val base = if (cur != null) EditorTabs.safeFileBase(cur.name) + "-" + cur.uid.take(8) else name
-        val latest = bakDir.listFiles { it -> it.name.startsWith("$base.") && it.name.endsWith(".bak") }
-            ?.maxByOrNull { it.lastModified() }
+        // 备份有两套命名：保存前快照写「<消毒名>.<时间戳>.bak」，关闭标签写「<消毒名>-<uid8>.<时间戳>.bak」。
+        // 旧实现只匹配后者，导致「保存前的那份备份」永远回滚不到。
+        val fileBase = if (cur != null) EditorTabs.safeFileBase(cur.name) else name
+        val tabBase = if (cur != null) fileBase + "-" + cur.uid.take(8) else name
+        val latest = bakDir.listFiles { f ->
+            f.name.endsWith(".bak") && (f.name.startsWith("$fileBase.") || f.name.startsWith("$tabBase."))
+        }?.maxByOrNull { it.lastModified() }
         if (latest == null) { appendOut("\n[没有可回滚的备份]\n") } else {
             scope.safeLaunch {
                 val text = withContext(Dispatchers.IO) { runCatchingCancellable { latest.readText() }.getOrNull() }

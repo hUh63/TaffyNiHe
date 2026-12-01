@@ -1,3 +1,70 @@
+## 塔菲逆核 v1.7.6 —— 上游同步（太墟 v1.12→v1.14 / SOMCP）+ 启动「第一下不等」+ 真 bug
+
+### 上游同步：太墟 v1.12 → v1.14
+
+**JGit 7.8.1 → 5.13.5.202508271544-r**
+
+JGit 6.x 起依赖 Java 11 API（`InputStream.readNBytes`，Android 13 / API 33 才内置）。本项目 minSdk 29，
+在 Android 10–12 上任何走到这些路径的 Git 调用都会抛 `NoSuchMethodError` —— 而 `LinkageError`
+不是 `Exception`，`catch (e: Exception)` 拦不住，只能崩。上游现在固定在 Java 8 LTS 的 5.13.x 分支。
+配套删掉了 `GitManager` 里 6.x 才有的 `ProgressMonitor.showDuration` override。
+
+（`feature:git` 目前没有接入塔菲界面 —— 塔菲的 Git 页走 rootfs 里的 git 命令行 ——
+但它的依赖确实打在 APK 里：这是 3.4 MB 包体，也是一条会被误触的崩溃路径。）
+
+**setup_jadx.sh：JADX 安装从来没成功过**
+
+发行 tag 带前缀 `v`（`v1.5.0`），而 zip 资源名不带（`jadx-1.5.0.zip`）。原实现用同一个变量拼两处，
+实际请求的是 `jadx-v1.5.0.zip` —— 三个镜像全部 404。于是终端里「安装 JADX-CLI」永远停在下载失败。
+现在 tag 与版本号分开，并补了 `--print-urls` 无网络回归入口（可以直接断言最终 URL）。
+
+**PRoot 停止改三级链路**
+
+PRoot 是 tracer：它对 SIGTERM 没有反应；直接 SIGKILL 会让它 trace 的全部子进程 reparent 到 init，
+继续占着端口、锁着 rootfs 目录 —— 用户看到的就是「port already in use」「umount: target is busy」，
+而且重启 App 也收不回来。现在按上游同源实现改成 **SIGTERM → SIGQUIT（tracer 自己收掉 tracee）→ SIGKILL**，
+并在杀根之前快照整棵后代，最后按快照逐个补刀。`Process.pid()` 是 API 33 才有的方法，
+子进程 pid 改从 `/proc/self/task/<tid>/children` 读。
+
+**sora-editor 0.24.7 试过、回退了**
+
+0.24.7 移除了 `CodeEditor.setDiagnostics(DiagnosticsContainer)`，改成 `registerDiagnosticProvider` 机制，
+属于破坏性 API 变更。它不是本版必须的东西，先留在 0.24.6，等有明确收益再整体适配。
+
+### 上游同步：SOMCP
+
+v1.0.23 之后只有 CI / license / README 类调整。唯一实质修复是 #38「伪 C 打印器空指针」——
+塔菲在 v1.5.87 已经同源修过（守卫 console context + `pdg → pdgj → pdd` 回退链），本次无需再跟。
+
+### 启动：「点哪都快」这一批做的是「别让第一下等」
+
+**权限探测移出主线程** —— 真正的元凶
+
+`Application.onCreate` 里原来会直接调 `isRootAvailable()` 只为打一行日志。它是
+`su id` 的一次 fork + 等待（超时 8 秒）：有 root 的设备上，Root 管理器弹授权框、用户没点，
+主线程就会一直等到超时 —— 表现就是「启动白屏几秒」。现在这行日志和 Logcat 提示都挪到后台。
+
+**引擎预热提前到用户点击之前**
+
+`NativeSoEngine` 构造会 dlopen LIEF / XAnSo / unidbg / Frida 四套 native。
+现在首屏稳定后（约 4 秒）由低优先级后台线程预热，第一次点「打开文件」不再等这段加载。
+
+**启动分段计时**
+
+应用日志里直接给 `boot=xx ms taixu=xx ms verify=xx ms`，卡在哪一段可以直接读出来，
+不再是靠猜。
+
+### 顺带修掉的真 bug
+
+**rootfs 执行超时其实无效**
+
+先阻塞读完管道、再 `waitFor(timeout)` —— 命令「不输出也不退出」时永远走不到超时那一步，
+rootfs 里一条 `sleep 999` 就能把执行通道永久占住。现在由看门狗线程到点强杀。
+
+**内核切换后 ExtraKeys 的 `⇤ / ⇥` 是假按钮**（上一批残留）
+
+它们滚的是 BasicTextField 时代的 ScrollState，sora 根本不看它 —— 改成「上移行 / 下移行」。
+
 ## 塔菲逆核 v1.7.5 —— 编辑器第五批排查（保存 / 多标签 / 备份语义 / 假开关）
 
 ### 保存：草稿不再每点一次就多出一个文件

@@ -364,12 +364,32 @@ object LinuxRootfs {
                     put("HOME", "/root")
                 }
                 pb.redirectErrorStream(true)
+                // start() 前后记录 fork 该进程的线程 tid：Process.pid() 是 API 33 才有的方法，
+                // 拿不到 tracer 的 pid 就没法在 SIGKILL 之前发 SIGQUIT 让它收掉 tracee。
+                val forkTid = android.os.Process.myTid()
                 val proc = pb.start()
+                val prootPid = ProotStop.childPidOfThread(forkTid)
+                // 超时由看门狗线程强杀：readCapped 是阻塞读，命令「不输出也不退出」时
+                // 会一直挂在 read 上，原来的「先读完再 waitFor(timeout)」等于没有超时。
+                val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
+                val watchdog = Thread {
+                    runCatching {
+                        if (!proc.waitFor(timeoutSec, java.util.concurrent.TimeUnit.SECONDS)) {
+                            timedOut.set(true)
+                            ProotStop.stop(proc, prootPid)
+                        }
+                    }
+                }
+                watchdog.isDaemon = true
+                watchdog.start()
                 // readNBytes(int) 是 API 33 才有的方法，minSdk 26 上会 NoSuchMethodError
                 val output = readCapped(proc.inputStream, 16 * 1024 * 1024).decodeToString()
-                val finished = proc.waitFor(timeoutSec, java.util.concurrent.TimeUnit.SECONDS)
-                if (!finished) {
-                    proc.destroy()
+                val finished = runCatching {
+                    proc.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
+                }.getOrDefault(false)
+                if (timedOut.get() || !finished) {
+                    // 幂等：看门狗可能已经停过一次
+                    ProotStop.stop(proc, prootPid)
                     ExecResult(-1, output, "proot")
                 } else {
                     ExecResult(proc.exitValue(), output, "proot")

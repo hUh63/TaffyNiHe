@@ -42,8 +42,10 @@ coreSplashscreen = "1.2.0"
 baselineprofile = "1.5.0"
 profileinstaller = "1.4.1"
 uiautomator = "2.4.1"
-# JGit（MGit 同源技术栈）：宿主侧直接管理工作区 Git 仓库，无需沙箱 git
-jgit = "7.8.1.202611041320-r"
+# JGit（MGit 同源技术栈）：宿主侧直接管理工作区 Git 仓库，无需沙箱 git。
+# 固定在 Java 8 LTS 的 5.13.x 分支（上游太墟 #113 同源修复）：6.x 起依赖 Java 11 API
+#（如 InputStream.readNBytes，Android 13 / API 33 才内置），在 Android 10–12 上抛 NoSuchMethodError。
+jgit = "5.13.5.202508271544-r"
 # A2UI（Agent-to-UI）：智能体以 JSON Lines 描述界面、客户端渲染原生 Compose 组件的官方协议实现
 a2ui = "1.0.0-alpha01"
 # Media3：A2UI Video / AudioPlayer 的原生播放器（控件与拖动进度）

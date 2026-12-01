@@ -766,8 +766,6 @@ class GitManager(
             override fun endTask() = Unit
 
             override fun isCancelled(): Boolean = false
-
-            override fun showDuration(enabled: Boolean) = Unit
         }
 
     companion object {

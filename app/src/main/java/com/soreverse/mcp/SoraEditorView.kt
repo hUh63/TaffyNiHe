@@ -83,9 +83,35 @@ internal class SoraEditorHandle {
     /** 挂载/卸载回调：业务层用它驱动「编辑器加载中…」占位。 */
     internal var onAttach: ((Boolean) -> Unit)? = null
 
+    /**
+     * 业务层视角的「当前文档」：编辑器 View 被重建（旋转、页面回收）时新 View 是空文档，
+     * 而 Compose 侧的 LaunchedEffect 只在 text 变化时才推文，于是编辑区会空白。
+     * 挂载时用它回填。
+     */
+    @Volatile
+    internal var lastDoc: String = ""
+
+    /** View 还没挂载时收到的整篇文本（异步打开文件的竞态），挂载时补上。 */
+    private var pendingText: String? = null
+    private var pendingCaret: Int = -1
+
     internal fun bind(e: CodeEditor?) {
+        if (e == null) {
+            editor = null
+            lastEmitted = null
+            return
+        }
         editor = e
-        if (e == null) lastEmitted = null
+        // 新挂载的编辑器内容为空时，把业务层已有的正文推回去（含「尚未挂载就 setText」的那份）
+        val pending = pendingText
+        val caret = if (pending != null) pendingCaret else -1
+        pendingText = null
+        pendingCaret = -1
+        val want = pending ?: lastDoc
+        if (want.isNotEmpty() && e.text.length == 0) {
+            e.setText(want)
+            if (caret >= 0) setSelectionOffsets(caret, caret)
+        }
     }
 
     fun currentText(): String = editor?.text?.toString().orEmpty()
@@ -109,7 +135,14 @@ internal class SoraEditorHandle {
 
     /** 设整篇文本；文本相同时只移动光标，避免无谓地重置撤销栈。 */
     fun setText(text: String, caret: Int = -1) {
-        val e = editor ?: return
+        lastDoc = text
+        val e = editor
+        if (e == null) {
+            // View 还没挂载（factory 尚未跑）：先记下来，挂载时应用，别把内容丢在地上
+            pendingText = text
+            pendingCaret = caret
+            return
+        }
         if (e.text.toString() == text) {
             if (caret >= 0) setSelectionOffsets(caret, caret)
             return
@@ -156,7 +189,13 @@ internal class SoraEditorHandle {
      * 程序化编辑（缩进、注释、格式化、AI 插入）都用这个，撤销栈才只有一套。
      */
     fun applyText(text: String, caret: Int = -1) {
-        val e = editor ?: return
+        lastDoc = text
+        val e = editor
+        if (e == null) {
+            pendingText = text
+            pendingCaret = caret
+            return
+        }
         val cur = e.text
         // Content.charAt(int) 在 Kotlin 里会和 charAt(line, column) 撞（编译报 no value passed for p1），
         // 这里统一拿一份字符串做差量比较。只读的大文件不会走到这个入口，代价只在命令级操作上。
@@ -465,6 +504,7 @@ internal fun SoraEditorView(
                     // 回传 null 表示「文本没同步」，调用方要保留自己的副本而不是当成空串。
                     val full: String? = if (this.text.length <= 2_000_000) this.text.toString() else null
                     handle.lastEmitted = full
+                    if (full != null) handle.lastDoc = full
                     onText.value(full, a, b)
                 }
                 // 外接键盘：Ctrl+S/Z/Y/F/H/A/D//（与桌面编辑器一致）。命中就吃掉事件，

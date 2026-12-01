@@ -253,7 +253,7 @@ internal object EditorCommands {
         // sora 0.24 没有缩进参考线能力：置灰，避免「点了什么都不发生」的假按钮
         EditorCommand("view.guides", "缩进参考线（当前内核不支持）", "Indent guides (unsupported)", G_VIEW, icon = Icons.Filled.FormatIndentIncrease, enabled = { false }) { it.act("toggle:guides") },
         EditorCommand("nav.bracket", "跳到配对括号", "Jump to match", G_NAV, icon = Icons.Filled.MyLocation) { it.act("nav:bracket") },
-        // 折叠：CM6 自带 foldAll/unfoldAll，关掉行号也照样能折（折叠槽是独立 gutter）
+        // 折叠：sora 0.24 没有隐藏行的折叠内核（CodeBlock 只用于画块连接线），三条命令置灰
         // sora 没有「隐藏行」的折叠内核：置灰（行号槽三角仍由 EditorAnalyzer 的 CodeBlock 绘制），
         // 需要按块移动时用下面的「上一块 / 下一块」。
         EditorCommand("view.foldall", "折叠全部（当前内核不支持）", "Fold all (unsupported)", G_VIEW, icon = Icons.Filled.KeyboardArrowUp, enabled = { false }) { it.act("fold:all") },

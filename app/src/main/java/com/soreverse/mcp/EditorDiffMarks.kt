@@ -79,16 +79,20 @@ internal object EditorDiffMarks {
     /** 取该文件最近一次备份内容（作为 diff 基线）；无备份返回 null。 */
     fun latestBackupText(context: android.content.Context, fileName: String?): String? {
         if (fileName.isNullOrBlank()) return null
+        // 备份文件名经过消毒（空格/括号/中文标点 → _），这里必须用同一个规则算前缀：
+        // 拿原始文件名去 startsWith，对「a b.py」「草稿(1)」这类名字永远找不到基线 → 标记恒空。
+        val base = EditorTabs.safeFileBase(fileName)
         val dir = File(context.filesDir, "editor_files/backup")
-        val f = dir.listFiles { it -> it.name.startsWith("$fileName.") && it.name.endsWith(".bak") }
-            ?.maxByOrNull { it.lastModified() } ?: return null
+        val f = dir.listFiles { it ->
+            it.name.endsWith(".bak") && (it.name.startsWith("$base.") || it.name.startsWith("$base-"))
+        }?.maxByOrNull { it.lastModified() } ?: return null
         val stamp = f.lastModified()
         val size = f.length()
-        if (cachedBaseName == fileName && cachedBaseStamp == stamp && cachedBaseSize == size) {
+        if (cachedBaseName == base && cachedBaseStamp == stamp && cachedBaseSize == size) {
             return cachedBaseText
         }
         val text = runCatching { if (size > 4L * 1024 * 1024) null else f.readText() }.getOrNull()
-        cachedBaseName = fileName
+        cachedBaseName = base
         cachedBaseStamp = stamp
         cachedBaseSize = size
         cachedBaseText = text

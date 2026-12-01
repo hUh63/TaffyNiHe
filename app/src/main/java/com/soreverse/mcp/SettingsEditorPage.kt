@@ -453,7 +453,8 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     var recentFiles by remember { mutableStateOf<List<String>>(emptyList()) }
     // ── 会话恢复：checkpoint 历史 / 外部修改冲突 / 上次会话 ──
     // 打开文件时记下的 (mtime, size, sha256)，按路径区分；保存前再比一次
-    val fileStamps = remember { mutableMapOf<String, FileStamp>() }
+    // 写点在 IO 线程（保存后刷新指纹），读点在主线程 → 用并发 map，避免普通 HashMap 的竞态
+    val fileStamps = remember { java.util.concurrent.ConcurrentHashMap<String, FileStamp>() }
     var checkpoints by remember { mutableStateOf<List<CheckpointMeta>>(emptyList()) }
     var showHistoryMenu by remember { mutableStateOf(false) }
     var pendingConflict by remember { mutableStateOf<SaveConflict?>(null) }
@@ -474,6 +475,10 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     var showFindOptions by remember { mutableStateOf(false) }
     // 大文件窗口化
     var viewerMode by remember { mutableStateOf(false) }
+    // 用户手动拨过「窗口化（大文件只读）」就以手动为准：
+    // 旧实现 `LaunchedEffect(code) { viewerMode = code.length > 2_000_000 }` 会在下一次按键时
+    // 把手动打开的开关立刻拨回去（看起来就是「这个开关点了没反应」）。
+    var viewerManual by remember { mutableStateOf(false) }
     // 编辑区
     // 渲染层 = sora-editor（Xed-Editor 同款）。SoraEditorAdapter 给它套了一层
     // 「全文读写 / 选区 / 撤销 / 诊断 / 差异标记」的门面，业务代码不直接碰 CodeEditor。
@@ -506,10 +511,15 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     var toolbarVersion by remember { mutableIntStateOf(0) }   // 工具条顺序变更后重读
     var wsPanelExpanded by remember { mutableStateOf(true) }
     var wsTreeExpanded by remember { mutableStateOf(setOf("")) }
+    // 工作区树的刷新代次：原来的「↻」是 `wsTreeExpanded = wsTreeExpanded`（自己赋值给自己），
+    // 不触发重组，列表永远不刷新。
+    var wsTreeTick by remember { mutableIntStateOf(0) }
     // 双向：旧实现只置 true，打开过一次大文件后所有文件都变只读（且没有常规退出入口）
     // 2 MB 以上切只读：CM 能渲染，但业务层的全文派生计算（大纲/差异/诊断）会明显变慢。
     // 原来 200 KB 就切只读 + 自绘 LazyColumn，等于把「能编辑的文件」限制成了纯文本查看器。
-    LaunchedEffect(code) { viewerMode = code.length > 2_000_000 }
+    // 只在「是否超过 2 MB」翻转时才自动判定：挂 code 会让每次按键都重跑一次 effect
+    val overEditLimit = code.length > 2_000_000
+    LaunchedEffect(overEditLimit) { if (!viewerManual) viewerMode = overEditLimit }
 
     // ── 撤销/重做 ──
     // 只有一套历史：CM 的 history 扩展按事务记录 delta（不是整篇快照）。
@@ -830,7 +840,6 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     // 第三种落点：按绝对列插入（短行补空格）—— 需要视觉对齐时才有用
     var multiInsertUseColumn by remember { mutableStateOf(edPrefs.getBoolean("editor_multi_insert_use_column", false)) }
     var multiInsertColumn by remember { mutableStateOf(edPrefs.getInt("editor_multi_insert_column", 0)) }
-    val guideLines = remember(code) { code.lineSequence().take(2_000).toList() }
     // 光标所在括号块的行范围：参考线用它把「正在改的那块」画成主色，
     // 大纲用它显示每个符号的块区间（折叠的可用替代——不改文档内容，只做导航）。
     val blockLineRange = remember(code, tf.selection.min) {
@@ -882,7 +891,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
             val m = runCatching { CodeHighlighter.Lang.valueOf(o.optString("mode", "PYTHON")) }.getOrDefault(CodeHighlighter.Lang.PYTHON)
             val codeTxt = o.optString("code")
             // 恢复时磁盘内容未知：会话里带了 savedCode 就按它还原 dirty
-            val saved = if (o.optBoolean("savedCodeKnown", false)) o.optString("savedCode", codeTxt) else codeTxt
+            val savedTxt = if (o.optBoolean("savedCodeKnown", false)) o.optString("savedCode", codeTxt) else codeTxt
             list.add(
                 EditorTab(
                     name = o.optString("name", if (zh) "草稿" else "Draft"),
@@ -890,7 +899,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                     code = codeTxt,
                     mode = m,
                     untitled = o.optBoolean("untitled", true),
-                    savedCode = saved,
+                    savedCode = savedTxt,
                 )
             )
         }
@@ -990,10 +999,15 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     fun closeTab(i: Int) {
         if (i !in tabs.indices) return
         val closing = tabs[i]
-        val closingCode = if (i == activeTab) liveText() else closing.code
-        if (closingCode.isNotBlank()) {
+        val wasActive = i == activeTab
+        val closingCode = if (wasActive) liveText() else closing.code
+        // 只有真有未保存改动才落备份：干净的标签也写一份 .bak，会让「回滚」的目标
+        // 变成刚关闭那份内容（用户点回滚拿到的不是上一版）。
+        if (closingCode.isNotBlank() && closingCode != closing.savedCode) {
             runCatching {
-                val bakDir = File(context.filesDir, "editor_files/backup").apply { mkdirs() }
+                // 关闭标签留的未保存内容单独放 closed/：混在 backup/ 里会顶掉
+                // 「保存前快照」这份行级 diff 基线，下次打开同一文件标记全消失。
+                val bakDir = File(context.filesDir, "editor_files/closed").apply { mkdirs() }
                 // 文件名消毒 + 带 uid 前缀：草稿名是「草稿/Draft」，直接当文件名会互相覆盖，
                 // 按前缀清理时还会把别的标签的备份一起删掉。
                 val base = EditorTabs.safeFileBase(closing.name) + "-" + closing.uid.take(8)
@@ -1002,9 +1016,13 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                     ?.sortedByDescending { it.lastModified() }?.drop(5)?.forEach { it.delete() }
             }
         }
-        val (finalTabs, na) = EditorTabs.close(tabs, activeTab, i, zh)
+        val oldActive = activeTab
+        val (finalTabs, na) = EditorTabs.close(tabs, oldActive, i, zh)
         tabs = finalTabs
         activeTab = na
+        // 关掉的是别的标签、且当前下标没变 → 编辑区内容不变，不要重设：
+        // 重设会把光标送回文首、清空撤销栈，而且用的是节流快照（最后几次按键会丢）。
+        if (!wasActive && na == oldActive) return
         val tb = finalTabs[na]
         setCode(tb.code)
         savedCode = tb.savedCode
@@ -1022,8 +1040,17 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
             }
         }
         snapshotCurrent()
-        tabs = tabs + EditorTab(name, path, "", CodeHighlighter.Lang.PYTHON, path == null)
+        val detected = CodeHighlighter.Lang.fromExt(name.substringAfterLast('.', ""))
+        tabs = tabs + EditorTab(name, path, "", detected, path == null, "")
         activeTab = tabs.size - 1
+        // 新标签必须把编辑区也清空：只加 tab 不改编辑器，2 秒后的自动会话会把上一个标签的
+        // 正文写进这份新标签（读盘失败时最明显：空标签里躺着别的文件的内容）。
+        setCode("")
+        savedCode = ""
+        mode = detected
+        currentFile = if (path == null) null else name
+        currentFilePath = path
+        showCompletions = false
     }
 
     fun loadWsFile(path: String) {
@@ -1087,7 +1114,9 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     // ── 代码智能 ──
     // 文档内的标识符集合（补全候选）：只在 code 变化时重算一次，避免每键对全文跑正则
     val docSymbols = remember(code) {
-        Regex("\\b([A-Za-z_][A-Za-z0-9_]{2,})\\b").findAll(code).map { it.value }.toSet()
+        // 补全候选的全篇标识符表：同样挡大文件（2 MB 上每键几十万次匹配，主线程）
+        if (code.length > 200_000) emptySet()
+        else Regex("\\b([A-Za-z_][A-Za-z0-9_]{2,})\\b").findAll(code).map { it.value }.toSet()
     }
 
     fun showCompletionsFor(items: List<JSONObject>, via: String) {
@@ -1431,12 +1460,18 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     /** 真正落盘（冲突对话框的「覆盖」也走这里；forcePath 用于另存为新副本）。 */
     fun writeCurrentFile(forcePath: String? = null) {
         val text = liveText()
+        // Compose 状态在 IO 线程里读拿到的是「进快照那一刻」的值，统一在主线程先取好
+        val targetPath = forcePath ?: currentFilePath
+        val curTab = tabs.getOrNull(activeTab)
+        val ext = mode.ext
         scope.safeLaunch {
             // 返回值带「是否真的写成功」：以前不管成败都把 savedCode 设成新内容，
             // 写失败时界面显示已保存、退出也不提示，等于骗用户。
-            val (ok, result) = withContext(Dispatchers.IO) {
-                val target = forcePath ?: currentFilePath
-                if (target != null && File(target).isFile) {
+            // 第三项是「这次到底写到了哪个路径」：新建的草稿文件必须被记住，
+            // 否则下一次「保存」又会按时间戳新建一份（用户看到的是同一份内容到处是副本）。
+            val (ok, result, savedPath) = withContext(Dispatchers.IO) {
+                val target = targetPath
+                if (target != null && (forcePath != null || File(target).isFile)) {
                     snapshotIfChanged(target)
                     // 原子写：先写同目录临时文件再 rename。直接 writeText 会先把原文件截断，
                     // 写到一半被杀（大文件 / 存储满）就只剩 0 字节或半截内容。
@@ -1445,23 +1480,37 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                         // 写完刷新指纹，避免下一次保存把自己刚写的当成外部修改
                         val fresh = FileStampUtil.stamp(File(target))
                         if (fresh != null) fileStamps[target] = fresh else fileStamps.remove(target)
-                        true to "已保存到工作区: $target"
+                        Triple(true, "已保存到工作区: $target", target)
                     } else {
-                        false to "写回失败（无权限？用 root/Termux 或改为另存）"
+                        Triple(false, "写回失败（无权限？用 root/Termux 或改为另存）", null)
                     }
                 } else {
                     val dir = File(context.filesDir, "editor_files").apply { mkdirs() }
-                    val ext = mode.ext
-                    val name = currentFile ?: "file_${System.currentTimeMillis()}.$ext"
-                    val f = File(dir, name)
+                    // 首次落盘按标签 uid 起名：拿「草稿 / Draft」当文件名，多份草稿会互相覆盖
+                    // （关标签时的备份早已按 uid 消毒，这里一直漏着）。
+                    val base = "draft-" + (curTab?.uid?.take(8) ?: System.currentTimeMillis().toString())
+                    val f = File(dir, "$base.$ext")
                     // 私有目录同样原子写：这是用户的草稿，写坏就是直接丢内容
                     val written = com.soreverse.mcp.core.AtomicWrite.text(f, text)
-                    written to if (written) "已保存: ${f.absolutePath}" else "保存失败（私有目录不可写？）"
+                    Triple(written, if (written) "已保存: ${f.absolutePath}" else "保存失败（私有目录不可写？）",
+                        if (written) f.absolutePath else null)
                 }
             }
             if (ok) {
                 savedCode = text
-                tabs = EditorTabs.update(tabs, activeTab, code = text, savedCode = text)
+                if (savedPath != null && savedPath != currentFilePath) {
+                    // 记住落点（另有另存/工作区路径时同步文件名与 untitled 标记）
+                    currentFilePath = savedPath
+                    currentFile = File(savedPath).name
+                    val fresh = withContext(Dispatchers.IO) { FileStampUtil.stamp(File(savedPath)) }
+                    if (fresh != null) fileStamps[savedPath] = fresh else fileStamps.remove(savedPath)
+                    tabs = EditorTabs.update(
+                        tabs, activeTab, code = text, savedCode = text,
+                        name = File(savedPath).name, path = savedPath, untitled = false,
+                    )
+                } else {
+                    tabs = EditorTabs.update(tabs, activeTab, code = text, savedCode = text)
+                }
             }
             appendOut("\n[$result]\n")
             pushCheckpoint(if (zh) "手动保存" else "manual save")
@@ -1521,23 +1570,52 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
 
     fun loadFile(name: String) {
         scope.safeLaunch {
+            val dir = File(context.filesDir, "editor_files")
+            // name 来自「最近文件」/会话恢复：先钉死在 editor_files 内（防 ../ 穿越），
+            // 再走与工作区打开一致的闸门（8 MiB + 文本嗅探）——原来一个裸 readText() 什么都不挡。
+            val paths = withContext(Dispatchers.IO) {
+                runCatchingCancellable {
+                    val d = dir.canonicalPath
+                    val f = File(dir, name).canonicalPath
+                    if (!f.startsWith(d + File.separator)) null else d to f
+                }.getOrNull()
+            }
+            if (paths == null) {
+                appendOut("\n[拒绝打开: $name（不在编辑器目录内）]\n")
+                return@safeLaunch
+            }
+            val (_, canonical) = paths
+            val file = File(canonical)
             val text = withContext(Dispatchers.IO) {
-                runCatchingCancellable { File(File(context.filesDir, "editor_files"), name).readText() }.getOrNull()
+                runCatchingCancellable {
+                    when {
+                        file.length() > 8L * 1024 * 1024 -> null
+                        FileSniff.sniffFile(file) != FileSniff.Kind.TEXT -> null
+                        else -> file.readText()
+                    }
+                }.getOrNull()
             }
             if (text != null) {
                 setCode(text)
                 savedCode = text
-                currentFile = name
-                val detected = CodeHighlighter.Lang.fromExt(name.substringAfterLast('.', ""))
+                currentFile = file.name
+                // 记住完整路径：不记的话「保存」会把它当草稿再新建一份
+                currentFilePath = canonical
+                val ext = file.name.substringAfterLast('.', "")
+                val detected = CodeHighlighter.Lang.fromExt(ext)
                 mode = detected
                 if (detected == CodeHighlighter.Lang.EXT) {
-                    CodeHighlighter.activePack = com.soreverse.mcp.core.EditorSyntaxPacks.forExt(name.substringAfterLast('.', ""))
+                    CodeHighlighter.activePack = com.soreverse.mcp.core.EditorSyntaxPacks.forExt(ext)
                 }
+                val fresh = withContext(Dispatchers.IO) { FileStampUtil.stamp(file) }
+                if (fresh != null) fileStamps[canonical] = fresh else fileStamps.remove(canonical)
                 tabs = EditorTabs.update(
                     tabs, activeTab,
                     code = text, savedCode = text, mode = detected,
-                    name = name, untitled = false,
+                    name = file.name, path = canonical, untitled = false,
                 )
+            } else {
+                appendOut("\n[无法读取: $name]（不存在、非文本，或超过 8 MiB 上限）\n")
             }
         }
     }
@@ -1545,15 +1623,17 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     fun rollbackLatest() {
         val name = currentFile
         if (name == null) { appendOut("\n[先打开或保存一个文件]\n"); return }
-        val bakDir = File(context.filesDir, "editor_files/backup")
         val cur = tabs.getOrNull(activeTab)
         // 备份有两套命名：保存前快照写「<消毒名>.<时间戳>.bak」，关闭标签写「<消毒名>-<uid8>.<时间戳>.bak」。
         // 旧实现只匹配后者，导致「保存前的那份备份」永远回滚不到。
-        val fileBase = if (cur != null) EditorTabs.safeFileBase(cur.name) else name
-        val tabBase = if (cur != null) fileBase + "-" + cur.uid.take(8) else name
-        val latest = bakDir.listFiles { f ->
-            f.name.endsWith(".bak") && (f.name.startsWith("$fileBase.") || f.name.startsWith("$tabBase."))
-        }?.maxByOrNull { it.lastModified() }
+        val fileBase = EditorTabs.safeFileBase(cur?.name ?: name)
+        val tabBase = if (cur != null) fileBase + "-" + cur.uid.take(8) else fileBase
+        // 两类备份在两个目录：backup/（保存前快照，兼 diff 基线）、closed/（关闭标签的未保存内容）
+        val latest = listOf("backup", "closed").flatMap { sub ->
+            File(context.filesDir, "editor_files/$sub").listFiles { f ->
+                f.name.endsWith(".bak") && (f.name.startsWith("$fileBase.") || f.name.startsWith("$tabBase."))
+            }?.toList().orEmpty()
+        }.maxByOrNull { it.lastModified() }
         if (latest == null) { appendOut("\n[没有可回滚的备份]\n") } else {
             scope.safeLaunch {
                 val text = withContext(Dispatchers.IO) { runCatchingCancellable { latest.readText() }.getOrNull() }
@@ -1646,7 +1726,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                 "packs" -> showPackManager = true
                 "toggle:linenums" -> showLineNumbers = !showLineNumbers
                 "toggle:readonly" -> readOnly = !readOnly
-                "toggle:windowed" -> viewerMode = !viewerMode
+                "toggle:windowed" -> { viewerManual = true; viewerMode = !viewerMode }
                 "toggle:keys" -> showExtraKeys = !showExtraKeys
                 "toggle:pairs" -> {
                     autoPair = !autoPair
@@ -1679,7 +1759,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                 }
                 "nav:blockcard" -> blockCardOpen = true
                 "line:multiinsert" -> multiInsertOpen = true
-                // 折叠（CM6 原生能力）：关行号时折叠槽仍在，命令也随时可达
+                // 折叠：sora 没有隐藏行内核，这三条命令已置灰（分支保留给旧工具条配置兜底）
                 "fold:all" -> cm.foldAll()
                 "fold:none" -> cm.unfoldAll()
                 "fold:current" -> cm.toggleFoldAtCursor()
@@ -1719,7 +1799,11 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     // 2 MB 文件里这就是每帧几十万次字符比较。
     var curLn by remember { mutableStateOf(1) }
     var curCol by remember { mutableStateOf(1) }
-    val outline = remember(code, mode) { outlineOf(code, mode) }
+    // 大纲要对全篇跑正则：2 MB 的文件每 250 ms 一遍会明显拖慢输入。
+    // 与 blockLineRange / diagnose 一致加 200k 闸门，超限就不出大纲（面板里会说明原因）。
+    val outline = remember(code, mode) {
+        if (code.length > 200_000) emptyList() else outlineOf(code, mode)
+    }
     // 三色差异标记：remember 一次。每次重组 new 一个 map 会让渲染层里的
     // remember(markColors) 失效，进而每帧重算 diffLines。
     val markColors = remember {
@@ -1747,8 +1831,8 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     LaunchedEffect(cm.snapText.value) {
         val snap = cm.snapText.value
         if (code != snap) {
-            // 只有「文本变长」才算一次输入：删字/整段替换后弹补全是最烦人的
-            val grew = snap.length >= code.length
+            // 只有「文本变长」才算一次输入：删字 / 等长替换（改一个字）后弹补全是最烦人的
+            val grew = snap.length > code.length
             code = snap
             if (grew) lastInputAt = System.currentTimeMillis()
         }
@@ -1915,7 +1999,9 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                                             onClick = {
                                                 mode = m
                                                 if (m == CodeHighlighter.Lang.EXT) {
-                                                    val ext = File(currentFilePath).extension
+                                                    // currentFilePath 在未命名草稿上是 null：File(null) 会 NPE
+                                                    val srcName = currentFilePath ?: currentFile
+                                                    val ext = srcName?.substringAfterLast('.', "").orEmpty()
                                                     CodeHighlighter.activePack = com.soreverse.mcp.core.EditorSyntaxPacks.forExt(ext)
                                                         ?: com.soreverse.mcp.core.EditorSyntaxPacks.packs.firstOrNull()
                                                 }
@@ -2552,10 +2638,10 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                                     )
                                     MiniAction(if (wsPanelExpanded) (if (zh) "收起" else "collapse") else (if (zh) "展开" else "expand")) { wsPanelExpanded = !wsPanelExpanded }
                                     Spacer(Modifier.width(6.dp))
-                                    MiniAction("↻") { wsTreeExpanded = wsTreeExpanded }
+                                    MiniAction("↻") { wsTreeTick++ }
                                 }
                                 if (wsPanelExpanded) {
-                                    val rows = remember(wsTreeExpanded, panel) {
+                                    val rows = remember(wsTreeExpanded, panel, wsTreeTick) {
                                         val acc = ArrayList<Triple<String, Boolean, Int>>()
                                         flattenTree(context, "", 0, wsTreeExpanded, acc)
                                         acc
@@ -2605,7 +2691,12 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                         }
                         EditorPanel.OUTLINE -> {
                             if (outline.isEmpty()) {
-                                InlineHint(if (zh) "未解析到符号（支持 def/class/fun/func/fn/struct/.method 等）" else "No symbols found")
+                                InlineHint(
+                                    if (code.length > 200_000)
+                                        (if (zh) "文件超过 200 KB，大纲已跳过（改为按块导航：上一块 / 下一块）"
+                                        else "File exceeds 200 KB — outline skipped")
+                                    else (if (zh) "未解析到符号（支持 def/class/fun/func/fn/struct/.method 等）" else "No symbols found")
+                                )
                             } else {
                                 // 每一项的块区间 = 下一项的行号 - 1（遇到同类结束）；没有区间时显示单行。
                                 // 这就是「折叠」在只读导航上的等价物：知道每块多大、点一下就跳过去，

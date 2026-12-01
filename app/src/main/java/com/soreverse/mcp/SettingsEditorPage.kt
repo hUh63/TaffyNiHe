@@ -168,6 +168,9 @@ private data class SaveConflict(val path: String, val known: FileStamp?, val cur
  * 只在「恰好插入 1 个字符」时返回；多字符（输入法整段提交、粘贴、删除）一律返回 null，
  * 让自动缩进 / 自动配对直接跳过——否则粘贴一段代码会被逐字符改写。
  */
+/** 纯十进制串（跳转框里 >=4 位数字按字节偏移解释）。 */
+private val DIGITS_ONLY = Regex("^\\d+$")
+
 private fun typedSingleChar(old: String, new: String): String? {
     if (new.length != old.length + 1) return null
     var i = 0
@@ -739,8 +742,10 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
         }
     }
 
-    fun jumpToMatch(dir: Int) {
-        val starts = currentMatches().orEmpty()
+    fun jumpToMatch(dir: Int, cached: List<Int>? = null) {
+        // cached 是 UI 层已经算好的命中表：原来每点一次「下一个」都对着全文重跑一遍
+        // 正则/查找（8 MiB 的文本上这是几十到上百毫秒的卡顿）。
+        val starts = cached ?: currentMatches().orEmpty()
         if (starts.isEmpty()) return
         val cur = tf.selection.start
         val target = if (dir >= 0) starts.firstOrNull { it > cur } ?: starts.first()
@@ -749,8 +754,8 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
         cm.setSelectionOffsets(target, (target + findQuery.length).coerceAtMost(liveText().length))
     }
 
-    fun replaceCurrentMatch() {
-        val starts = currentMatches().orEmpty()
+    fun replaceCurrentMatch(cached: List<Int>? = null) {
+        val starts = cached ?: currentMatches().orEmpty()
         if (starts.isEmpty()) return
         val text = liveText()
         val cur = tf.selection
@@ -759,9 +764,9 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
         setCodeAt(newText, at + replaceQuery.length)
     }
 
-    fun replaceAllMatches() {
+    fun replaceAllMatches(cached: List<Int>? = null) {
         if (findQuery.isEmpty()) return
-        val hits = currentMatches().orEmpty().size
+        val hits = cached?.size ?: currentMatches().orEmpty().size
         val text = liveText()
         val newText = if (findRegex) {
             runCatching { Regex(findQuery).replace(text, replaceQuery) }.getOrDefault(text)
@@ -1649,17 +1654,28 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
         val off = when {
             s.startsWith("0x", true) -> s.substring(2).toLongOrNull(16)
             s.startsWith("@") -> s.substring(1).toLongOrNull(16)
-            s.matches(Regex("^\\d+$")) && s.length >= 4 -> s.toLongOrNull()
+            DIGITS_ONLY.matches(s) && s.length >= 4 -> s.toLongOrNull()
             else -> null
         }
         if (off != null) {
             val text = liveText()
             val bytes = text.toByteArray(Charsets.UTF_8)
             val targetByte = off.coerceIn(0L, bytes.size.toLong()).toInt()
+            // 按码点算 UTF-8 长度：原来每个字符都 toString().toByteArray() —— 一个 8 MB 的
+            // 文件跳一次偏移会临时分配几百万个小数组。
             var consumed = 0
             var charIdx = 0
             while (charIdx < text.length && consumed < targetByte) {
-                consumed += text[charIdx].toString().toByteArray(Charsets.UTF_8).size
+                val c = text[charIdx]
+                consumed += when {
+                    c.code < 0x80 -> 1
+                    c.code < 0x800 -> 2
+                    Character.isHighSurrogate(c) -> {
+                        charIdx++   // 代理对占两个 char / 四个字节，一起跳过
+                        4
+                    }
+                    else -> 3
+                }
                 charIdx++
             }
             moveCaretTo(charIdx)
@@ -2159,17 +2175,17 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                                 .padding(horizontal = 8.dp),
                             horizontalArrangement = Arrangement.Start,
                         ) {
-                            TextButton(onClick = { jumpToMatch(-1) }, enabled = matchCount.isNotEmpty()) {
+                            TextButton(onClick = { jumpToMatch(-1, matchCount) }, enabled = matchCount.isNotEmpty()) {
                                 Text((if (zh) "上一个" else "Prev").uppercase(), fontSize = AppText.label)
                             }
-                            TextButton(onClick = { jumpToMatch(1) }, enabled = matchCount.isNotEmpty()) {
+                            TextButton(onClick = { jumpToMatch(1, matchCount) }, enabled = matchCount.isNotEmpty()) {
                                 Text((if (zh) "下一个" else "Next").uppercase(), fontSize = AppText.label)
                             }
                             if (replaceExpanded) {
-                                TextButton(onClick = { replaceCurrentMatch() }, enabled = matchCount.isNotEmpty()) {
+                                TextButton(onClick = { replaceCurrentMatch(matchCount) }, enabled = matchCount.isNotEmpty()) {
                                     Text((if (zh) "替换" else "Replace").uppercase(), fontSize = AppText.label)
                                 }
-                                TextButton(onClick = { replaceAllMatches() }, enabled = matchCount.isNotEmpty()) {
+                                TextButton(onClick = { replaceAllMatches(matchCount) }, enabled = matchCount.isNotEmpty()) {
                                     Text((if (zh) "全部替换" else "Replace all").uppercase(), fontSize = AppText.label)
                                 }
                             }
@@ -2401,17 +2417,16 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                             }
                         }
                         item {
-                            // 原来这两个键滚的是 BasicTextField 时代的 ScrollState —— 换 sora 后
-                            // 完全没反应（假按钮）。改成行首 / 行尾，是行编辑里真用得上的两个落点。
-                            KeyCap("⇤", repeatOnHold = true) {
-                                moveCaretTo(EditorTextOps.lineStartOffset(liveText(), curLn))
+                            // 这两个键原来滚的是 BasicTextField 时代的 ScrollState —— 换 sora 后
+                            // 完全没反应（假按钮，而 Home/End 已经在左边了）。
+                            // 改成上移 / 下移当前行：长按可以连续挪，比再放一对行首行尾更有用。
+                            KeyCap("↥", repeatOnHold = true) {
+                                EditorCommands.byId("line.up")?.let { if (it.enabled(host)) it.perform(host) }
                             }
                         }
                         item {
-                            KeyCap("⇥", repeatOnHold = true) {
-                                val t = liveText()
-                                val nl = t.indexOf('\n', EditorTextOps.lineStartOffset(t, curLn))
-                                moveCaretTo(if (nl >= 0) nl else t.length)
+                            KeyCap("↧", repeatOnHold = true) {
+                                EditorCommands.byId("line.down")?.let { if (it.enabled(host)) it.perform(host) }
                             }
                         }
                         item {

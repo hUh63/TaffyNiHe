@@ -108,6 +108,48 @@ class GitViewModel(
         }
     }
 
+    /**
+     * 直接按宿主路径绑定仓库（塔菲：任意目录，不经太墟工作区项目）。
+     * 与 [bind] 的区别只是跳过 workspaceManager 查找，其余流程一致。
+     */
+    fun bindPath(hostPath: String, displayName: String = "", linuxPath: String = "") {
+        val key = "path:$hostPath"
+        if (lastProjectName == key && _uiState.value.initialized) return
+        lastProjectName = key
+        viewModelScope.launch {
+            val name = displayName.ifBlank { java.io.File(hostPath).name.ifBlank { hostPath } }
+            _uiState.update { it.copy(projectName = name, initialized = true, loading = true) }
+            val isRepo = gitManager.isRepository(hostPath)
+            _uiState.update {
+                it.copy(
+                    projectPath = hostPath,
+                    projectLinuxPath = linuxPath.ifBlank { hostPath },
+                    isRepository = isRepo,
+                    loading = false,
+                )
+            }
+            if (isRepo) refreshInternal(showLoading = false)
+        }
+    }
+
+    /** 把当前路径初始化为 Git 仓库（JGit init），成功后立刻刷新概览 */
+    fun initRepository() {
+        val path = _uiState.value.projectPath
+        if (path.isBlank() || _uiState.value.busy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(operation = GitOperation.REFRESH, error = null) }
+            val result = gitManager.initRepository(path)
+            _uiState.update {
+                it.copy(
+                    operation = null,
+                    notice = (result as? GitOpResult.Ok)?.message,
+                    error = (result as? GitOpResult.Failed)?.message,
+                )
+            }
+            if (result is GitOpResult.Ok) refreshInternal(showLoading = true)
+        }
+    }
+
     private fun refreshInternal(showLoading: Boolean) {
         val path = _uiState.value.projectPath
         if (path.isBlank() || _uiState.value.busy) return

@@ -7,6 +7,8 @@
     <string name="fgit_tab_commits">提交</string>
 
     <string name="fgit_not_repo_title">当前工作区不是 Git 仓库</string>
+    <string name="fgit_init_repo">初始化仓库</string>
+    <string name="fgit_init_repo_failed">初始化失败</string>
     <string name="fgit_not_repo_hint">让智能体执行 git init / git clone，或在创建项目时选择「从 Git 导入」，之后即可在这里管理分支与提交</string>
 
     <string name="fgit_pull">拉取</string>

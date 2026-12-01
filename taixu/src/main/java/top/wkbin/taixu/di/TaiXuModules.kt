@@ -8,6 +8,7 @@ import top.wkbin.taixu.di.core.database.coreDatabaseModule
 import top.wkbin.taixu.di.core.datastore.coreDatastoreModule
 import top.wkbin.taixu.di.core.network.coreNetworkModule
 import top.wkbin.taixu.di.core.security.coreSecurityModule
+import top.wkbin.taixu.di.feature.git.featureGitModule
 import top.wkbin.taixu.di.feature.onboarding.featureOnboardingModule
 import top.wkbin.taixu.di.harness.harnessModule
 import top.wkbin.taixu.di.harness.botHarnessModule
@@ -27,6 +28,7 @@ val taiXuModule = module {
         coreNetworkModule,
         coreSecurityModule,
         featureOnboardingModule,
+        featureGitModule,
         harnessModule,
         botHarnessModule,
         projectTemplateModule,

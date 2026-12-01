@@ -118,6 +118,29 @@ class GitManager(
     )
 
     /** 工作区全部改动（暂存区 + 未暂存 + 未跟踪），按路径排序 */
+    /**
+     * 把目录初始化为 Git 仓库（JGit init，不依赖 rootfs 里的 git 可执行）。
+     * 已经是仓库时直接返回成功。
+     */
+    suspend fun initRepository(hostPath: String): GitOpResult = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(hostPath)
+            if (!dir.exists() && !dir.mkdirs()) {
+                return@runCatching GitOpResult.Failed("目录不可创建：$hostPath")
+            }
+            if (RepositoryBuilder().findGitDir(dir).gitDir == null) {
+                val git = Git.init().setDirectory(dir).call()
+                try {
+                    // Android 无 /etc/gitconfig 与 user.home：先写仓库本地身份，避免首次提交失败
+                    ensureUserIdent(git.repository)
+                } finally {
+                    git.close()
+                }
+            }
+            GitOpResult.Ok("已初始化为 Git 仓库")
+        }.getOrElse { GitOpResult.Failed(friendlyError(it)) }
+    }
+
     suspend fun listChanges(hostPath: String): List<GitFileChange> = withContext(Dispatchers.IO) {
         withGit(hostPath) { git ->
             val status = git.status().call()

@@ -73,11 +73,18 @@ fun GitScreen(
     projectName: String,
     onBack: () -> Unit,
     viewModel: GitViewModel? = previewOrNull { koinViewModel() },
+    /** 非空时直接按宿主目录绑定仓库（不经太墟工作区项目） */
+    directPath: String? = null,
+    /** 嵌在宿主已处理状态栏 inset 的页面里时为 true：不再重复 statusBarsPadding */
+    embedded: Boolean = false,
 ) {
     val state by viewModel?.uiState?.collectAsStateWithLifecycle() ?: previewStateOf(GitUiState())
     val context = LocalContext.current
 
-    LaunchedEffect(projectName) { viewModel?.bind(projectName) }
+    LaunchedEffect(projectName, directPath) {
+        if (!directPath.isNullOrBlank()) viewModel?.bindPath(directPath, projectName)
+        else viewModel?.bind(projectName)
+    }
 
     LaunchedEffect(state.notice) {
         state.notice?.let {
@@ -111,7 +118,7 @@ fun GitScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .statusBarsPadding(),
+                .then(if (embedded) Modifier else Modifier.statusBarsPadding()),
         ) {
         // 顶栏
         Row(
@@ -158,7 +165,7 @@ fun GitScreen(
                 }
             }
 
-            !state.isRepository -> NotARepoContent()
+            !state.isRepository -> NotARepoContent(onInit = { viewModel?.initRepository() })
 
             else -> {
                 val overview = state.overview

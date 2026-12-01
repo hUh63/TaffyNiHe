@@ -205,7 +205,8 @@ internal fun SettingsHub(
             SettingsDest.Linux -> ToolPageScaffold(settingsTitle(t, dest), onBack = onBack) { SettingsLinuxPage(t) }
             SettingsDest.Terminal -> ToolPageScaffold(settingsTitle(t, dest), onBack = onBack) { SettingsTerminalPage(t) }
             SettingsDest.NativeExec -> ToolPageScaffold(settingsTitle(t, dest), onBack = onBack) { SettingsNativeExecPage(t) }
-            SettingsDest.Git -> ToolPageScaffold(settingsTitle(t, dest), onBack = onBack) { SettingsGitPage(t) }
+            // Git 页自带顶栏（复用太墟 feature:git 的 GitScreen），不再套 ToolPageScaffold
+            SettingsDest.Git -> SettingsGitPage(t, onBack)
             SettingsDest.Extensions -> ToolPageScaffold(settingsTitle(t, dest), onBack = onBack) { SettingsExtensionsPage(t, onDest) }
             SettingsDest.Help -> SettingsHelpPage(t, onBack)
             SettingsDest.Sandbox -> ToolPageScaffold(settingsTitle(t, dest), onBack = onBack) { SettingsSandboxPage(t) }

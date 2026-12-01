@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,7 +26,7 @@ import top.wkbin.taixu.ui.components.TaixuGitEmptyIllustration
 // ----------------------------------------------------------------------
 
 @Composable
-internal fun NotARepoContent() {
+internal fun NotARepoContent(onInit: (() -> Unit)? = null) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -45,6 +46,11 @@ internal fun NotARepoContent() {
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 12.dp),
             )
+            if (onInit != null) {
+                Button(onClick = onInit) {
+                    Text(stringResource(R.string.fgit_init_repo))
+                }
+            }
         }
     }
 }

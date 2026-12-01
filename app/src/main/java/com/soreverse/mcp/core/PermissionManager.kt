@@ -36,6 +36,18 @@ object PermissionManager {
     /** Application context（UserService 绑定需要）。init 时保存。 */
     @Volatile private var appContext: Context? = null
 
+    /**
+     * Shizuku 命令执行池。
+     *
+     * executeNow 是同步 Binder 调用：挂住的命令会一直占着执行线程（UserService 内部兜底 600s）。
+     * 用独立小池而不是 ForkJoinPool —— 否则一条 `sleep 999` 就能把 commonPool 的并行度吃掉，
+     * 连带拖累全进程其它 CompletableFuture。
+     */
+    private val shizukuExecPool: java.util.concurrent.ExecutorService =
+        java.util.concurrent.Executors.newFixedThreadPool(2) { r ->
+            Thread(r, "taffy-shizuku-exec").apply { isDaemon = true }
+        }
+
     /** 已绑定的 Shizuku UserService（shell 权限执行通道）。 */
     @Volatile private var shizukuService: IShizukuService? = null
 
@@ -215,11 +227,25 @@ object PermissionManager {
         // 通过 bindUserService 拿到 shell 权限通道执行命令。
         val service = ensureShizukuService()
             ?: return RootShell.Result(-1, "", "Shizuku UserService not available")
+        // 必须按调用方给的 timeoutSec 主动放弃等待。
+        // executeNow 内部是 runBlocking + waitFor(600s)：命令挂住（rootfs 里的 sleep、等待 stdin、
+        // 网络命令无响应）时调用方会被卡到十分钟，上层传进来的 timeoutSec 完全失效。
+        val task = java.util.concurrent.CompletableFuture.supplyAsync(
+            java.util.function.Supplier {
+                runCatching { service.executeNow("sh -c " + quoteArg(command)) }
+                    .getOrElse { arrayOf("-1", "", it.message ?: "Shizuku exec failed") }
+            },
+            shizukuExecPool,
+        )
         return runCatching {
-            val r = service.executeNow("sh -c " + quoteArg(command))
+            val r = task.get(timeoutSec.coerceAtLeast(1), java.util.concurrent.TimeUnit.SECONDS)
             val code = r.getOrNull(0)?.toIntOrNull() ?: -1
             RootShell.Result(code, r.getOrNull(1)?.trim() ?: "", r.getOrNull(2)?.trim() ?: "")
-        }.getOrElse { RootShell.Result(-1, "", it.message ?: "Shizuku exec failed") }
+        }.getOrElse {
+            // Binder 调用无法真正中断：放弃等待即可，后台线程会在 UserService 的 600s 兜底处结束
+            task.cancel(true)
+            RootShell.Result(-1, "", "Shizuku exec timeout(${timeoutSec}s)")
+        }
     }
 
     private fun execDhizuku(command: String, timeoutSec: Long): RootShell.Result = runCatching {

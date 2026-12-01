@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.soreverse.mcp.core.EngineProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -701,13 +702,23 @@ internal fun StructuralEvidenceSection(workspaceId: String, zh: Boolean, context
     LaunchedEffect(workspaceId) {
         if (workspaceId.isBlank()) return@LaunchedEffect
         busy = true
-        packerJson = runCatching {
-            deepTool(context, "taffy_so_packer_fingerprint", JSONObject().put("workspaceId", workspaceId))?.toString().orEmpty()
-        }.getOrDefault("")
-        antiJson = runCatching {
-            deepTool(context, "taffy_so_anti_debug", JSONObject().put("workspaceId", workspaceId))?.toString().orEmpty()
-        }.getOrDefault("")
-        busy = false
+        try {
+            // 两个工具各自要跑一遍 native 分析，串行等于两倍等待 → 并行发起
+            val packer = async {
+                runCatching {
+                    deepTool(context, "taffy_so_packer_fingerprint", JSONObject().put("workspaceId", workspaceId))?.toString().orEmpty()
+                }.getOrDefault("")
+            }
+            val anti = async {
+                runCatching {
+                    deepTool(context, "taffy_so_anti_debug", JSONObject().put("workspaceId", workspaceId))?.toString().orEmpty()
+                }.getOrDefault("")
+            }
+            packerJson = packer.await()
+            antiJson = anti.await()
+        } finally {
+            busy = false
+        }
     }
 
     val packers = remember(packerJson) {

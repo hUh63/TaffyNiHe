@@ -425,15 +425,19 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     val scope = rememberCoroutineScope()
     val zh = t.zh
     val marker = "__TAFFY_END__"
-    val density = LocalDensity.current
 
     var mode by remember { mutableStateOf(CodeHighlighter.Lang.PYTHON) }
     var packVersion by remember { mutableStateOf(0) }
     var showPackManager by remember { mutableStateOf(false) }
-    remember(packVersion) {
+    LaunchedEffect(packVersion) {
         runCatching { com.soreverse.mcp.core.EditorSyntaxPacks.init(context) }
-        CodeHighlighter.activePack = com.soreverse.mcp.core.EditorSyntaxPacks.packs.firstOrNull()
-        true
+        val packs = com.soreverse.mcp.core.EditorSyntaxPacks.packs
+        // 只在「还没选 / 选中的包已被删」时回落到第一个：
+        // 无条件重置会让每次安装或删除一个包都把当前语法切走。
+        val cur = CodeHighlighter.activePack
+        if (cur == null || packs.none { it.id == cur.id }) {
+            CodeHighlighter.activePack = packs.firstOrNull()
+        }
     }
     var code by remember { mutableStateOf("") }
     var tf by remember { mutableStateOf(TextFieldValue("")) }
@@ -484,7 +488,6 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     // 「全文读写 / 选区 / 撤销 / 诊断 / 差异标记」的门面，业务代码不直接碰 CodeEditor。
     val cm = remember { SoraEditorAdapter() }
     fun liveText(): String = cm.currentText()
-    val editorScroll = rememberScrollState()
     val editorLineCount = remember(code) { code.count { c -> c == '\n' } + 1 }
     var showJump by remember { mutableStateOf(false) }
     var jumpText by rememberSaveable { mutableStateOf("") }
@@ -799,33 +802,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
         setCodeAt(res.first, res.second)
     }
 
-    /** 缩进单位：Shell/Smali 习惯用 Tab，其它用 4 空格（与 Tab 键帽、命令系统保持一致）。 */
-    val indentUnit = if (mode == CodeHighlighter.Lang.SHELL || mode == CodeHighlighter.Lang.SMALI) "\t" else "    "
     val contentFontSize = if (editorFontSize in 10..24) editorFontSize.sp else AppText.bodyStrong
-    val contentLineHeight = (contentFontSize.value * 1.5f).sp
-
-    // 不折行模式需要两样东西：自己的横向滚动、以及「按最长行量出来的内容宽度」。
-    // 等宽字体下量一个字符的宽就够了，整篇只量一次（remember 在 code/字号变化时才重算）。
-    val editorHScroll = rememberScrollState()
-    val textMeasurer = rememberTextMeasurer()
-    val monoMeasureStyle = MaterialTheme.typography.bodySmall.copy(
-        fontFamily = FontFamily.Monospace,
-        fontSize = contentFontSize,
-    )
-    val charWidthPx = remember(contentFontSize) {
-        runCatching { textMeasurer.measure("0", monoMeasureStyle, maxLines = 1).size.width.toFloat() }
-            .getOrDefault(0f)
-    }
-    val editorContentWidth: Dp = remember(code, contentFontSize, softWrap, density, charWidthPx) {
-        if (softWrap) Dp.Unspecified else {
-            // Tab 在等宽字体里宽度不定，按 4 空格折算；再留 8 字符余量，
-            // 避免差一个字符就折行（一折行，行号就再次错位）。
-            val longest = code.lineSequence().take(20_000)
-                .maxOfOrNull { it.replace("\t", "    ").length } ?: 0
-            if (charWidthPx <= 0f) 2400.dp
-            else ((longest.coerceAtLeast(40) + 8) * charWidthPx / density.density).dp
-        }
-    }
     // 缩进参考线：只在「不折行」时有意义（折行后竖线与文字的相对位置不再逐行对应）。
     // 默认关：它是可读性辅助，会多画几千条短线，不希望默认吃掉帧预算。
     var showIndentGuides by remember { mutableStateOf(edPrefs.getBoolean("editor_indent_guides", false)) }
@@ -1363,15 +1340,18 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
         appendOut("\n$ $cmd\n")
         busy = true
         scope.safeLaunch {
-            val r = withContext(Dispatchers.IO) {
-                if (PermissionManager.isRootAvailable() || PermissionManager.isShizukuGranted()) {
-                    RootShell.exec(cmd, timeoutSec = 30)
-                } else {
-                    execShellCaptured(cmd)
+            try {
+                val r = withContext(Dispatchers.IO) {
+                    if (PermissionManager.isRootAvailable() || PermissionManager.isShizukuGranted()) {
+                        RootShell.exec(cmd, timeoutSec = 30)
+                    } else {
+                        execShellCaptured(cmd)
+                    }
                 }
+                appendOut(r.stdout.ifEmpty { "(无输出, exit=${r.code})" } + "\n")
+            } finally {
+                busy = false
             }
-            appendOut(r.stdout.ifEmpty { "(无输出, exit=${r.code})" } + "\n")
-            busy = false
         }
     }
 
@@ -1386,40 +1366,53 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                 sessionProc ?: run { appendOut("\n[内置 Python 不可用]\n"); return }
                 busy = true
                 scope.safeLaunch {
-                    val path = withContext(Dispatchers.IO) {
-                        val dir = File(context.filesDir, "editor_files").apply { mkdirs() }
-                        // 清掉旧的运行临时文件（保留最近 4 份）：原来只写不删，长期占私有目录
-                        runCatching {
-                            dir.listFiles { f -> f.name.startsWith("_run_") && f.name.endsWith(".py") }
-                                ?.sortedByDescending { it.lastModified() }?.drop(4)?.forEach { it.delete() }
+                    try {
+                        val path = withContext(Dispatchers.IO) {
+                            val dir = File(context.filesDir, "editor_files").apply { mkdirs() }
+                            // 清掉旧的运行临时文件（保留最近 4 份）：原来只写不删，长期占私有目录
+                            runCatching {
+                                dir.listFiles { f -> f.name.startsWith("_run_") && f.name.endsWith(".py") }
+                                    ?.sortedByDescending { it.lastModified() }?.drop(4)?.forEach { it.delete() }
+                            }
+                            val f = File(dir, "_run_${System.currentTimeMillis()}.py")
+                            f.writeText(live); f.absolutePath
                         }
-                        val f = File(dir, "_run_${System.currentTimeMillis()}.py")
-                        f.writeText(live); f.absolutePath
+                        appendOut("\n── 运行 Python ──\n")
+                        // 原来是 r'...' 里塞 \' —— raw string 不处理反斜杠转义，路径含 ' 时是语法错误。
+                        // 改成普通字符串转义 + 显式 utf-8（内置 Python 的 locale 未必是 UTF-8）。
+                        val pyPath = path.replace("\\", "\\\\").replace("'", "\\'")
+                        writeToSession("exec(open('$pyPath', encoding='utf-8').read())")
+                    } finally {
+                        busy = false
                     }
-                    appendOut("\n── 运行 Python ──\n")
-                    writeToSession("exec(open(r'${path.replace("'", "\\'")}').read())")
-                    busy = false
                 }
             }
             CodeHighlighter.Lang.SHELL -> {
                 busy = true
                 appendOut("\n── 运行 Shell ──\n")
                 scope.safeLaunch {
-                    val r = withContext(Dispatchers.IO) {
-                        if (PermissionManager.isRootAvailable() || PermissionManager.isShizukuGranted()) {
-                            RootShell.exec(live, timeoutSec = 30)
-                        } else {
-                            execShellCaptured(live)
+                    try {
+                        val r = withContext(Dispatchers.IO) {
+                            if (PermissionManager.isRootAvailable() || PermissionManager.isShizukuGranted()) {
+                                RootShell.exec(live, timeoutSec = 30)
+                            } else {
+                                execShellCaptured(live)
+                            }
                         }
+                        appendOut(r.stdout.ifEmpty { "(无输出, exit=${r.code})" } + "\n")
+                    } finally {
+                        busy = false
                     }
-                    appendOut(r.stdout.ifEmpty { "(无输出, exit=${r.code})" } + "\n")
-                    busy = false
                 }
             }
             CodeHighlighter.Lang.JSON -> {
+                // 这里只做校验 + 预览：真正写回正文的是命令「格式化」（line.format）。
+                // 原来说「已格式化」并倒出整份 JSON，既误导又把控制台刷满。
                 val formatted = EditorTextOps.formatJson(live)
-                if (formatted != null) appendOut("\n✅ JSON 有效，已格式化：\n$formatted\n")
-                else appendOut("\n❌ JSON 无效\n")
+                if (formatted != null) {
+                    val head = formatted.lines().take(40).joinToString("\n")
+                    appendOut("\n✅ JSON 有效（预览前 40 行；写回正文请执行命令「格式化」）\n$head\n")
+                } else appendOut("\n❌ JSON 无效\n")
             }
             CodeHighlighter.Lang.TEXT -> appendOut("\n[文本模式] ${live.lines().size} 行 / ${live.length} 字符\n")
             else -> appendOut(
@@ -1745,7 +1738,6 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                 "toggle:wrap" -> {
                     softWrap = !softWrap
                     persistBool("editor_soft_wrap", softWrap)
-                    if (softWrap) scope.safeLaunch { editorHScroll.scrollTo(0) }
                     appendOut(if (softWrap) "\n[自动换行: 开]\n" else "\n[自动换行: 关（横向滚动）]\n")
                 }
                 "toggle:autoindent" -> {
@@ -2409,13 +2401,17 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                             }
                         }
                         item {
-                            KeyCap("⇤", enabled = !softWrap, repeatOnHold = true) {
-                                scope.safeLaunch { editorHScroll.scrollBy(-320f) }
+                            // 原来这两个键滚的是 BasicTextField 时代的 ScrollState —— 换 sora 后
+                            // 完全没反应（假按钮）。改成行首 / 行尾，是行编辑里真用得上的两个落点。
+                            KeyCap("⇤", repeatOnHold = true) {
+                                moveCaretTo(EditorTextOps.lineStartOffset(liveText(), curLn))
                             }
                         }
                         item {
-                            KeyCap("⇥", enabled = !softWrap, repeatOnHold = true) {
-                                scope.safeLaunch { editorHScroll.scrollBy(320f) }
+                            KeyCap("⇥", repeatOnHold = true) {
+                                val t = liveText()
+                                val nl = t.indexOf('\n', EditorTextOps.lineStartOffset(t, curLn))
+                                moveCaretTo(if (nl >= 0) nl else t.length)
                             }
                         }
                         item {
@@ -2947,7 +2943,12 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingRestore = null; EditorSessionStore.clear(context) }) {
+                TextButton(onClick = {
+                    pendingRestore = null
+                    EditorSessionStore.clear(context)
+                    // 只清元信息是不够的：正文在 autosave.json 里，下次进编辑器还会再弹一次
+                    runCatching { autosaveFile.writeText("[]") }
+                }) {
                     Text(if (zh) "忽略" else "Ignore")
                 }
             },
@@ -3158,6 +3159,19 @@ private fun execShellCaptured(cmd: String, timeoutSec: Long = 30L): RootShell.Re
     val limit = 4 * 1024 * 1024
     val out = java.io.ByteArrayOutputStream()
     val chunk = ByteArray(64 * 1024)
+    val timedOut = java.util.concurrent.atomic.AtomicBoolean(false)
+    // 读管道是阻塞的：`sleep 100`、等 stdin 的命令会让 read 一直挂着 —— 原来「先读完再
+    // waitFor(timeout)」，超时根本没机会执行（控制台就永远停在 busy）。改由看门狗线程强杀。
+    val killer = Thread {
+        runCatching {
+            if (!p.waitFor(timeoutSec, java.util.concurrent.TimeUnit.SECONDS)) {
+                timedOut.set(true)
+                p.destroyForcibly()
+            }
+        }
+    }
+    killer.isDaemon = true
+    killer.start()
     try {
         while (true) {
             val n = p.inputStream.read(chunk)
@@ -3168,8 +3182,10 @@ private fun execShellCaptured(cmd: String, timeoutSec: Long = 30L): RootShell.Re
         }
     } catch (_: Exception) {
     }
-    val finished = p.waitFor(timeoutSec, java.util.concurrent.TimeUnit.SECONDS)
-    if (!finished) runCatching { p.destroyForcibly() }
+    // 进程可能已经被看门狗杀掉，这里只做一个短暂的收尾等待
+    val finished = runCatching {
+        p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)
+    }.getOrDefault(false)
     val text = out.toByteArray().decodeToString()
     val clipped = if (out.size() >= limit) {
         "$text\n…(输出超过 ${limit / 1024 / 1024} MiB，已截断；需要完整输出请重定向到文件)"
@@ -3179,6 +3195,6 @@ private fun execShellCaptured(cmd: String, timeoutSec: Long = 30L): RootShell.Re
     RootShell.Result(
         if (finished) runCatching { p.exitValue() }.getOrDefault(-1) else -1,
         clipped,
-        if (finished) "" else "命令超时（${timeoutSec}s）已终止",
+        if (timedOut.get()) "命令超时（${timeoutSec}s）已终止" else "",
     )
 }.getOrElse { RootShell.Result(-1, "", it.message ?: "执行失败") }

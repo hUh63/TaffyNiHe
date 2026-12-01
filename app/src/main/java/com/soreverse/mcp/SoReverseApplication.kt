@@ -13,12 +13,15 @@ import top.wkbin.taixu.TaiXuApplication
 
 class SoReverseApplication : TaiXuApplication() {
     override fun onCreate() {
+        // 启动分段计时：卡在哪一段可以直接从日志里读出来（这是「点哪都快」的度量基线）
+        val bootAt = android.os.SystemClock.elapsedRealtime()
         // 太墟装配（Koin + Room + PRoot 运行时 + 前台服务 + 工作流调度）与塔菲逆向内核共用同一个
         // Application：先让太墟完成装配，再跑塔菲自己的初始化。
         // 太墟装配异常一律隔离——任一模块初始化失败都不能阻断塔菲的逆向工具链启动。
         runCatching { super.onCreate() }
             .onFailure { android.util.Log.e("SoReverseApplication", "Taixu bootstrap failed", it) }
         if (CrashReporter.isCrashProcess()) return
+        val taixuDoneAt = android.os.SystemClock.elapsedRealtime()
         AppLog.init(this)
         // TLS 拉黑补充表：泄漏公告按天走，内置表只能随发版更新。应用私有目录下放一份
         // tls-blocklist-extra.json（格式见 CompromisedCaBlocklist.loadExtra）就能补，
@@ -34,11 +37,16 @@ class SoReverseApplication : TaiXuApplication() {
         RizinNativeEngine.configureGhidra(this)
         PermissionManager.init(this)
         val integrity = IntegrityGuard.verify(this)
+        val verifyDoneAt = android.os.SystemClock.elapsedRealtime()
         // v1.3.55: 深度校验（ZIP 结构 + classes.dex CRC32 + v2/v3 真实验签 + 全量内容摘要）
         // 很重，不能放在启动主线程上；交给后台线程低频执行（首次 10 秒后，之后 2-5 分钟一次）。
         runCatching { IntegrityGuard.scheduleDeepRecheck(this) }
         if (!integrity.trusted) AppLog.e("Integrity check failed: ${integrity.reason}; expected=${integrity.expected}; actual=${integrity.actual.joinToString()}")
-        AppLog.i("SOMCP initialized (toolStatsPersist=${settings.toolStatsPersist})")
+        AppLog.i(
+            "SOMCP initialized (toolStatsPersist=${settings.toolStatsPersist}; " +
+                "boot=${verifyDoneAt - bootAt}ms taixu=${taixuDoneAt - bootAt}ms " +
+                "verify=${verifyDoneAt - taixuDoneAt}ms)"
+        )
         // cacheDir 清理：各页面「选文件 → 复制到 cache → 交给引擎」的副本名带时间戳/UUID，
         // 每选一次就多一份且从不删除，多 dex 包与 APK 里的 .so 很容易把 cache 堆到 GB 级。
         // 后台线程按前缀清理（每个前缀保留最新 1 份），不阻塞启动。
@@ -55,8 +63,35 @@ class SoReverseApplication : TaiXuApplication() {
             val ver = packageManager.getPackageInfo(packageName, 0)
             AppLog.i("版本: ${ver.versionName} (${ver.versionCode})")
         }
-        AppLog.i("权限状态: Root=${if (PermissionManager.isRootAvailable()) "可用" else "不可用"} · Shizuku=${if (PermissionManager.isShizukuGranted()) "已授权" else "未授权"} · READ_LOGS=${if (PermissionManager.hasReadLogs(this)) "已授予" else "未授予"}")
-        AppLog.i("Logcat 查看器: 无特权时显示应用日志；全系统日志需 Root/Shizuku 或 adb 授权 READ_LOGS")
+        // 权限状态与引擎预热都放后台：
+        //  - isRootAvailable() 首次会 fork `su id`，Root 管理器弹授权框时最长等 8 秒超时；
+        //  - 引擎构造会 dlopen LIEF / XAnSo / unidbg / Frida 四套 native（几百毫秒~两秒），
+        //    提前到用户点「打开文件」之前完成，第一次操作就是即时的。
+        runCatching {
+            Thread {
+                runCatching { Thread.sleep(1_200L) }
+                runCatching {
+                    AppLog.i(
+                        "权限状态: Root=${if (PermissionManager.isRootAvailable()) "可用" else "不可用"} · " +
+                            "Shizuku=${if (PermissionManager.isShizukuGranted()) "已授权" else "未授权"} · " +
+                            "READ_LOGS=${if (PermissionManager.hasReadLogs(applicationContext)) "已授予" else "未授予"}"
+                    )
+                    AppLog.i("Logcat 查看器: 无特权时显示应用日志；全系统日志需 Root/Shizuku 或 adb 授权 READ_LOGS")
+                }
+                // 首屏稳定后再预热，避免和首帧抢 CPU
+                runCatching { Thread.sleep(2_800L) }
+                val warmAt = android.os.SystemClock.elapsedRealtime()
+                runCatching { com.soreverse.mcp.core.EngineProvider.get(applicationContext) }
+                    .onSuccess {
+                        AppLog.i("引擎预热完成 ${android.os.SystemClock.elapsedRealtime() - warmAt}ms")
+                    }
+                    .onFailure { AppLog.w("引擎预热失败: ${it.message}") }
+            }.apply {
+                isDaemon = true
+                name = "boot-warmup"
+                priority = Thread.MIN_PRIORITY
+            }.start()
+        }
         // 引擎资源回收点：壳跑在它自己的 Activity（top.wkbin.taixu.MainActivity）里，
         // 塔菲 MainActivity 启动壳之后就已经 finish —— 旧实现把释放写在塔菲 MainActivity.onDestroy，
         // 壳模式下那条路径永远不会执行，SO 副本 / SQLite 句柄 / 模拟器与 Frida 会话会一直被持有到进程被杀。

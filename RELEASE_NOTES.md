@@ -1,3 +1,27 @@
+## 塔菲逆核 v1.8.1 —— Git 暂存/丢弃一致性 + feature:git 补丁防退化
+
+### Bug 修复
+
+**全部暂存 / 全部取消暂存 / 丢弃文件后，顶部「N 个变更」徽章不更新**
+
+这三条路径原来各自调 `listChanges()` 后只替换 `changes`，没有重算 overview 里的
+uncommitted / untracked 计数 —— 列表已经变了，徽章还停在旧数字。更糟的是 `listChanges` 一旦失败，
+`getOrDefault(emptyList())` 会把列表清空，界面直接显示「工作区很干净」，看起来像改动凭空消失。
+
+现在统一走 `refreshInternal()`：列表与徽章一起刷新，失败时保留原列表。
+
+### 工程：feature:git 补丁不再可能被静默覆盖
+
+`feature/git` 是 vendored 自太墟的模块，塔菲在上面打了 **10 处补丁**（`directPath` / `bindPath` /
+`clone` / `loadOverview(withStatus)` / 改动懒加载 / 初始化仓库 / 克隆弹窗 …）。
+
+同步上游时如果整文件覆盖，Git 页会**编译通过但功能退回旧形态**（只能管太墟工作区、需要 rootfs 里装 git），
+这种退化在编译和单测里都发现不了。所以：
+
+- 新增 `docs/feature-git-patches.md`：10 处补丁点清单 + 重放后的自检命令 + 完整 unified diff
+  （带 `a/` `b/` 前缀，可直接 `git apply`）
+- `build-apk.yml` 新增「feature:git 本地补丁自检」步骤：按符号 grep，缺任何一个直接失败并指向文档
+
 ## 塔菲逆核 v1.8.0 —— Git 页支持克隆远程仓库 + 进页面零工作树扫描
 
 ### 克隆远程仓库

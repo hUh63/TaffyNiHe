@@ -198,6 +198,9 @@ class ToolPagesState {
         sigRestoreWs = ""
         sigRestoreDone = 0
         sigRestoreTotal = 0
+        // 换文件时若正卡在 CFG 查询，loading 会永久停在 true（画布一直转圈）
+        cfgLoading = false
+        reloadTick++
     }
 
     /**
@@ -210,6 +213,38 @@ class ToolPagesState {
         selectedFunctionName = ""
         selectedFunctionVa = ""
         functionQuery = ""
+        searchQuery = ""
+        // 各工具页的「上一个文件留下的输出」一律清空：旧实现只清分析页缓存，
+        // 反编译 / 模拟 / SO 分析 / 回编 / 脱壳 / 编辑 页会把上一个 SO 的结果
+        // 原样挂在新文件名下（伪 C、补丁输出、脱壳信息看起来都像新文件的）。
+        decompileTarget = ""
+        decompileResult = ""
+        decompileError = ""
+        decompileExtra = ""
+        disasmAddr = ""
+        emulateSymbol = ""
+        emulateResult = ""
+        emulateError = ""
+        emulateExtra = ""
+        soOverview = ""
+        soCrypto = ""
+        soExtra = ""
+        soAnalyzeRunning = false
+        cfgVisible = false
+        rebuildCheck = ""
+        rebuildResult = ""
+        rebuildOutputs = ""
+        rebuildError = ""
+        rebuildExtra = ""
+        rebuildRunning = false
+        unpackInfo = ""
+        unpackExtra = ""
+        unpackRunning = false
+        editorHexResult = ""
+        editorTextResult = ""
+        editorEditResult = ""
+        editorDiffResult = ""
+        opening = false
     }
 
     // ---- 模拟页 (Unidbg) 状态在 UnidbgPanel 内部；此处仅共享工作区 ----

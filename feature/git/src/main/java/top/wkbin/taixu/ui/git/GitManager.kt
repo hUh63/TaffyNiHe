@@ -129,7 +129,8 @@ class GitManager(
                 return@runCatching GitOpResult.Failed("目录不可创建：$hostPath")
             }
             if (RepositoryBuilder().findGitDir(dir).gitDir == null) {
-                val git = Git.init().setDirectory(dir).call()
+                // 默认分支用 main（现代仓库习惯）：老 JGit 默认 master，会让推送后远端多一条无关历史
+                val git = Git.init().setDirectory(dir).setInitialBranch("main").call()
                 try {
                     // Android 无 /etc/gitconfig 与 user.home：先写仓库本地身份，避免首次提交失败
                     ensureUserIdent(git.repository)

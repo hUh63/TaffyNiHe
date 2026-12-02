@@ -98,7 +98,7 @@ class GitViewModel(
         if (!state.initialized || !state.isRepository || state.busy) return
         val path = state.projectPath
         viewModelScope.launch {
-            val overview = runCatching { gitManager.loadOverview(path) }
+            val overview = runCatching { gitManager.loadOverview(path, withStatus = state.changesLoaded) }
             // 没打开过「改动」页签就别扫工作树（onResume 会被频繁调用）
             val changes = if (state.changesLoaded) {
                 runCatching { gitManager.listChanges(path) }.getOrDefault(state.changes)
@@ -162,7 +162,7 @@ class GitViewModel(
         if (path.isBlank() || _uiState.value.busy) return
         viewModelScope.launch {
             _uiState.update { it.copy(operation = GitOperation.REFRESH, loading = showLoading, commitsLoading = true, error = null) }
-            val overview = runCatching { gitManager.loadOverview(path) }
+            val overview = runCatching { gitManager.loadOverview(path, withStatus = withChanges) }
             val commits = runCatching { gitManager.loadCommitGraph(path) }
             val hosts = runCatching { credentialsStore.listHosts() }.getOrDefault(emptyList())
             val shallow = gitManager.isShallow(path)
@@ -228,7 +228,19 @@ class GitViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(changesLoading = true) }
             val changes = runCatching { gitManager.listChanges(path) }.getOrDefault(emptyList())
-            _uiState.update { it.copy(changesLoading = false, changesLoaded = true, changes = changes) }
+            _uiState.update { s ->
+                val untracked = changes.count { it.changeType == GitManager.ChangeType.UNTRACKED }
+                s.copy(
+                    changesLoading = false,
+                    changesLoaded = true,
+                    changes = changes,
+                    // 顺带回填概览里的变更徽章（进页面时为了不扫工作树跳过了 status）
+                    overview = s.overview?.copy(
+                        uncommittedChanges = changes.size - untracked,
+                        untrackedFiles = untracked,
+                    ),
+                )
+            }
         }
     }
 

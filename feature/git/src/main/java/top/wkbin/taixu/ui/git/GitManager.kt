@@ -487,7 +487,7 @@ class GitManager(
     // 概览：当前分支 / 分支列表 / 远程地址 / 领先落后 / 工作区状态
     // ------------------------------------------------------------------
 
-    suspend fun loadOverview(hostPath: String): GitOverview = withContext(Dispatchers.IO) {
+    suspend fun loadOverview(hostPath: String, withStatus: Boolean = true): GitOverview = withContext(Dispatchers.IO) {
         withGit(hostPath) { git ->
             val repo = git.repository
             val currentBranch = repo.branch ?: ""
@@ -523,7 +523,9 @@ class GitManager(
                     .firstOrNull { it.name == "origin" } ?: git.remoteList().call().firstOrNull()
             }.getOrNull()?.urIs?.firstOrNull()?.toString() ?: ""
 
-            val status = runCatching { git.status().call() }.getOrNull()
+            // withStatus=false：进页面时跳过 JGit status（大仓库要遍历整个工作树），
+            // 徽章里的变更数等用户打开「改动」页签后再回填
+            val status = if (withStatus) runCatching { git.status().call() }.getOrNull() else null
             val uncommitted = status?.let {
                 it.added.size + it.changed.size + it.removed.size + it.modified.size +
                     it.conflicting.size + it.missing.size

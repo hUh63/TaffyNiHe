@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -26,7 +27,7 @@ import top.wkbin.taixu.ui.components.TaixuGitEmptyIllustration
 // ----------------------------------------------------------------------
 
 @Composable
-internal fun NotARepoContent(onInit: (() -> Unit)? = null) {
+internal fun NotARepoContent(onInit: (() -> Unit)? = null, onClone: (() -> Unit)? = null) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -49,6 +50,11 @@ internal fun NotARepoContent(onInit: (() -> Unit)? = null) {
             if (onInit != null) {
                 Button(onClick = onInit) {
                     Text(stringResource(R.string.fgit_init_repo))
+                }
+            }
+            if (onClone != null) {
+                OutlinedButton(onClick = onClone) {
+                    Text(stringResource(R.string.fgit_clone))
                 }
             }
         }

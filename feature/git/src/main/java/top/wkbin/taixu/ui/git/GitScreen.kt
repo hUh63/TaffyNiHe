@@ -77,6 +77,8 @@ fun GitScreen(
     directPath: String? = null,
     /** 嵌在宿主已处理状态栏 inset 的页面里时为 true：不再重复 statusBarsPadding */
     embedded: Boolean = false,
+    /** 克隆完成后回调新仓库路径（宿主据此更新自己记录的仓库目录） */
+    onCloned: (String) -> Unit = {},
 ) {
     val state by viewModel?.uiState?.collectAsStateWithLifecycle() ?: previewStateOf(GitUiState())
     val context = LocalContext.current
@@ -94,11 +96,8 @@ fun GitScreen(
     }
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    // 改动列表延迟加载：进页面只拉概览/提交树/标签，切到「改动」页签时才扫工作树
-    LaunchedEffect(selectedTab) {
-        if (selectedTab == 2) viewModel?.loadChanges()
-    }
     var showCreateBranch by remember { mutableStateOf(false) }
+    var showClone by remember { mutableStateOf(false) }
     var showCredentials by remember { mutableStateOf(false) }
     var showCreateTag by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<GitBranchInfo?>(null) }
@@ -169,7 +168,10 @@ fun GitScreen(
                 }
             }
 
-            !state.isRepository -> NotARepoContent(onInit = { viewModel?.initRepository() })
+            !state.isRepository -> NotARepoContent(
+                onInit = { viewModel?.initRepository() },
+                onClone = { showClone = true },
+            )
 
             else -> {
                 val overview = state.overview
@@ -321,6 +323,22 @@ fun GitScreen(
             onDismiss = { showCredentials = false },
             onSave = { host, user, token ->
                 viewModel?.saveCredentials(host, user, token) { showCredentials = false }
+            },
+        )
+    }
+
+    if (showClone) {
+        CloneRepoDialog(
+            projectPath = state.projectPath,
+            busy = state.operation == GitOperation.CLONE,
+            progress = state.progress,
+            error = state.error,
+            onDismiss = { showClone = false },
+            onClone = { url ->
+                viewModel?.cloneRepository(url, state.projectPath) { path ->
+                    showClone = false
+                    onCloned(path)
+                }
             },
         )
     }
@@ -1007,23 +1025,7 @@ private fun ChangesTab(
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (!state.changesLoaded || state.changesLoading) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                    ) {
-                        RuntimeCircularProgressIndicator(Modifier.size(18.dp))
-                        Spacer(Modifier.size(10.dp))
-                        Text(
-                            stringResource(R.string.fgit_loading_changes),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            } else if (state.changes.isEmpty()) {
+            if (state.changes.isEmpty()) {
                 item {
                     EmptyHint(stringResource(R.string.fgit_no_changes))
                 }
@@ -1432,4 +1434,68 @@ private fun MiniBadge(text: String, color: Color) {
             modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
         )
     }
+}
+
+/** 克隆远程仓库到当前打开的空目录（HTTPS + Token 走已保存凭据） */
+@Composable
+private fun CloneRepoDialog(
+    projectPath: String,
+    busy: Boolean,
+    progress: GitProgress?,
+    error: String?,
+    onDismiss: () -> Unit,
+    onClone: (String) -> Unit,
+) {
+    var url by remember { mutableStateOf("") }
+    RuntimeAlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(stringResource(R.string.fgit_clone_title)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    stringResource(R.string.fgit_clone_hint, projectPath),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    singleLine = true,
+                    label = { Text(stringResource(R.string.fgit_clone_url)) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (busy) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        RuntimeCircularProgressIndicator(Modifier.size(14.dp))
+                        Text(
+                            progress?.let { p ->
+                                if (p.total > 0) "${p.title} ${p.completed * 100 / p.total}%" else p.title
+                            } ?: stringResource(R.string.fgit_clone_running),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                } else if (error != null) {
+                    Text(
+                        error,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            RuntimeTextButton(onClick = { if (!busy && url.isNotBlank()) onClone(url.trim()) }) {
+                Text(stringResource(R.string.fgit_clone_start))
+            }
+        },
+        dismissButton = {
+            RuntimeTextButton(onClick = { if (!busy) onDismiss() }) {
+                Text(stringResource(R.string.fgit_cancel))
+            }
+        },
+    )
 }

@@ -56,6 +56,8 @@ internal fun SettingsGitPage(t: UiText, onBack: () -> Unit = {}) {
             onBack = { repoPath = "" },
             directPath = repoPath,
             embedded = true,
+            // 克隆成功后仓库落在同一目录，但目录内容变了 —— 让宿主重新走一遍绑定
+            onCloned = { repoPath = it },
         )
     } else {
         var input by remember { mutableStateOf(workDir) }

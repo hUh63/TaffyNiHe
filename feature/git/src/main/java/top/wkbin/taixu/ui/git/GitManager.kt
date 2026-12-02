@@ -96,6 +96,38 @@ class GitManager(
             }.getOrElse { GitOpResult.Failed(friendlyError(it)) }
         }
 
+    /**
+     * 克隆远程仓库到 [destHostPath]（HTTPS + Token，凭据按 host 从 [credentialsStore] 取）。
+     * 目标目录必须不存在或为空 —— JGit 的 clone 不接受非空目录。
+     */
+    suspend fun clone(
+        remoteUrl: String,
+        destHostPath: String,
+        onProgress: (GitProgress) -> Unit,
+    ): GitOpResult = withContext(Dispatchers.IO) {
+        runCatching {
+            val dir = File(destHostPath)
+            if (dir.exists() && dir.listFiles()?.isNotEmpty() == true) {
+                return@runCatching GitOpResult.Failed("目标目录非空：${'$'}{dir.absolutePath}")
+            }
+            val creds = runCatching { credentialsStore.get(GitCredentialsStore.extractHost(remoteUrl)) }.getOrNull()
+            val command = Git.cloneRepository()
+                .setURI(remoteUrl.trim())
+                .setDirectory(dir)
+                .setProgressMonitor(progressMonitor(onProgress))
+            if (creds != null) {
+                command.setCredentialsProvider(UsernamePasswordCredentialsProvider(creds.first, creds.second))
+            }
+            val git = command.call()
+            try {
+                // 克隆完成后仓库已落盘，句柄可以立刻释放
+            } finally {
+                git.close()
+            }
+            GitOpResult.Ok("已克隆到 ${'$'}{dir.absolutePath}")
+        }.getOrElse { GitOpResult.Failed(friendlyError(it)) }
+    }
+
     private fun shellEscape(value: String): String {
         val trimmed = value.trim()
         // POSIX sh：单引号包裹 + 内部单引号拆成 '\''，任意路径（含 $、`、"、空格）都安全。

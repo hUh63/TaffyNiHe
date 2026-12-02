@@ -13,7 +13,7 @@ import top.wkbin.taixu.runtime.WorkspaceManager
 
 /** 正在执行的远程/分支操作 */
 enum class GitOperation {
-    PUSH, PULL, CHECKOUT, CREATE_BRANCH, DELETE_BRANCH, REFRESH, UNSHALLOW,
+    PUSH, PULL, CHECKOUT, CREATE_BRANCH, DELETE_BRANCH, REFRESH, UNSHALLOW, CLONE,
     STAGE, COMMIT, AI_MESSAGE, DISCARD, TAG, DETAIL,
 }
 
@@ -186,6 +186,31 @@ class GitViewModel(
                     changesLoaded = state.changesLoaded || withChanges,
                     tags = tags,
                 )
+            }
+        }
+    }
+
+    /**
+     * 克隆远程仓库到 [destPath]（即当前打开的空目录）。
+     * 成功后切换到该仓库，并通过 [onDone] 通知宿主更新选中的仓库路径。
+     */
+    fun cloneRepository(remoteUrl: String, destPath: String, onDone: (String) -> Unit = {}) {
+        if (remoteUrl.isBlank() || destPath.isBlank() || _uiState.value.busy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(operation = GitOperation.CLONE, error = null, progress = null) }
+            val result = gitManager.clone(remoteUrl.trim(), destPath.trim()) { p ->
+                _uiState.update { it.copy(progress = p) }
+            }
+            _uiState.update { it.copy(operation = null, progress = null) }
+            when (result) {
+                is GitOpResult.Ok -> {
+                    _uiState.update { it.copy(notice = result.message) }
+                    // 路径没变、但目录内容变了：清掉「同路径不重复绑定」的缓存，强制重新探测仓库
+                    lastProjectName = null
+                    bindPath(destPath.trim(), java.io.File(destPath.trim()).name)
+                    onDone(destPath.trim())
+                }
+                is GitOpResult.Failed -> _uiState.update { it.copy(error = result.message) }
             }
         }
     }

@@ -28,6 +28,12 @@
     <string name="fgit_delete_branch_title">删除分支</string>
     <string name="fgit_delete_branch_confirm">确定删除分支 %1$s 吗？未合并的提交将不可恢复。</string>
     <string name="fgit_delete">删除</string>
+    <string name="fgit_clone">从远程克隆</string>
+    <string name="fgit_clone_title">克隆远程仓库</string>
+    <string name="fgit_clone_hint">将克隆到：%1$s（目录需为空）</string>
+    <string name="fgit_clone_url">远程地址（https://…）</string>
+    <string name="fgit_clone_start">开始克隆</string>
+    <string name="fgit_clone_running">正在克隆…</string>
     <string name="fgit_cancel">取消</string>
 
     <string name="fgit_no_commits">暂无提交记录</string>

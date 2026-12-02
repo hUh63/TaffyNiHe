@@ -109,6 +109,9 @@ internal fun UnidbgPanel(
                         engineTag = r.optString("backend").takeIf { it.isNotBlank() }
                         state?.sharedWorkspaceId = wid
                         state?.sharedSoName = name
+                        // 与分析页「打开文件」走同一条清理逻辑：否则分析页/各工具页会把上一个 SO
+                        // 的 CFG、伪 C、补丁输出继续显示在新文件名下
+                        state?.resetForNewWorkspace()
                     } else {
                         error = r.optString("error").ifBlank { if (zh) "打开 SO 失败" else "Open SO failed" }
                     }

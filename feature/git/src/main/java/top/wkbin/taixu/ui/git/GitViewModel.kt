@@ -34,6 +34,10 @@ data class GitUiState(
     val progress: GitProgress? = null,
     val credentialHosts: List<String> = emptyList(),
     val changes: List<GitManager.GitFileChange> = emptyList(),
+    /** 「改动」页签是否已经加载过：进页面时刻意不扫工作树（大仓库 JGit status 要一两秒），
+     *  等用户切到「改动」页签再加载。 */
+    val changesLoaded: Boolean = false,
+    val changesLoading: Boolean = false,
     val tags: List<GitManager.GitTagInfo> = emptyList(),
     /** 已加载的提交详情（hash → 完整信息+diff），点击提交行时懒加载 */
     val commitDetails: Map<String, String> = emptyMap(),
@@ -77,7 +81,7 @@ class GitViewModel(
                     loading = false,
                 )
             }
-            if (isRepo) refreshInternal(showLoading = false)
+            if (isRepo) refreshInternal(showLoading = false, withChanges = false)
         }
     }
 
@@ -95,7 +99,10 @@ class GitViewModel(
         val path = state.projectPath
         viewModelScope.launch {
             val overview = runCatching { gitManager.loadOverview(path) }
-            val changes = runCatching { gitManager.listChanges(path) }.getOrDefault(emptyList())
+            // 没打开过「改动」页签就别扫工作树（onResume 会被频繁调用）
+            val changes = if (state.changesLoaded) {
+                runCatching { gitManager.listChanges(path) }.getOrDefault(state.changes)
+            } else state.changes
             val tags = runCatching { gitManager.listTags(path) }.getOrDefault(emptyList())
             _uiState.update { s ->
                 s.copy(
@@ -128,7 +135,7 @@ class GitViewModel(
                     loading = false,
                 )
             }
-            if (isRepo) refreshInternal(showLoading = false)
+            if (isRepo) refreshInternal(showLoading = false, withChanges = false)
         }
     }
 
@@ -150,7 +157,7 @@ class GitViewModel(
         }
     }
 
-    private fun refreshInternal(showLoading: Boolean) {
+    private fun refreshInternal(showLoading: Boolean, withChanges: Boolean = true) {
         val path = _uiState.value.projectPath
         if (path.isBlank() || _uiState.value.busy) return
         viewModelScope.launch {
@@ -159,7 +166,11 @@ class GitViewModel(
             val commits = runCatching { gitManager.loadCommitGraph(path) }
             val hosts = runCatching { credentialsStore.listHosts() }.getOrDefault(emptyList())
             val shallow = gitManager.isShallow(path)
-            val changes = runCatching { gitManager.listChanges(path) }.getOrDefault(emptyList())
+            val changes = if (withChanges) {
+                runCatching { gitManager.listChanges(path) }.getOrDefault(emptyList())
+            } else {
+                _uiState.value.changes
+            }
             val tags = runCatching { gitManager.listTags(path) }.getOrDefault(emptyList())
             _uiState.update { state ->
                 state.copy(
@@ -172,9 +183,27 @@ class GitViewModel(
                     credentialHosts = hosts,
                     isShallow = shallow,
                     changes = changes,
+                    changesLoaded = state.changesLoaded || withChanges,
                     tags = tags,
                 )
             }
+        }
+    }
+
+    /**
+     * 只加载「改动」列表（[GitScreen] 切到「改动」页签时调用）。
+     * 大仓库的 JGit status 要一两秒，放到用户真的要看改动时再扫。
+     */
+    fun loadChanges() {
+        val state = _uiState.value
+        if (!state.initialized || !state.isRepository || state.busy) return
+        if (state.changesLoaded || state.changesLoading) return
+        val path = state.projectPath
+        if (path.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(changesLoading = true) }
+            val changes = runCatching { gitManager.listChanges(path) }.getOrDefault(emptyList())
+            _uiState.update { it.copy(changesLoading = false, changesLoaded = true, changes = changes) }
         }
     }
 

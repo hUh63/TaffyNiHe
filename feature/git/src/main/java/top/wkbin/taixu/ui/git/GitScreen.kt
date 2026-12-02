@@ -94,6 +94,10 @@ fun GitScreen(
     }
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    // 改动列表延迟加载：进页面只拉概览/提交树/标签，切到「改动」页签时才扫工作树
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == 2) viewModel?.loadChanges()
+    }
     var showCreateBranch by remember { mutableStateOf(false) }
     var showCredentials by remember { mutableStateOf(false) }
     var showCreateTag by remember { mutableStateOf(false) }
@@ -1003,7 +1007,23 @@ private fun ChangesTab(
             contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (state.changes.isEmpty()) {
+            if (!state.changesLoaded || state.changesLoading) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
+                    ) {
+                        RuntimeCircularProgressIndicator(Modifier.size(18.dp))
+                        Spacer(Modifier.size(10.dp))
+                        Text(
+                            stringResource(R.string.fgit_loading_changes),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            } else if (state.changes.isEmpty()) {
                 item {
                     EmptyHint(stringResource(R.string.fgit_no_changes))
                 }

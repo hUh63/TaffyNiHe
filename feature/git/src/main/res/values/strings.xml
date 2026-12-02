@@ -39,6 +39,7 @@
 
     <string name="fgit_tab_changes">改动</string>
     <string name="fgit_tab_changes_count">改动 %1$d</string>
+    <string name="fgit_loading_changes">正在读取改动…</string>
     <string name="fgit_no_changes">工作区很干净，没有待提交的改动</string>
     <string name="fgit_staged_count">已暂存 %1$d / %2$d</string>
     <string name="fgit_stage_all">全部暂存</string>

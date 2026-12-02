@@ -75,6 +75,7 @@ import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.style.TextAlign
@@ -374,6 +375,9 @@ internal fun AnalysisWorkspace(
 
         // ── 当前视图内容区 ──
         Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
+                    // 换 SO 时重建整棵视图树：视图内大量 remember { mutableStateOf(...) } 没带 ws key，
+                    // 不重置会把上一个 SO 的分析结果继续显示出来（158 处逐一加 key 不现实）。
+                    key(tools.sharedWorkspaceId) {
                     when (view) {
                         "home", "functions" -> FunctionsView(
                             tools = tools, zh = zh, context = context,
@@ -525,6 +529,7 @@ internal fun AnalysisWorkspace(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    }
                     }
                 }
     }

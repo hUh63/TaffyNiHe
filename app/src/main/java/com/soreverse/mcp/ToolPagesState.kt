@@ -214,6 +214,8 @@ class ToolPagesState {
         selectedFunctionVa = ""
         functionQuery = ""
         searchQuery = ""
+        // 换文件后回到函数列表：停在 cfg / pseudo / funcdetail 这类依赖旧 SO 的视图上只会看到空态
+        analysisView = "functions"
         // 各工具页的「上一个文件留下的输出」一律清空：旧实现只清分析页缓存，
         // 反编译 / 模拟 / SO 分析 / 回编 / 脱壳 / 编辑 页会把上一个 SO 的结果
         // 原样挂在新文件名下（伪 C、补丁输出、脱壳信息看起来都像新文件的）。

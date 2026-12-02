@@ -43,6 +43,9 @@ import java.io.File
 internal fun SettingsGitPage(t: UiText, onBack: () -> Unit = {}) {
     val context = LocalContext.current.applicationContext
     var repoPath by BrowseMemory.gitRepoPath
+    // 是否正在看仓库：返回只切这个标志，路径留在 BrowseMemory 里，
+    // 下次进设置直接回到上次的仓库，不用重新输路径
+    var viewing by remember { mutableStateOf(repoPath.isNotBlank()) }
     val workDir = remember {
         WorkspacePolicy.workDirPath(context) ?: context.filesDir.resolve("workspace").absolutePath
     }
@@ -50,10 +53,10 @@ internal fun SettingsGitPage(t: UiText, onBack: () -> Unit = {}) {
     LaunchedEffect(Unit) { BrowseMemory.takeExistingDir(BrowseMemory.gitRepoPath) }
 
     // 不要求目录已存在：新建仓库时用户会先输一个空目录，进去点「初始化仓库」即可（内部 mkdirs）
-    if (repoPath.isNotBlank()) {
+    if (viewing && repoPath.isNotBlank()) {
         GitScreen(
             projectName = File(repoPath).name.ifBlank { repoPath },
-            onBack = { repoPath = "" },
+            onBack = { viewing = false },
             directPath = repoPath,
             embedded = true,
             // 克隆成功后仓库落在同一目录，但目录内容变了 —— 让宿主重新走一遍绑定
@@ -104,7 +107,7 @@ internal fun SettingsGitPage(t: UiText, onBack: () -> Unit = {}) {
                     )
                 }
                 Button(
-                    onClick = { repoPath = input.trim() },
+                    onClick = { repoPath = input.trim(); viewing = true },
                     enabled = input.isNotBlank(),
                     modifier = Modifier.fillMaxWidth(),
                 ) {

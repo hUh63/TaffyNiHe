@@ -697,11 +697,14 @@ internal fun SettingsSelfCheckPage(t: UiText, onBack: () -> Unit) {
     var threats by remember { androidx.compose.runtime.mutableStateOf<List<String>>(emptyList()) }
     var envItems by remember { androidx.compose.runtime.mutableStateOf<List<com.soreverse.mcp.core.EnvDoctor.Item>>(emptyList()) }
     var busy by remember { androidx.compose.runtime.mutableStateOf(false) }
+    // 进程退出历史（Android 11+ 的 ApplicationExitInfo）：能区分 JVM 崩溃 / native 崩溃 / ANR / LMK 强杀
+    var exitSnapshot by remember { androidx.compose.runtime.mutableStateOf<com.soreverse.mcp.core.ProcessExitSnapshot?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
 
     suspend fun runCheck() {
         busy = true
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            exitSnapshot = runCatching { com.soreverse.mcp.core.ProcessExitDiagnostics.snapshot(context) }.getOrNull()
             result = com.soreverse.mcp.core.IntegrityGuard.verify(context)
             threats = com.soreverse.mcp.core.IntegrityGuard.runtimeThreats(context, force = true)
             // 能力通道自检（root / Shizuku / Python / 引擎 / 空间）：只报告，不申请权限。
@@ -788,6 +791,54 @@ internal fun SettingsSelfCheckPage(t: UiText, onBack: () -> Unit) {
                 }
             }
         }
+        item("exit") {
+            SettingsSection(if (t.zh) "最近进程退出" else "Recent process exits") {
+                val snap = exitSnapshot
+                when {
+                    snap == null -> PreferenceSurface(first = true, last = true) {
+                        SettingsItemRow(
+                            icon = settingsIcon(SettingsDest.SelfCheck),
+                            title = if (t.zh) "读取中…" else "Reading…",
+                            subtitle = null,
+                            value = null,
+                            onClick = { scope.safeLaunch { runCheck() } },
+                        )
+                    }
+
+                    !snap.supported -> PreferenceSurface(first = true, last = true) {
+                        SettingsItemRow(
+                            icon = settingsIcon(SettingsDest.SelfCheck),
+                            title = if (t.zh) "系统版本不支持" else "Not supported",
+                            subtitle = if (t.zh) "进程退出原因历史需要 Android 11 及以上" else "Requires Android 11+",
+                            value = null,
+                            onClick = { scope.safeLaunch { runCheck() } },
+                        )
+                    }
+
+                    snap.records.isEmpty() -> PreferenceSurface(first = true, last = true) {
+                        SettingsItemRow(
+                            icon = settingsIcon(SettingsDest.SelfCheck),
+                            title = if (t.zh) "暂无退出记录" else "No records",
+                            subtitle = if (t.zh) "系统没有保留本应用的异常退出" else "No abnormal exits recorded",
+                            value = null,
+                            onClick = { scope.safeLaunch { runCheck() } },
+                        )
+                    }
+
+                    else -> snap.records.forEachIndexed { index, record ->
+                        PreferenceSurface(first = index == 0, last = index == snap.records.lastIndex) {
+                            SettingsItemRow(
+                                icon = settingsIcon(SettingsDest.SelfCheck),
+                                title = record.reasonLabel,
+                                subtitle = exitRecordSubtitle(record),
+                                value = exitRecordAge(record.timestampMs, t.zh),
+                                onClick = { scope.safeLaunch { runCheck() } },
+                            )
+                        }
+                    }
+                }
+            }
+        }
         item("retry") {
             androidx.compose.material3.FilledTonalButton(
                 onClick = { scope.safeLaunch { runCheck() } },
@@ -797,5 +848,23 @@ internal fun SettingsSelfCheckPage(t: UiText, onBack: () -> Unit) {
                 Text(if (busy) (if (t.zh) "检测中…" else "Checking…") else (if (t.zh) "重新检测" else "Run again"))
             }
         }
+    }
+}
+
+/** 退出记录副标题：重要级 + 退出码 + 内存水位（不含任何异常正文） */
+private fun exitRecordSubtitle(r: com.soreverse.mcp.core.ProcessExitRecord): String {
+    val pss = "%.0f".format(r.pssKb / 1024.0)
+    val rss = "%.0f".format(r.rssKb / 1024.0)
+    return "${r.importanceLabel} · status=${r.status} · PSS ${pss}MB / RSS ${rss}MB"
+}
+
+/** 退出时间的人话表述（相对当前时间） */
+private fun exitRecordAge(timestampMs: Long, zh: Boolean): String {
+    val minutes = ((System.currentTimeMillis() - timestampMs) / 60_000L).coerceAtLeast(0L)
+    return when {
+        minutes < 1L -> if (zh) "刚刚" else "just now"
+        minutes < 60L -> if (zh) "${minutes} 分钟前" else "${minutes}m ago"
+        minutes < 1440L -> if (zh) "${minutes / 60} 小时前" else "${minutes / 60}h ago"
+        else -> if (zh) "${minutes / 1440} 天前" else "${minutes / 1440}d ago"
     }
 }

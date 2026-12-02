@@ -25,6 +25,8 @@ class DistroConfigurator(
 
     /** RootFS 就位后的完整配置流水线（安装 / 导入 / 重置 / 更新共用）。 */
     suspend fun configureRootfs(distroId: String = "ubuntu") {
+        // 分阶段耗时（app 冷启动 / prepare / finalize）：装 rootfs 慢的时候能直接从日志看出卡在哪段
+        val timeline = StartupTimeline().apply { markRequested() }
         val rootfs = pathManager.rootfsDir(distroId)
         val etcDir = File(rootfs, "etc")
         etcDir.mkdirs()
@@ -39,9 +41,11 @@ class DistroConfigurator(
         configurePipMirror(distroId)
         installAptStripSetuidHook(distroId)
         installPerlFixScript(distroId)
+        timeline.markPrepared()
         runCatching {
             assetSynchronizer.syncAssetsToDistro(distroId)
         }
+        timeline.finishLine("rootfs-$distroId")?.let(logger::i)
     }
 
     /**

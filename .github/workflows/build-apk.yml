@@ -147,6 +147,37 @@ jobs:
         # 只允许收缩不允许扩张。有 ERROR 退出码为 1。
         run: python3 tools/arch-policy.py
 
+      - name: feature:git 本地补丁自检 (vendored patches)
+        # feature/git 是 vendored 自太墟的模块，塔菲在其上打了 10 处补丁（见 docs/feature-git-patches.md）。
+        # 同步上游时若整文件覆盖，Git 页会静默退回「只能管太墟工作区、需要 rootfs 装 git」的旧形态，
+        # 编译却仍然通过 —— 所以这里做符号级断言，缺失即失败。
+        run: |
+          set -e
+          VM=feature/git/src/main/java/top/wkbin/taixu/ui/git/GitViewModel.kt
+          MG=feature/git/src/main/java/top/wkbin/taixu/ui/git/GitManager.kt
+          SC=feature/git/src/main/java/top/wkbin/taixu/ui/git/GitScreen.kt
+          ES=feature/git/src/main/java/top/wkbin/taixu/ui/git/GitEmptyStates.kt
+          TM=taixu/src/main/java/top/wkbin/taixu/di/TaiXuModules.kt
+          fail=0
+          check() {
+            if ! grep -q "$2" "$1"; then
+              echo "::error file=$1::缺失 $3 —— feature:git 补丁被上游覆盖，见 docs/feature-git-patches.md"
+              fail=1
+            fi
+          }
+          check "$VM" "fun bindPath" "GitViewModel.bindPath"
+          check "$VM" "fun loadChanges" "GitViewModel.loadChanges"
+          check "$VM" "fun cloneRepository" "GitViewModel.cloneRepository"
+          check "$MG" "fun clone(" "GitManager.clone"
+          check "$MG" "withStatus" "GitManager.loadOverview(withStatus)"
+          check "$MG" "setInitialBranch" "GitManager.initRepository(main)"
+          check "$SC" "directPath" "GitScreen.directPath"
+          check "$SC" "onCloned" "GitScreen.onCloned"
+          check "$ES" "onClone" "GitEmptyStates.NotARepoContent(onClone)"
+          check "$TM" "featureGitModule" "Koin featureGitModule"
+          if [ "$fail" -ne 0 ]; then exit 1; fi
+          echo "feature:git 补丁齐全"
+
       - name: 16 KiB 页对齐门禁 (ELF p_align)
         # Android 15 起有 16 KiB page size 的设备，bionic 要求 APK 内每个 .so 的
         # PT_LOAD p_align >= 16384，否则直接拒绝加载（表现为「功能静默不可用」）。

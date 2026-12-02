@@ -49,7 +49,8 @@ internal fun SettingsGitPage(t: UiText, onBack: () -> Unit = {}) {
     // 目录可能已被删：失效就清空，回到选目录页
     LaunchedEffect(Unit) { BrowseMemory.takeExistingDir(BrowseMemory.gitRepoPath) }
 
-    if (repoPath.isNotBlank() && File(repoPath).isDirectory) {
+    // 不要求目录已存在：新建仓库时用户会先输一个空目录，进去点「初始化仓库」即可（内部 mkdirs）
+    if (repoPath.isNotBlank()) {
         GitScreen(
             projectName = File(repoPath).name.ifBlank { repoPath },
             onBack = { repoPath = "" },
@@ -73,11 +74,11 @@ internal fun SettingsGitPage(t: UiText, onBack: () -> Unit = {}) {
             ) {
                 Text(
                     if (t.zh) {
-                        "选一个目录打开。JGit 直接读写 .git，不需要 Linux 环境，也不需要装 git；" +
-                            "目录还不是仓库时会显示「初始化仓库」。"
+                        "选一个目录打开。JGit 直接读写 .git，不需要 Linux 环境，也不需要装 git。" +
+                            "目录还不存在或还不是仓库时，进去点「初始化仓库」就会建好。"
                     } else {
                         "Pick a directory. JGit reads .git directly — no Linux env or git binary needed. " +
-                            "If it is not a repository yet, an Init button appears."
+                            "If the directory does not exist or is not a repo yet, press Init inside."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

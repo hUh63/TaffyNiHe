@@ -220,6 +220,9 @@ internal fun LogcatViewerPage(t: UiText) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val logs = remember { mutableStateListOf<LogLine>() }
+    // 轮询兜底的协程句柄：自检降级 + 切特权通道可能各调一次 startPolling，
+    // 不取消上一路会变成两路并发轮询 → 同一行日志重复进缓冲
+    val pollJob = remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     var running by remember { mutableStateOf(false) }
     // 暂停状态跨"离开页面→重进"保持（页面级单例）；persistedPaused=true 时重进不自动采集
@@ -397,7 +400,8 @@ internal fun LogcatViewerPage(t: UiText) {
      *  @param initialLastLine 切换前实时流已显示的最后一行——首轮 dump 的 500 行中
      *  该行之前的行已显示过，跳过以避免与实时流尾部重叠。 */
     fun startPolling(initialLastLine: String? = null) {
-        scope.safeLaunch(Dispatchers.IO) {
+        pollJob.value?.cancel()
+        pollJob.value = scope.safeLaunch(Dispatchers.IO) {
             var failCount = 0
             var lastLine: String? = initialLastLine // 上次轮询最后一行原始文本，用于去重（logcat -d 每次返回完整缓冲区）
             while (running && pollMode) {
@@ -616,6 +620,8 @@ internal fun LogcatViewerPage(t: UiText) {
     fun stop() {
         running = false
         pollMode = false
+        pollJob.value?.cancel()
+        pollJob.value = null
         readerJob.get()?.cancel()   // 中断阻塞中的 readLine（若在降级窗口内残留）
         readerJob.set(null)
         runCatching { process?.destroy() }

@@ -1,3 +1,34 @@
+## 塔菲逆核 v1.7.7 —— Git 页换成 JGit（Xed/太墟 GitScreen）+ Shizuku 超时修复
+
+### Git 页重构：不再依赖 rootfs
+
+设置 → Git 仓库现在直接复用太墟（Xed 血统）的 `feature:git` —— `GitScreen`：
+
+- **分支**：列表、切换、新建、删除（含分离头指针提示）
+- **提交**：多色泳道提交树（哈希 / 作者 / 时间 / refs 标签），点开看完整信息与 diff
+- **改动**：暂存区 / 未暂存 / 未跟踪分列，支持单个文件暂存、全部暂存、取消暂存、丢弃
+- **标签**：新建（含附注）、删除
+- **远程**：推送 / 拉取（HTTPS +Token，凭据按 host 保存到系统密钥库），推送前有预览
+- **仓库**：JGit 在主进程直接读写 `.git` —— 不启 proot、不需要 rootfs 里装 git，打开即用
+
+配套改动：
+
+- 目录还不是仓库时显示「**初始化仓库**」按钮（`git init` 并写入本地 `user.name` / `user.email`，
+  避免 Android 上没有 `/etc/gitconfig` 导致的首次提交失败）
+- 设置页本身只做「选目录」（路径输入 + 工作区目录 / 应用私有目录快捷入口），选中后整屏交给 GitScreen
+- Koin 挂上 `featureGitModule`，视图模型 / 凭据存储 / GitManager 由 DI 提供
+
+### Bug 修复
+
+**Shizuku 通道忽略超时** —— `PermissionManager.execShizuku` 把 `timeoutSec` 参数完全丢掉，
+而 UserService 的 `executeNow` 内部兜底是 **600 秒**。在 rootfs 里跑一条挂住的命令
+（`sleep`、等待 stdin、网络无响应）时，上层传给 rootfs 的 60 秒超时等于不存在，
+表现就是「执行中」一直转圈十分钟。现在按调用方超时主动放弃等待，且执行池与
+`ForkJoinPool.commonPool` 隔离（否则一条挂死命令会吃掉全进程的并行度）。
+
+**加固报告结构层串行** —— 「结构层判定」原先依次调 `taffy_so_packer_fingerprint` 与
+`taffy_so_anti_debug`，每个都要跑一遍 native ELF 分析，串行等于两倍等待；改为并行发起。
+
 ## 塔菲逆核 v1.7.6 —— 上游同步（太墟 v1.12→v1.14 / SOMCP）+ 启动「第一下不等」+ 真 bug
 
 ### 上游同步：太墟 v1.12 → v1.14

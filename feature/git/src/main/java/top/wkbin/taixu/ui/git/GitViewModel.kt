@@ -340,8 +340,10 @@ class GitViewModel(
                 _uiState.update { it.copy(operation = null, error = result.message) }
                 return@launch
             }
-            val changes = runCatching { gitManager.listChanges(path) }.getOrDefault(emptyList())
-            _uiState.update { it.copy(operation = null, changes = changes) }
+            // 走统一刷新：改动列表与顶部「N 个变更」徽章要一起更新（原来只换 changes，
+            // 徽章会停在旧值；listChanges 失败时还会把列表清空显示成「没有改动」）
+            _uiState.update { it.copy(operation = null) }
+            refreshInternal(showLoading = false)
         }
     }
 
@@ -411,8 +413,8 @@ class GitViewModel(
                 _uiState.update { it.copy(operation = null, error = result.message) }
                 return@launch
             }
-            val changes = runCatching { gitManager.listChanges(path) }.getOrDefault(emptyList())
-            _uiState.update { it.copy(operation = null, changes = changes) }
+            _uiState.update { it.copy(operation = null) }
+            refreshInternal(showLoading = false)
         }
     }
 
@@ -427,8 +429,8 @@ class GitViewModel(
                 return@launch
             }
             val notice = (result as GitOpResult.Ok).message
-            val changes = runCatching { gitManager.listChanges(path) }.getOrDefault(emptyList())
-            _uiState.update { it.copy(operation = null, changes = changes, notice = notice) }
+            _uiState.update { it.copy(operation = null, notice = notice) }
+            refreshInternal(showLoading = false)
         }
     }
 

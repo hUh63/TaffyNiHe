@@ -157,9 +157,9 @@ private fun crashTitle(type: String, zh: Boolean): String = when (type) {
 /** 从日志流中提取崩溃段落（起始行 → 下一个起始行/结尾，截断 300 行）。 */
 // 崩溃段落里取进程名。这三条正则原本写在「逐行」循环里：每个崩溃段落最多 300 行 × 3 次
 // 现场编译（每次至少十几微秒），日志流每来一批就重算一次 —— 提到顶层只编译一次。
-private val CRASH_PROCESS_RE = Regex(r"Process: ([\w.]+)")
-private val CRASH_CMDLINE_RE = Regex(r"Cmdline: ([\w.]+)")
-private val CRASH_BRACKET_RE = Regex(r"\[([\w.]+)\]")
+private val CRASH_PROCESS_RE = Regex("Process: ([\\w.]+)")
+private val CRASH_CMDLINE_RE = Regex("Cmdline: ([\\w.]+)")
+private val CRASH_BRACKET_RE = Regex("\\[([\\w.]+)\\]")
 
 private fun groupCrashesFromLogs(logs: List<LogLine>): List<CrashGroup> {
     val starts = mutableListOf<Int>()

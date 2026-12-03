@@ -311,8 +311,8 @@ internal fun SettingsAiDeepPage(
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Text(
-                            if (t.zh) "发请求前先探测当前通道，挂了自动切到能用的那条（成功缓存 5 分钟）"
-                            else "Probe before request and switch to a working channel automatically (5-min cache)",
+                            if (t.zh) "发请求前先探测当前通道，挂了自动切到能用的那条（多通道生效，成功缓存 5 分钟）"
+                            else "Probe before a request and switch to a working channel (multiple channels, 5-min cache)",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

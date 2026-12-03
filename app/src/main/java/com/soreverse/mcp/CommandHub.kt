@@ -542,10 +542,11 @@ private data class ServiceCell(
  */
 @Composable
 private fun rememberAppForeground(): Boolean {
-    val owner = LocalContext.current as? androidx.lifecycle.LifecycleOwner
-    var foreground by remember { mutableStateOf(true) }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var foreground by remember(owner) {
+        mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
     DisposableEffect(owner) {
-        if (owner == null) return@DisposableEffect onDispose { }
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> foreground = true

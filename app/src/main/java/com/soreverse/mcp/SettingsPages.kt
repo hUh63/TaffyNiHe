@@ -799,7 +799,7 @@ internal fun SettingsSelfCheckPage(t: UiText, onBack: () -> Unit) {
                         SettingsItemRow(
                             icon = settingsIcon(SettingsDest.SelfCheck),
                             title = if (t.zh) "读取中…" else "Reading…",
-                            subtitle = null,
+                            subtitle = if (t.zh) "正在读取系统记录的退出原因" else "Reading system exit records",
                             value = null,
                             onClick = { scope.safeLaunch { runCheck() } },
                         )

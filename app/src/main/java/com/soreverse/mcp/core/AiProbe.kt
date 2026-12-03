@@ -45,26 +45,34 @@ internal object AiProbe {
         val body = bodyFor(channel)
         return runCatching {
             val conn = URL(target).openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.doOutput = true
-            conn.connectTimeout = connectTimeoutMs
-            conn.readTimeout = readTimeoutMs
-            conn.setRequestProperty("Content-Type", "application/json")
-            headersFor(channel, key).forEach { (k, v) -> conn.setRequestProperty(k, v) }
-            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            val stream: InputStream? = runCatching {
-                if (code in 200..299) conn.inputStream else conn.errorStream
-            }.getOrNull()
-            val text = stream?.let { readLimited(it, MAX_BODY) }?.toString(Charsets.UTF_8).orEmpty()
-            runCatching { stream?.close() }
-            runCatching { conn.disconnect() }
-            val latency = System.currentTimeMillis() - started
-            if (code in 200..299) {
-                Result(true, latency, code, "OK")
-            } else {
-                // 取错误体里的 message 更有用：401 是 key 错，404 是模型/端点错，429 是限流/欠费
-                Result(false, latency, code, describeError(code, text))
+            try {
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.connectTimeout = connectTimeoutMs
+                conn.readTimeout = readTimeoutMs
+                conn.setRequestProperty("Content-Type", "application/json")
+                headersFor(channel, key).forEach { (k, v) -> conn.setRequestProperty(k, v) }
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                val stream: InputStream? = runCatching {
+                    if (code in 200..299) conn.inputStream else conn.errorStream
+                }.getOrNull()
+                val text = try {
+                    stream?.let { readLimited(it, MAX_BODY) }?.toString(Charsets.UTF_8).orEmpty()
+                } finally {
+                    runCatching { stream?.close() }
+                }
+                val latency = System.currentTimeMillis() - started
+                if (code in 200..299) {
+                    Result(true, latency, code, "OK")
+                } else {
+                    // 取错误体里的 message 更有用：401 是 key 错，404 是模型/端点错，429 是限流/欠费
+                    Result(false, latency, code, describeError(code, text))
+                }
+            } finally {
+                // 原来 disconnect 只在成功路径执行：超时/连接被拒等异常路径会漏掉连接回收，
+                // 通道挂了之后每次探测都留下一条未释放的连接。
+                runCatching { conn.disconnect() }
             }
         }.getOrElse {
             Result(false, System.currentTimeMillis() - started, 0, it.message ?: it.javaClass.simpleName)

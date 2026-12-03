@@ -151,6 +151,9 @@ internal object AiChannelStore {
 
     fun setApiKey(context: Context, channelId: String, key: String) {
         runCatching { SecretStore.put(context, keyName(channelId), key.trim()) }
+        // key 变了就是一次配置变更：不清故障转移缓存的话，用户刚把 key 修好，
+        // 下一次请求仍可能按「上次自动切走的通道」继续用，最长 5 分钟不回到自己选的通道。
+        AiFailover.invalidate()
     }
 
     private fun keyName(channelId: String) = "aiChannelKey_" + channelId

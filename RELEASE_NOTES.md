@@ -1,3 +1,24 @@
+## 塔菲逆核 v1.8.2 —— 上游同步（太墟 v1.15.0）+ 自检页退出诊断 + Git 记住仓库
+
+### 上游同步
+
+核对结果：SOMCP 仍是 v1.0.23（之后只有 README/ktlint 类提交，无代码改动）；太墟发了 **v1.15.0**，
+从里面挑了两项对塔菲有用的：
+
+**StartupTimeline（rootfs 配置分阶段耗时）**
+装 / 更新 Linux 环境时打一行 `[taixu] startup(rootfs-xxx): app=…, prepare=…, finalize=…, total=…`，
+超过 30 秒的冷启动窗口会自动省略 `app=` 段（热重启没有意义）。装环境慢时能直接看出卡在配置阶段哪一段。
+
+**ProcessExitDiagnostics（进程退出历史）**
+`设置 → 自检` 新增「最近进程退出」区块，读 Android 11+ 的 `ApplicationExitInfo`：
+能区分 **JVM 未捕获崩溃 / Native 层崩溃 / ANR / 系统低内存强杀（LMK）/ 资源超限**，
+并带退出码、重要级与 PSS/RSS 水位。之前只有 CrashReporter 记 Java 崩溃，ANR 和 native 崩溃是盲区。
+
+### Git 页
+
+从仓库返回选择页不再清空路径：下次进「设置 → Git 仓库」直接回到上次那个仓库，不用重新输。
+目录被删时仍会自动退回选择页（`takeExistingDir` 兜底）。
+
 ## 塔菲逆核 v1.8.1 —— Git 暂存/丢弃一致性 + feature:git 补丁防退化
 
 ### Bug 修复

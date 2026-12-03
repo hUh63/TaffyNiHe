@@ -135,6 +135,8 @@ object FullBackup {
                 // 恢复覆盖了 prefs（含 aiChannelsJson）：进程内缓存的通道列表必须作废，
                 // 否则恢复完仍按旧通道/旧 key 发请求
                 AiChannelStore.invalidate()
+                // 故障转移的「上次可用通道」缓存同样基于 prefs 内容，恢复后必须清掉
+                AiFailover.invalidate()
                 // 成功：旧目录整体丢弃
                 stagedDirs.forEach { (_, old) -> runCatching { SafeFileIo.deleteTreeNoFollow(old) } }
                 Summary(

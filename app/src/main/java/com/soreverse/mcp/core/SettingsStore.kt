@@ -787,9 +787,10 @@ class SettingsStore(context: Context) {
      */
     suspend fun ensureUsableAiChannel(force: Boolean = false): Boolean {
         if (!aiFailoverEnabled) return true
-        return runCatching {
+        // 用 Cancellable 版：探测期间页面被关掉时不能把 CancellationException 吞成 true
+        return runCatchingCancellable {
             val channels = AiChannelStore.channels(appContext, prefs)
-            if (channels.isEmpty()) return@runCatching true
+            if (channels.isEmpty()) return@runCatchingCancellable true
             AiFailover.resolveUsableChannel(appContext, prefs, force) != null
         }.getOrDefault(true)
     }

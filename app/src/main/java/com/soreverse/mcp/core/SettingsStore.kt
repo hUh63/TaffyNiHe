@@ -9,6 +9,15 @@ class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("so_reverse_mcp", Context.MODE_PRIVATE)
 
     init {
+        // 迁移与默认值只在进程内做一次：SettingsStore 在全仓被 new 了近百处，
+        // 每次都进 init 重复读两项「已迁移？」标记纯属浪费（日志/工具调用路径尤其明显）。
+        if (!migrationsDone) {
+            migrationsDone = true
+            runCatching { migrateDefaults() }
+        }
+    }
+
+    private fun migrateDefaults() {
         if (!prefs.getBoolean("apkAutoProbeDefaultMigrated", false)) {
             prefs.edit()
                 .putBoolean("apkMcpAutoProbe", false)
@@ -490,7 +499,11 @@ class SettingsStore(context: Context) {
 
     var logLevel: String
         get() = prefs.getString("logLevel", "I") ?: "I"
-        set(value) = prefs.edit().putString("logLevel", if (value in setOf("I", "W", "E")) value else "I").apply()
+        set(value) {
+            prefs.edit().putString("logLevel", if (value in setOf("I", "W", "E")) value else "I").apply()
+            // 日志级别被改：立刻让 AppLog 的级别缓存失效，否则新级别要等下次冷启动才生效
+            AppLog.invalidateLevelCache()
+        }
 
     var autoCheckUpdates: Boolean
         get() = prefs.getBoolean("autoCheckUpdates", true)
@@ -1282,6 +1295,10 @@ class SettingsStore(context: Context) {
     }
 
     companion object {
+        /** 进程级标记：迁移只在第一次构造时执行。 */
+        @Volatile
+        private var migrationsDone = false
+
         private const val MAX_BACKUP_HISTORY = 20
         const val DEFAULT_AI_SYSTEM_PROMPT =
             """You are SOMCP Deep Reverse Agent for Android native .so analysis.

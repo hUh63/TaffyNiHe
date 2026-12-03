@@ -26,10 +26,32 @@ object AppLog {
     // 此时 mainHandler 为 null，分发退回同步路径 —— 日志设施绝不在初始化阶段抛错拖垮上层。
     private val mainHandler: Handler? by lazy { runCatching { Handler(Looper.getMainLooper()) }.getOrNull() }
     private val listeners = mutableListOf<(String) -> Unit>()
+
+    /**
+     * 日志级别缓存。
+     *
+     * 日志级别是 prefs 里一个不常变的开关，但旧实现每条日志都要 `SettingsStore(context).logLevel`
+     * ——构造 SettingsStore 本身还要跑两项迁移检查，等于每条日志多两次 prefs 读取。日志量大时
+     * （native 引擎 / MCP 请求）这是纯浪费。级别变化由 [invalidateLevelCache] 主动失效。
+     */
+    @Volatile
+    private var cachedLevel: String? = null
+
+    fun invalidateLevelCache() {
+        cachedLevel = null
+    }
+
+    private fun minLevel(): String {
+        cachedLevel?.let { return it }
+        val v = app?.let { runCatching { SettingsStore(it).logLevel }.getOrNull() } ?: "I"
+        cachedLevel = v
+        return v
+    }
     @Volatile private var lastDelivered: String? = null
 
     fun init(context: Context) {
         app = context.applicationContext
+        cachedLevel = null
     }
 
     fun addListener(l: (String) -> Unit) {
@@ -67,8 +89,7 @@ object AppLog {
     }
 
     private fun add(level: String, tag: String?, message: String) {
-        val minLevel = app?.let { runCatching { SettingsStore(it).logLevel }.getOrNull() } ?: "I"
-        if (levelRank(level) < levelRank(minLevel)) return
+        if (levelRank(level) < levelRank(minLevel())) return
         val raw = message
         val clipped = if (raw.length > MAX_LINE_LEN) raw.substring(0, MAX_LINE_LEN) + "…(${raw.length})" else raw
         val nextLine = if (tag.isNullOrBlank()) {

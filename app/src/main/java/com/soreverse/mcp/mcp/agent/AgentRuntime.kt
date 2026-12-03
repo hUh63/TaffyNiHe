@@ -27,6 +27,15 @@ internal object AgentRuntime {
     /** 进行中的运行：runId → 可变进度快照。 */
     private val live = ConcurrentHashMap<String, JSONObject>()
     private val jobs = ConcurrentHashMap<String, Job>()
+
+    /**
+     * 节点流式正文缓冲。
+     *
+     * 旧实现每条 TextDelta 都 `put("text", optString("text") + delta)` —— 每来一个字就复制一遍
+     * 已累积正文（20KB 输出 ≈ 上千次全量拷贝，O(n²)），还顺带触发 JSONObject 内部字符串重排。
+     * 现在按 runId|nodeId 累积到 StringBuilder，只在 status() 读取与终态落盘时刷进快照。
+     */
+    private val textBuf = ConcurrentHashMap<String, StringBuilder>()
     private val seq = AtomicInteger(0)
 
     fun start(
@@ -88,6 +97,8 @@ internal object AgentRuntime {
                     .put("conclusion", record.conclusion)
                     .put("record", record.toJson())
             } catch (e: kotlinx.coroutines.CancellationException) {
+                // 取消也要带上已产出的正文（落盘记录会直接序列化这份快照）
+                synchronized(snapshot) { runCatching { flushText(runId, snapshot) } }
                 snapshot.put("status", "cancelled").put("finishedAt", System.currentTimeMillis())
                 // 取消也要落盘：否则已跑完的节点结论全丢、历史里也看不到这次运行
                 AgentOrchestrator.persistCancelled(
@@ -106,6 +117,9 @@ internal object AgentRuntime {
                     .put("finishedAt", System.currentTimeMillis())
                     .put("error", e.message ?: e.javaClass.simpleName)
             } finally {
+                // 终态前把流式正文刷进快照，再释放缓冲（失败/取消的落盘记录同样有正文）
+                synchronized(snapshot) { runCatching { flushText(runId, snapshot) } }
+                textBuf.keys.removeAll { it.startsWith(runId + "|") }
                 jobs.remove(runId)
                 live[runId]?.let { s -> synchronized(s) { s.remove("record") } }
                 pruneFinished()
@@ -190,6 +204,8 @@ internal object AgentRuntime {
                     .put("conclusion", record.conclusion)
                     .put("record", record.toJson())
             } catch (e: kotlinx.coroutines.CancellationException) {
+                // 取消也要带上已产出的正文（落盘记录会直接序列化这份快照）
+                synchronized(snapshot) { runCatching { flushText(runId, snapshot) } }
                 snapshot.put("status", "cancelled").put("finishedAt", System.currentTimeMillis())
                 // 取消也要落盘：否则已跑完的节点结论全丢、历史里也看不到这次运行
                 AgentOrchestrator.persistCancelled(
@@ -208,6 +224,9 @@ internal object AgentRuntime {
                     .put("finishedAt", System.currentTimeMillis())
                     .put("error", e.message ?: e.javaClass.simpleName)
             } finally {
+                // 终态前把流式正文刷进快照，再释放缓冲（失败/取消的落盘记录同样有正文）
+                synchronized(snapshot) { runCatching { flushText(runId, snapshot) } }
+                textBuf.keys.removeAll { it.startsWith(runId + "|") }
                 jobs.remove(runId)
                 live[runId]?.let { s -> synchronized(s) { s.remove("record") } }
                 pruneFinished()
@@ -244,9 +263,7 @@ internal object AgentRuntime {
                     val tools = optJSONArray("tools") ?: JSONArray().also { put("tools", it) }
                     tools.put(JSONObject().put("name", ev.tool).put("ok", ev.ok))
                 }
-                is AgentEvent.TextDelta -> nodes.optJSONObject(ev.nodeId)?.apply {
-                    put("text", optString("text") + ev.text)
-                }
+                is AgentEvent.TextDelta -> appendText(runId, ev.nodeId, ev.text)
                 is AgentEvent.Note -> {
                     val notes = snapshot.optJSONArray("notes") ?: JSONArray().also { snapshot.put("notes", it) }
                     notes.put(ev.message)
@@ -256,10 +273,26 @@ internal object AgentRuntime {
         }
     }
 
+    private fun appendText(runId: String, nodeId: String, delta: String) {
+        textBuf.computeIfAbsent(runId + "|" + nodeId) { StringBuilder() }.append(delta)
+    }
+
+    /** 把流式缓冲写进目标快照的对应节点（幂等；用于 status 克隆与终态落盘）。 */
+    private fun flushText(runId: String, target: JSONObject) {
+        val nodes = target.optJSONObject("nodes") ?: return
+        val prefix = runId + "|"
+        for ((k, sb) in textBuf) {
+            if (!k.startsWith(prefix)) continue
+            nodes.optJSONObject(k.substring(prefix.length))?.put("text", sb.toString())
+        }
+    }
+
     fun status(runId: String): JSONObject? {
         val s = live[runId] ?: return null
         // 与 applyEvent 的写共用同一把锁：并发 toString 会抛 ConcurrentModificationException
-        return synchronized(s) { runCatching { JSONObject(s.toString()) }.getOrNull() }
+        return synchronized(s) {
+            runCatching { JSONObject(s.toString()).also { clone -> flushText(runId, clone) } }.getOrNull()
+        }
     }
 
     fun cancel(runId: String): Boolean {

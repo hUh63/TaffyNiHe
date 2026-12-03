@@ -171,6 +171,28 @@ private data class SaveConflict(val path: String, val known: FileStamp?, val cur
 /** 纯十进制串（跳转框里 >=4 位数字按字节偏移解释）。 */
 private val DIGITS_ONLY = Regex("^\\d+$")
 
+/** JSON 文档里已有的键（补全候选），只在 code 变化时扫一遍。 */
+private val JSON_DOC_KEY_RE = Regex("\"([A-Za-z0-9_\\-.]+)\"\\s*:")
+
+/**
+ * 从 [caret] 往左取「尾部标识符」，不复制整篇文本。
+ *
+ * 旧实现是 `liveText().substring(0, caret)` + 正则 `xxx$`：每次补全都复制一份前缀
+ * （几十 KB～几 MB，2 MB 文件就是 2 MB 分配），再让正则从末尾回溯。补全在打字停顿后
+ * 反复触发，大文件上是明确的卡顿来源。这里逐字符向左扫，只分配「词本身」。
+ */
+private fun tailWord(text: String, caret: Int, extra: String = ""): String {
+    val end = caret.coerceIn(0, text.length)
+    var i = end
+    while (i > 0) {
+        val c = text[i - 1]
+        val ok = c in 'a'..'z' || c in 'A'..'Z' || c in '0'..'9' || c == '_' || extra.indexOf(c) >= 0
+        if (!ok) break
+        i--
+    }
+    return text.substring(i, end)
+}
+
 private fun typedSingleChar(old: String, new: String): String? {
     if (new.length != old.length + 1) return null
     var i = 0
@@ -1101,6 +1123,12 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
         else Regex("\\b([A-Za-z_][A-Za-z0-9_]{2,})\\b").findAll(code).map { it.value }.toSet()
     }
 
+    // JSON 键补全候选：旧实现每次补全都对全文跑 findAll（还重新编译正则），随文档增大线性变慢。
+    val docJsonKeys = remember(code) {
+        if (code.length > 200_000) emptyList()
+        else JSON_DOC_KEY_RE.findAll(code).map { it.groupValues[1] }.distinct().toList()
+    }
+
     fun showCompletionsFor(items: List<JSONObject>, via: String) {
         completions = items
         completionVia = via
@@ -1116,8 +1144,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
         val ln = EditorTextOps.lineOf(liveText(), tf.selection.start)
         val col = EditorTextOps.columnOf(liveText(), tf.selection.start)
         if (kind == "complete" && tf.selection.start > 0) {
-            val before = liveText().substring(0, tf.selection.start)
-            val word = Regex("[A-Za-z0-9_]+$").find(before)?.value.orEmpty()
+            val word = tailWord(liveText(), tf.selection.start)
             if (word.length >= 2) {
                 val local = (PYTHON_WORDS + docSymbols).filter { it.startsWith(word) && it != word }
                     .sorted().take(24)
@@ -1198,18 +1225,19 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     }
 
     fun shellCompletions(): List<JSONObject> {
-        val before = liveText().substring(0, tf.selection.start.coerceIn(0, liveText().length))
-        val word = Regex("[A-Za-z0-9_.\\-]+$").find(before)?.value.orEmpty()
+        val word = tailWord(liveText(), tf.selection.start, "-.")
         return SHELL_CMDS.filter { it.first.startsWith(word) && it.first != word }
             .take(30)
             .map { JSONObject().put("name", it.first).put("type", "cmd").put("doc", it.second) }
     }
 
     fun jsonKeyCompletions(): List<JSONObject> {
-        val s = tf.selection.start.coerceIn(0, liveText().length)
-        val before = liveText().substring(0, s)
-        val word = Regex("([A-Za-z0-9_\\-.]+)\"?$").find(before)?.groupValues?.get(1).orEmpty()
-        val keys = Regex("\"([A-Za-z0-9_\\-.]+)\"\\s*:").findAll(liveText()).map { it.groupValues[1] }.distinct().toList()
+        val text = liveText()
+        var s = tf.selection.start.coerceIn(0, text.length)
+        // 与旧正则一致：允许光标停在 key 的收尾引号之后
+        if (s > 0 && text[s - 1] == '"') s--
+        val word = tailWord(text, s, "-.")
+        val keys = docJsonKeys
         return keys.filter { it.startsWith(word) && it != word }.take(30)
             .map { JSONObject().put("name", it).put("type", "key").put("doc", if (zh) "文档中已有的键" else "existing key") }
     }
@@ -1266,7 +1294,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     fun insertCompletion(name: String) {
         val text = liveText()
         val s = tf.selection.start.coerceIn(0, text.length)
-        val wordStart = Regex("[A-Za-z0-9_]*$").find(text.substring(0, s))?.range?.first ?: s
+        val wordStart = s - tailWord(text, s).length
         setCodeAt(text.substring(0, wordStart) + name + text.substring(s), wordStart + name.length)
         showCompletions = false
     }

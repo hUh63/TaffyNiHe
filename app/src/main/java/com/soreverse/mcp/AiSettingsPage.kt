@@ -297,7 +297,9 @@ internal fun SettingsAiDeepPage(
                         )
                     }
                 }
-                var failoverEnabled by rememberSaveable { mutableStateOf(settings.aiFailoverEnabled) }
+                // 用 prefs 作为唯一事实来源：页面被销毁重建（或备份恢复改了开关）后，
+                // rememberSaveable 会把旧值恢复回来显示成「没改过」，与真实配置不一致。
+                var failoverEnabled by remember(settings.aiFailoverEnabled) { mutableStateOf(settings.aiFailoverEnabled) }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,

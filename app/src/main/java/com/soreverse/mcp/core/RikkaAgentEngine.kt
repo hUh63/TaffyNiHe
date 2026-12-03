@@ -120,10 +120,26 @@ internal class RikkaAgentEngine(
             var assistant = RikkaMessage("assistant", emptyList())
             // skills_like 不发原生 tools：发了模型会改走原生 tool_calls，而提示词里已声明
             // 「用 <tool_call> 文本」，两套通道并存会让调用形态随机。
+            // 流式合批：原来每来一条 SSE delta 就「复制整段已累积文本 + 重建列表 + 回调」，
+            // 20KB 报告要上千次全量拷贝（O(n²)），下游还要 join 全文、写 StateFlow、触发 Compose 重组。
+            // 现在把 100ms 内的 delta 合批，每批只合并一次；一轮结束时强制补最后一帧，保证界面拿到完整结果。
+            var lastEmitAt = 0L
+            val pending = mutableListOf<RikkaPart>()
             stream(messages, if (useSkillsLike) emptyList() else tools).collect { delta ->
-                assistant = assistant.copy(parts = mergeParts(assistant.parts, delta))
-                onParts(visibleParts + assistant.parts)
+                pending += delta
+                val now = System.currentTimeMillis()
+                if (now - lastEmitAt >= STREAM_EMIT_INTERVAL_MS) {
+                    lastEmitAt = now
+                    assistant = assistant.copy(parts = mergeParts(assistant.parts, collapseDeltas(pending)))
+                    pending.clear()
+                    onParts(visibleParts + assistant.parts)
+                }
             }
+            if (pending.isNotEmpty()) {
+                assistant = assistant.copy(parts = mergeParts(assistant.parts, collapseDeltas(pending)))
+                pending.clear()
+            }
+            onParts(visibleParts + assistant.parts)
             messages += assistant
             val calls = if (useSkillsLike) {
                 // 文本块解析为主；原生 tool_calls 仍作兜底 —— 部分模型即使没收到 tools 参数
@@ -442,18 +458,52 @@ internal class RikkaAgentEngine(
         return IllegalStateException(message, t)
     }
 
-    private fun mergeParts(current: List<RikkaPart>, deltas: List<RikkaPart>): List<RikkaPart> =
-        deltas.fold(current) { parts, delta ->
+    /**
+     * 批内折叠：连续的同类型增量先拼成一条。
+     *
+     * 一批里可能有几十条 Text 增量，逐条拼到已累积的长文本上仍然是 O(批大小 × 全文长度)；
+     * 先把批内增量拼成一条（批内文本很短），再并入累积文本，拷贝次数就降到「每批一次」。
+     */
+    private fun collapseDeltas(deltas: List<RikkaPart>): List<RikkaPart> {
+        if (deltas.size <= 1) return deltas
+        val out = ArrayList<RikkaPart>(deltas.size)
+        for (d in deltas) {
+            val last = out.lastOrNull()
+            when {
+                d is RikkaPart.Text && last is RikkaPart.Text -> out[out.size - 1] = RikkaPart.Text(last.text + d.text)
+                d is RikkaPart.Reasoning && last is RikkaPart.Reasoning -> out[out.size - 1] = RikkaPart.Reasoning(last.text + d.text)
+                else -> out.add(d)
+            }
+        }
+        return out
+    }
+
+    /**
+     * 合并增量到已有部件列表。
+     *
+     * 旧实现用 `dropLast(1) + X` 迭代 fold：每条增量都新建一个列表、并把整段累积文本重新拷一遍。
+     * 这里改成一次性构建可变列表就地合并，语义完全一致（Tool 仍按 index/id 合并参数与结果）。
+     */
+    private fun mergeParts(current: List<RikkaPart>, deltas: List<RikkaPart>): List<RikkaPart> {
+        if (deltas.isEmpty()) return current
+        val parts = ArrayList<RikkaPart>(current.size + deltas.size)
+        parts.addAll(current)
+        for (delta in deltas) {
+            val last = parts.lastOrNull()
             when (delta) {
-                is RikkaPart.Text -> if (parts.lastOrNull() is RikkaPart.Text) parts.dropLast(1) + RikkaPart.Text((parts.last() as RikkaPart.Text).text + delta.text) else parts + delta
-                is RikkaPart.Reasoning -> if (parts.lastOrNull() is RikkaPart.Reasoning) parts.dropLast(1) + RikkaPart.Reasoning((parts.last() as RikkaPart.Reasoning).text + delta.text) else parts + delta
+                is RikkaPart.Text ->
+                    if (last is RikkaPart.Text) parts[parts.size - 1] = RikkaPart.Text(last.text + delta.text) else parts.add(delta)
+                is RikkaPart.Reasoning ->
+                    if (last is RikkaPart.Reasoning) parts[parts.size - 1] = RikkaPart.Reasoning(last.text + delta.text) else parts.add(delta)
                 is RikkaPart.Tool -> {
                     val target = parts.indexOfLast {
                         it is RikkaPart.Tool && (it.index == delta.index || (delta.id.isNotBlank() && it.id == delta.id))
                     }
-                    if (target < 0) parts + delta else parts.toMutableList().apply {
-                        val old = this[target] as RikkaPart.Tool
-                        this[target] = old.copy(
+                    if (target < 0) {
+                        parts.add(delta)
+                    } else {
+                        val old = parts[target] as RikkaPart.Tool
+                        parts[target] = old.copy(
                             id = delta.id.ifBlank { old.id },
                             name = delta.name.ifBlank { old.name },
                             arguments = old.arguments + delta.arguments,
@@ -463,6 +513,8 @@ internal class RikkaAgentEngine(
                 }
             }
         }
+        return parts
+    }
 
     private fun buildOpenAiBody(messages: List<RikkaMessage>, tools: List<RikkaTool>) = buildJsonObject {
         put("model", model)
@@ -749,6 +801,9 @@ internal class RikkaAgentEngine(
 
     private companion object {
         const val TOOL_SCHEMA_SKILLS_LIKE = "skills_like"
+
+        /** 流式回调合并间隔：SSE 每条 delta 都回调一次会让下游退化成 O(n²)。 */
+        const val STREAM_EMIT_INTERVAL_MS = 100L
         private val TOOL_CALL_BLOCK_REGEX = Regex("<tool_call>\\s*([\\s\\S]*?)\\s*</tool_call>")
     }
 }

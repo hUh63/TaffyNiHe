@@ -48,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,6 +62,8 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -131,8 +134,10 @@ internal fun CommandHubScreen(
         }
     }
 
-    LaunchedEffect(Unit) {
+    val appForeground = rememberAppForeground()
+    LaunchedEffect(appForeground) {
         treeUri?.let { EngineProvider.setWorkDirectory(context, it) }
+        if (!appForeground) return@LaunchedEffect
         while (true) {
             running = McpForegroundService.isRunning()
             delay(1000)
@@ -528,6 +533,32 @@ private data class ServiceCell(
  * 服务状态卡：卡内 4 行同宽列表。旧版是 2×2 格子，格子宽度一半、值经常折行成两行，
  * 而且每格还要塞状态点 + 箭头，读起来比列表累。
  */
+/**
+ * 应用是否处在前台。
+ *
+ * 主页是常驻组合（切到别的 tab 就销毁，但进后台/锁屏时组合仍然活着），
+ * 页面里 1~2 秒一次的状态轮询在后台会一直空转 —— 直接把「后台耗电」换成「回前台立刻刷新」。
+ * 用宿主 Activity 的 Lifecycle 判定，不引入额外依赖。
+ */
+@Composable
+private fun rememberAppForeground(): Boolean {
+    val owner = LocalContext.current as? androidx.lifecycle.LifecycleOwner
+    var foreground by remember { mutableStateOf(true) }
+    DisposableEffect(owner) {
+        if (owner == null) return@DisposableEffect onDispose { }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> foreground = true
+                Lifecycle.Event.ON_STOP -> foreground = false
+                else -> Unit
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    return foreground
+}
+
 @Composable
 private fun ServiceCard(
     zh: Boolean,
@@ -542,7 +573,9 @@ private fun ServiceCard(
     var tunnelStatus by remember { mutableStateOf(activeServer(context)?.tunnel?.status()) }
     var boreRunning by remember { mutableStateOf(com.soreverse.mcp.core.BoreTunnelService.isRunning(context)) }
     var boreConnecting by remember { mutableStateOf(com.soreverse.mcp.core.BoreTunnelService.isConnecting(context)) }
-    LaunchedEffect(Unit) {
+    val appForeground = rememberAppForeground()
+    LaunchedEffect(appForeground) {
+        if (!appForeground) return@LaunchedEffect
         while (true) {
             bridgeOnline = activeBridge(context).state().online
             tunnelStatus = activeServer(context)?.tunnel?.status()

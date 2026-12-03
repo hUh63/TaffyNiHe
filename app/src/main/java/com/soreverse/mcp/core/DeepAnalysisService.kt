@@ -239,7 +239,9 @@ class DeepAnalysisService(private val appContext: Context) {
         _reportDraft.value = ""
         var lastFailure: Throwable? = null
         repeat(3) { attempt ->
-            val result = analyzeOnce(path, settings, zh, request)
+            // 重试时强制重新探测：上一轮大概率是 429/5xx/网络中断，忽略 5 分钟成功缓存，
+            // 有机会切到另一条通道（单通道时 AiFailover 会直接短路，不产生额外请求）。
+            val result = analyzeOnce(path, settings, zh, request, forceFailover = attempt > 0)
             if (result.isSuccess) return@withContext result
             val failure = result.exceptionOrNull() ?: return@withContext result
             if (failure is CancellationException) throw failure
@@ -259,13 +261,19 @@ class DeepAnalysisService(private val appContext: Context) {
         Result.failure(lastFailure ?: IllegalStateException(if (zh) "AI 深度分析失败" else "AI deep analysis failed"))
     }
 
-    private suspend fun analyzeOnce(path: String, settings: SettingsStore, zh: Boolean, request: String): Result<String> = withContext(Dispatchers.IO) {
+    private suspend fun analyzeOnce(
+        path: String,
+        settings: SettingsStore,
+        zh: Boolean,
+        request: String,
+        forceFailover: Boolean = false,
+    ): Result<String> = withContext(Dispatchers.IO) {
         runCatchingCancellable {
             if (!McpForegroundService.isRunning()) {
                 error(if (zh) "请先开启 MCP 服务后再进行 AI 深度分析" else "Start the MCP service before AI deep analysis")
             }
             // 多通道故障转移：先确认当前通道可用（全挂时沿用原配置，不阻塞）
-            settings.ensureUsableAiChannel()
+            settings.ensureUsableAiChannel(force = forceFailover)
             requireConfigured(settings)
             emit(DeepAnalysisEvent.Kind.STATUS, if (zh) "正在初始化 AI 会话…" else "Initializing AI session…")
             val userPrompt = buildUserPrompt(path, zh, request)

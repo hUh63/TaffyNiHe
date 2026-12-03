@@ -52,6 +52,9 @@ internal object AiFailover {
     ): AiChannel? {
         val channels = AiChannelStore.channels(context, prefs)
         if (channels.isEmpty()) return null
+        // 单通道没有可切换的目标：探测只会白白多一次网络请求（AI 请求入口每 5 分钟最多一次），
+        // 探出问题也无人可换。直接返回它，故障转移在单通道下退化为「不介入」。
+        if (channels.size == 1) return channels.first()
 
         val now = System.currentTimeMillis()
         if (!force) {

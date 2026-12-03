@@ -52,6 +52,7 @@ class DynamicAnalysisService(private val appContext: Context) {
 
     suspend fun analyze(dynamicRun: String, path: String, settings: SettingsStore, zh: Boolean, request: String): Result<String> = withContext(Dispatchers.IO) {
         runCatchingCancellable {
+            settings.ensureUsableAiChannel()
             requireConfigured(settings)
             emit(DynamicAnalysisEvent.Kind.STATUS, if (zh) "正在初始化动态分析 AI 会话…" else "Initializing dynamic-analysis AI session…")
             val userPrompt = buildUserPrompt(dynamicRun, path, zh, request)

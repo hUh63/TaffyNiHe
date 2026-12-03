@@ -772,6 +772,29 @@ class SettingsStore(context: Context) {
         }
 
     /**
+     * AI 通道故障转移开关（默认开）：发请求前探一下当前通道，挂了按顺序切到能用的那条。
+     * 关掉后行为回到「只用激活通道」，不产生任何额外请求。
+     */
+    var aiFailoverEnabled: Boolean
+        get() = prefs.getBoolean("aiFailoverEnabled", true)
+        set(value) = prefs.edit().putBoolean("aiFailoverEnabled", value).apply()
+
+    /**
+     * 确保 AI 配置指向一条当前可用的通道。[force] 忽略 5 分钟成功缓存。
+     *
+     * 返回 true 表示「有一条可用」或「没开故障转移 / 没配通道」（此时调用方沿用当前配置）；
+     * 返回 false 表示探测过且全挂 —— 也不抛异常，调用方照旧发请求，把真实错误暴露给用户。
+     */
+    suspend fun ensureUsableAiChannel(force: Boolean = false): Boolean {
+        if (!aiFailoverEnabled) return true
+        return runCatching {
+            val channels = AiChannelStore.channels(appContext, prefs)
+            if (channels.isEmpty()) return@runCatching true
+            AiFailover.resolveUsableChannel(appContext, prefs, force) != null
+        }.getOrDefault(true)
+    }
+
+    /**
      * AI 工具调用模式（对齐 AstrBot 的 `tool_schema_mode`）：
      *
      *  - `full`：走 provider 原生 function calling，tools schema 每轮随请求重发；

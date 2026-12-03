@@ -101,6 +101,8 @@ internal object AiChannelStore {
         val list = channels(context, prefs)
         if (list.none { it.id == id }) return
         prefs.edit().putString(ACTIVE_KEY, id).apply()
+        // 手动切换后清故障转移的成功缓存，否则下次请求还会按旧通道的缓存判定
+        AiFailover.invalidate()
     }
 
     fun activeId(context: Context, prefs: SharedPreferences): String {
@@ -200,5 +202,7 @@ internal object AiChannelStore {
         list.forEach { arr.put(it.toJson()) }
         prefs.edit().putString(CHANNELS_KEY, arr.toString()).apply()
         cache = list
+        // 通道内容变了（保存 key/端点/新增/删除）：让下一次请求重新判断可用性
+        AiFailover.invalidate()
     }
 }

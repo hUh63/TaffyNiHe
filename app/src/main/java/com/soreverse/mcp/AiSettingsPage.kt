@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -295,6 +296,32 @@ internal fun SettingsAiDeepPage(
                             modifier = Modifier.weight(2f),
                         )
                     }
+                }
+                var failoverEnabled by rememberSaveable { mutableStateOf(settings.aiFailoverEnabled) }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp),
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (t.zh) "通道故障转移" else "Channel failover",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                        Text(
+                            if (t.zh) "发请求前先探测当前通道，挂了自动切到能用的那条（成功缓存 5 分钟）"
+                            else "Probe before request and switch to a working channel automatically (5-min cache)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = failoverEnabled,
+                        onCheckedChange = {
+                            failoverEnabled = it
+                            settings.aiFailoverEnabled = it
+                        },
+                    )
                 }
                 Text(
                     if (t.zh) "当前：${channels.firstOrNull { it.id == activeChannel }?.name ?: "-"} · 共 ${channels.size} 条（至少保留一条）"

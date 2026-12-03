@@ -264,6 +264,8 @@ class DeepAnalysisService(private val appContext: Context) {
             if (!McpForegroundService.isRunning()) {
                 error(if (zh) "请先开启 MCP 服务后再进行 AI 深度分析" else "Start the MCP service before AI deep analysis")
             }
+            // 多通道故障转移：先确认当前通道可用（全挂时沿用原配置，不阻塞）
+            settings.ensureUsableAiChannel()
             requireConfigured(settings)
             emit(DeepAnalysisEvent.Kind.STATUS, if (zh) "正在初始化 AI 会话…" else "Initializing AI session…")
             val userPrompt = buildUserPrompt(path, zh, request)

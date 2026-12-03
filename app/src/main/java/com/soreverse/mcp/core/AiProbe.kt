@@ -23,10 +23,21 @@ internal object AiProbe {
 
     private const val MAX_BODY = 64 * 1024
 
-    suspend fun probe(channel: AiChannel, key: String): Result =
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { probeBlocking(channel, key) }
+    suspend fun probe(
+        channel: AiChannel,
+        key: String,
+        connectTimeoutMs: Int = 15_000,
+        readTimeoutMs: Int = 25_000,
+    ): Result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        probeBlocking(channel, key, connectTimeoutMs, readTimeoutMs)
+    }
 
-    fun probeBlocking(channel: AiChannel, key: String): Result {
+    fun probeBlocking(
+        channel: AiChannel,
+        key: String,
+        connectTimeoutMs: Int = 15_000,
+        readTimeoutMs: Int = 25_000,
+    ): Result {
         val started = System.currentTimeMillis()
         if (channel.endpoint.isBlank()) return Result(false, 0, 0, "通道没有配端点")
         if (key.isBlank()) return Result(false, 0, 0, "通道没有配 API key")
@@ -36,8 +47,8 @@ internal object AiProbe {
             val conn = URL(target).openConnection() as HttpURLConnection
             conn.requestMethod = "POST"
             conn.doOutput = true
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 25_000
+            conn.connectTimeout = connectTimeoutMs
+            conn.readTimeout = readTimeoutMs
             conn.setRequestProperty("Content-Type", "application/json")
             headersFor(channel, key).forEach { (k, v) -> conn.setRequestProperty(k, v) }
             conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }

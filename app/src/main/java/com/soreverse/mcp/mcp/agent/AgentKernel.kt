@@ -119,18 +119,25 @@ internal object AgentKernel {
         .retryOnConnectionFailure(true)
         .build()
 
-    fun engine(settings: SettingsStore): RikkaAgentEngine = RikkaAgentEngine(
-        client = client(),
-        provider = settings.aiProvider,
-        endpoint = settings.aiEndpoint,
-        apiKey = settings.aiApiKey,
-        model = settings.aiModel,
-        temperature = settings.aiTemperature,
-        customHeaders = stringMap(settings.aiCustomHeadersJson),
-        customBody = additionalBody(settings),
-        // 单点透传：AI 深度分析、子代理、dynamic_analyze_ai 三条链路同时生效
-        toolSchemaMode = settings.aiToolSchemaMode,
-    )
+    /**
+     * 构造引擎前先确认「现在能用哪条 AI 通道」（多通道故障转移）；探测失败不阻塞，
+     * 沿用当前激活通道 —— 与没开故障转移时完全一致。
+     */
+    suspend fun engine(settings: SettingsStore): RikkaAgentEngine {
+        settings.ensureUsableAiChannel()
+        return RikkaAgentEngine(
+            client = client(),
+            provider = settings.aiProvider,
+            endpoint = settings.aiEndpoint,
+            apiKey = settings.aiApiKey,
+            model = settings.aiModel,
+            temperature = settings.aiTemperature,
+            customHeaders = stringMap(settings.aiCustomHeadersJson),
+            customBody = additionalBody(settings),
+            // 单点透传：AI 深度分析、子代理、dynamic_analyze_ai 三条链路同时生效
+            toolSchemaMode = settings.aiToolSchemaMode,
+        )
+    }
 
     fun missingConfig(settings: SettingsStore): List<String> = buildList {
         if (settings.aiEndpoint.isBlank()) add("aiEndpoint")

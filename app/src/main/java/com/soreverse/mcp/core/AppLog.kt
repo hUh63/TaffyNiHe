@@ -49,6 +49,27 @@ object AppLog {
     }
     @Volatile private var lastDelivered: String? = null
 
+    /**
+     * 非主线程日志的主线程派发缓冲。
+     *
+     * 旧实现每条日志都 `handler.post { ... }`：引擎/网络重日志时等于成百上千次跨线程调度，
+     * 每条都要回主线程跑一遍监听者（通常还写 Compose state，直接触发一次重组）。
+     * 现在先攒进缓冲，一次 post 派发一批。
+     */
+    private val pendingLock = Any()
+    private val pendingMain = ArrayList<String>()
+    @Volatile private var mainFlushScheduled = false
+
+    /**
+     * 无监听者时的广播兜底节流。
+     *
+     * 每个进程内没有任何 `com.soreverse.mcp.LOG` 接收者时，每条日志仍会 sendBroadcast——
+     * 包级广播也要过一次 ActivityManager（IPC）。这里压到 500ms 一条，完整历史用 [snapshot] 取。
+     */
+    private val broadcastLock = Any()
+    private var lastBroadcastAt = 0L
+    private const val BROADCAST_MIN_INTERVAL_MS = 500L
+
     fun init(context: Context) {
         app = context.applicationContext
         cachedLevel = null
@@ -108,7 +129,7 @@ object AppLog {
         val snapshot = synchronized(listeners) { listeners.toList() }
         if (snapshot.isEmpty()) {
             lastDelivered = null
-            runCatching { app?.let { a -> a.sendBroadcast(Intent(ACTION_LOG).putExtra(EXTRA_LINE, line).setPackage(a.packageName)) } }
+            broadcastThrottled(line)
             return
         }
         if (line != "__CLEAR__" && line == lastDelivered) return
@@ -117,10 +138,37 @@ object AppLog {
         val handler = mainHandler
         if (onMainThread || handler == null) {
             snapshot.forEach { runCatching { it(line) } }
-        } else {
-            handler.post {
-                snapshot.forEach { runCatching { it(line) } }
+            return
+        }
+        synchronized(pendingLock) { pendingMain.add(line) }
+        if (mainFlushScheduled) return
+        mainFlushScheduled = true
+        handler.post {
+            val batch: List<String>
+            synchronized(pendingLock) {
+                batch = ArrayList(pendingMain)
+                pendingMain.clear()
+                mainFlushScheduled = false
             }
+            // 派发时再取一次监听者：post 与投递之间可能有页面打开/关闭
+            val current = synchronized(listeners) { listeners.toList() }
+            for (l in batch) {
+                for (f in current) runCatching { f(l) }
+            }
+        }
+    }
+
+    /** 无监听者时的广播兜底：节流到 500ms 一条（`__CLEAR__` 永远放行）。 */
+    private fun broadcastThrottled(line: String) {
+        if (line != "__CLEAR__") {
+            val now = System.currentTimeMillis()
+            synchronized(broadcastLock) {
+                if (now - lastBroadcastAt < BROADCAST_MIN_INTERVAL_MS) return
+                lastBroadcastAt = now
+            }
+        }
+        runCatching {
+            app?.let { a -> a.sendBroadcast(Intent(ACTION_LOG).putExtra(EXTRA_LINE, line).setPackage(a.packageName)) }
         }
     }
 

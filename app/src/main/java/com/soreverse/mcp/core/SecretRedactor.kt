@@ -59,6 +59,20 @@ object SecretRedactor {
 
     fun redact(text: String): String {
         if (text.isEmpty()) return text
+        var s = redactCredentials(text)
+        s = s.replace(PHONE, "[PHONE_REDACTED]")
+        s = s.replace(HOME_PATH) { m -> "${m.groupValues[1]}<user>" }
+        return s
+    }
+
+    /**
+     * 只脱敏「凭据」，不含手机号。
+     *
+     * 逐行流式输出（控制台、进程 stdout）要用这一档：反汇编、hex dump、JSON 里到处是
+     * 11 位数字串，套上手机号规则会把正常数据打成 `[PHONE_REDACTED]`。
+     */
+    fun redactCredentials(text: String): String {
+        if (text.isEmpty()) return text
         var s = text
         s = s.replace(PRIVATE_KEY, "[REDACTED PRIVATE KEY]")
         // 必须排在裸值规则之前：否则 `Authorization: Bearer xxx` 只会把 scheme 当成值脱掉，
@@ -78,8 +92,6 @@ object SecretRedactor {
         s = s.replace(KNOWN_KEY, "[REDACTED]")
         s = s.replace(URL_CREDENTIAL) { m -> "${m.groupValues[1]}[REDACTED]" }
         s = s.replace(JWT, "[REDACTED JWT]")
-        s = s.replace(PHONE, "[PHONE_REDACTED]")
-        s = s.replace(HOME_PATH) { m -> "${m.groupValues[1]}<user>" }
         return s
     }
 

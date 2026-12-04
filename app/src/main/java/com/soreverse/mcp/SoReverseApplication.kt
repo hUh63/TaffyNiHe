@@ -4,6 +4,7 @@ import com.soreverse.mcp.core.AppLog
 import com.soreverse.mcp.core.CompromisedCaBlocklist
 import com.soreverse.mcp.core.CrashReporter
 import com.soreverse.mcp.core.IntegrityGuard
+import com.soreverse.mcp.core.NetworkPolicyMonitor
 import com.soreverse.mcp.core.PermissionManager
 import com.soreverse.mcp.core.SettingsStore
 import com.soreverse.mcp.core.TempFiles
@@ -23,6 +24,9 @@ class SoReverseApplication : TaiXuApplication() {
         if (CrashReporter.isCrashProcess()) return
         val taixuDoneAt = android.os.SystemClock.elapsedRealtime()
         AppLog.init(this)
+        // 系统网络封锁（省流量 / 后台链 / UID 防火墙）会让 MCP、AI、隧道「端口通但全超时」且不留痕迹：
+        // 启动时打一行策略快照，之后只在封锁状态翻转时写日志。
+        runCatching { NetworkPolicyMonitor.start(this) }
         // TLS 拉黑补充表：泄漏公告按天走，内置表只能随发版更新。应用私有目录下放一份
         // tls-blocklist-extra.json（格式见 CompromisedCaBlocklist.loadExtra）就能补，
         // 读失败只是退化成只有内置表，不影响任何连接。

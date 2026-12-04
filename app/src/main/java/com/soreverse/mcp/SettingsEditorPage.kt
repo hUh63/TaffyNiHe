@@ -671,7 +671,22 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
         }
     }
 
-    fun appendOut(s: String) { output = (output + s).takeLast(20000) }
+    /**
+     * 控制台输出统一入口。
+     *
+     * 旧实现 `(output + s).takeLast(20000)`：先拼出 output+s（shell 输出可能几 MiB），
+     * 再拷一遍尾部——每条输出两次大拷贝。这里先截断 s 再拼，只保留一次 ≤2 万字符的分配。
+     * 顺便过一遍脱敏：`cat` 到 key / 私钥文件时别把原文留在界面上。
+     */
+    fun appendOut(s: String) {
+        if (s.isEmpty()) return
+        val piece = if (s.length > 20000) s.substring(s.length - 20000) else s
+        val safe = com.soreverse.mcp.core.StreamingRedaction.redact(piece)
+        val keep = 20000 - safe.length
+        output =
+            if (output.length > keep) output.substring(output.length - keep) + safe
+            else output + safe
+    }
 
     // WebView 里的异常与自检结果回传到控制台：JS 出错如果只在 logcat 里，用户永远看不到
     LaunchedEffect(Unit) {
@@ -1338,7 +1353,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
             try {
                 readChildText(proc.inputStream, { sessionProc === proc }) { chunk ->
                     val text = chunk.replace("$marker\n", "").replace(marker, "")
-                    output = (output + text).takeLast(20000)
+                    appendOut(text)
                 }
             } catch (_: Exception) {
             } finally {

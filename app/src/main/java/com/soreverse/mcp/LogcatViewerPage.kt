@@ -128,23 +128,39 @@ private fun levelColor(level: String, dark: Boolean = true): Color = when (level
     else -> if (dark) Color(0xFF9E9E9E) else Color(0xFF616161)
 }
 
+/** 崩溃段起始行的特征串（预编译成常量：此前每行都 `uppercase()` 复制一遍整行）。 */
+private val CRASH_START_KEYS = arrayOf("FATAL EXCEPTION", "FATAL SIGNAL", "ANR IN", "*** *** ***", "SIGSEGV", "SIGABRT")
+
 /** 是否为崩溃段起始行（LogFox 风格：JAVA / NATIVE / ANR 三分类）。 */
 private fun isCrashStart(raw: String): Boolean {
-    val r = raw.uppercase()
-    return r.contains("FATAL EXCEPTION") ||
-        r.contains("FATAL SIGNAL") ||
-        r.contains("ANR IN") ||
-        r.contains("*** *** ***") ||
-        (r.contains("PROCESS:") && r.contains("PID:")) ||
-        r.contains("SIGSEGV") ||
-        r.contains("SIGABRT")
+    if (raw.length < 5) return false
+    for (k in CRASH_START_KEYS) if (raw.contains(k, ignoreCase = true)) return true
+    return raw.contains("PROCESS:", ignoreCase = true) && raw.contains("PID:", ignoreCase = true)
 }
 
 /** 崩溃类型：JAVA / NATIVE / ANR。 */
 private fun crashType(raw: String): String = when {
-    raw.uppercase().contains("FATAL SIGNAL") || raw.contains("SIGSEGV") || raw.contains("SIGABRT") || raw.contains("*** *** ***") -> "NATIVE"
-    raw.uppercase().contains("ANR IN") -> "ANR"
+    raw.contains("FATAL SIGNAL", ignoreCase = true) ||
+        raw.contains("SIGSEGV", ignoreCase = true) ||
+        raw.contains("SIGABRT", ignoreCase = true) ||
+        raw.contains("*** *** ***") -> "NATIVE"
+    raw.contains("ANR IN", ignoreCase = true) -> "ANR"
     else -> "JAVA"
+}
+
+/** app 日志行的级别字符（第 3 个空格分隔 token 的首字符），不分配字符串。 */
+private fun appLogLevelChar(line: String): Char {
+    var i = 0
+    var token = 0
+    val n = line.length
+    while (i < n) {
+        while (i < n && line[i] == ' ') i++
+        if (i >= n) return ' '
+        if (token == 2) return line[i]
+        token++
+        while (i < n && line[i] != ' ') i++
+    }
+    return ' '
 }
 
 /** 崩溃标题（LogFox 样式）。 */
@@ -717,7 +733,9 @@ internal fun LogcatViewerPage(t: UiText) {
         runCatching {
             val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
             val f = File(context.filesDir, "logcat_saved_$stamp.log")
-            f.writeText(if (appLogMode) appLogLines.joinToString("\n") else synchronized(logs) { logs.joinToString("\n") { it.raw } })
+            val text = if (appLogMode) appLogLines.joinToString("\n") else synchronized(logs) { logs.joinToString("\n") { it.raw } }
+            // 落盘前过一遍脱敏：日志里常带 MCP access token / AI key / 带凭据的 URL
+            f.writeText(com.soreverse.mcp.core.StreamingRedaction.redact(text))
             Toast.makeText(context, (if (zh) "已保存: " else "Saved: ") + f.absolutePath, Toast.LENGTH_LONG).show()
         }.onFailure { e -> Toast.makeText(context, "保存失败: ${e.message}", Toast.LENGTH_SHORT).show() }
     }
@@ -799,14 +817,23 @@ internal fun LogcatViewerPage(t: UiText) {
         val pkgs = pkgFilter.split(',').map { it.trim() }.filter { it.isNotBlank() }
         val pid = pidFilter.trim()
         val re = if (regexEnabled) runCatching { Regex(kw, if (caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)) }.getOrNull() else null
-        logs.filter { line ->
-            if (crashOnly && !isCrashStart(line.raw)) return@filter false
-            levelSet.contains(line.level) &&
+        // 只要最后 300 条：从尾部倒着扫、凑够就停，避免「过滤全部 2000 行 + 生成整表 + takeLast 再拷一遍」。
+        val out = ArrayList<LogLine>(300)
+        for (i in logs.indices.reversed()) {
+            val line = logs[i]
+            val hit = (!crashOnly || isCrashStart(line.raw)) &&
+                levelSet.contains(line.level) &&
                 (tags.isEmpty() || tags.any { line.tag.contains(it, ignoreCase = true) }) &&
                 (pkgs.isEmpty() || pkgs.any { p -> line.raw.contains(" $p ", ignoreCase = true) || line.raw.contains("/$p:", ignoreCase = true) }) &&
                 (pid.isBlank() || line.pid == pid) &&
                 (kw.isBlank() || (re?.containsMatchIn(line.raw) ?: line.raw.contains(kw, ignoreCase = !caseSensitive)))
-        }.takeLast(300)
+            if (hit) {
+                out.add(line)
+                if (out.size >= 300) break
+            }
+        }
+        out.reverse()
+        out
     }
     val clipboard = LocalClipboardManager.current
 
@@ -1633,9 +1660,17 @@ internal fun LogcatViewerPage(t: UiText) {
         val appLogVisible = remember(appLogLines.size, levelSet) {
             if (!appLogMode) emptyList() else {
                 val full = levelSet.size == 6
-                appLogLines.filter { l ->
-                    full || levelSet.contains(l.split(" ").getOrNull(2)?.take(1) ?: "")
-                }.takeLast(500)
+                val allowed = levelSet.mapNotNull { it.firstOrNull() }.toSet()
+                val out = ArrayList<String>(500)
+                for (i in appLogLines.indices.reversed()) {
+                    val l = appLogLines[i]
+                    if (full || appLogLevelChar(l) in allowed) {
+                        out.add(l)
+                        if (out.size >= 500) break
+                    }
+                }
+                out.reverse()
+                out
             }
         }
         val logListState = rememberLazyListState()

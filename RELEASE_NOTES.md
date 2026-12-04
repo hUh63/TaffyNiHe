@@ -1,3 +1,44 @@
+## 塔菲逆核 v1.8.5 —— 同步太墟 v1.16.0：流式脱敏 / 网络封锁监视 / 日志热路径降载
+
+同步上游：SOMCP 最新仍是 v1.0.23，之后 main 只有 README、ktlint 门与 license 头改动，无代码可同步；
+太墟 v1.16.0 的 83 个文件改动几乎全在 `harness/*`（Anthropic / OpenAI Responses / ProviderTransport
+等后端），与塔菲的引擎结构不同族，整体不搬。本轮只取 `core/common` 的净室工具类，并且每一件都接上了真实调用点。
+
+### 新增能力
+
+- **控制台输出与日志落盘脱敏**：新增 `core/common` 的 `StreamingSecretLineRedactor`（剥离 ANSI 控制序列、
+  跟踪跨行 PEM 私钥块，最多 128 行防止畸形未闭合块吞掉诊断输出，含单测）与适配层
+  `core/StreamingRedaction`。编辑器控制台、Logcat 保存的 `.log` 都会过一遍：`cat` 到 key 文件、
+  日志里带 MCP access token / AI key 时，不再原样留在界面、截图与分享文件里。
+- **`SecretRedactor` 拆出「仅凭据」档**：逐行输出不能套手机号规则——反汇编、hex dump、JSON 里到处是
+  11 位数字串，会被误打成 `[PHONE_REDACTED]`。`redactCredentials` 只抹 PEM / Authorization / `key=value` /
+  已知 key 前缀（`sk-`、`ghp_`、`AIza` 等）/ URL 凭据 / JWT；整段文本仍走原 `redact`（含手机号与家目录）。
+- **网络封锁监视**（`core/NetworkPolicyMonitor`）：国产 ROM 在后台用 UID 防火墙掐掉本应用数据连接时，
+  MCP 服务、AI 通道、隧道表现成「服务在跑、端口能连、一律超时」，日志里什么都看不到。现在启动时写一行
+  策略快照（电池优化豁免 / 省流量状态 / 通知开关），之后只在封锁状态翻转时写日志
+  （`onBlockedStatusChanged` 是 API 29 起的回调，低版本只在 Q+ 才注册，不做无意义的空转）。
+
+### 大幅减少负载
+
+- **`AppLog` 派发合批**：非主线程日志原来每条一次 `handler.post`——native 引擎、MCP 请求、工作区扫描
+  这类重日志等于成百上千次跨线程调度，每条都要回主线程跑监听者（通常还写 Compose state 触发重组）。
+  现在先攒批、一次 post 派发一批；没有监听者时的包级广播兜底也节流到 500 ms 一条（完整历史仍可用
+  `snapshot()` 取），不再每条日志过一次 ActivityManager。
+- **Logcat 页过滤倒序限量**：可见日志原来「过滤全部 2000 行 → 生成整表 → `takeLast(300)`」，
+  现在从尾部倒扫、凑够 300 条即停；应用日志同理（最多 500 条）。无过滤时的工作量降到原来的 1/7。
+- **Logcat 页去掉三处逐行分配**：`isCrashStart` 原来每行 `uppercase()` 复制整行（2000 行 = 2000 份副本），
+  改为关键字表 + `ignoreCase`；应用日志的级别判断原来每行 `split(" ")`（2000 行 ≈ 1.2 万个临时字符串），
+  改成字符级扫描；应用日志缓冲区溢出时不再逐行计 state。
+- **编辑器控制台输出**：`appendOut` 原来是 `(output + s).takeLast(20000)`——shell 输出可达数 MiB，
+  每条输出两次大拷贝。现在先截断再拼接，单次 ≤2 万字符分配；脱敏加了一层关键字粗筛，避免对每块
+  REPL 输出跑十几条正则；Python REPL 的输出泵统一走同一个入口（顺带获得截断与脱敏）。
+
+### 说明
+
+- 太墟 `core/common` 的 `ArrivalCopySlots` / `AttachmentSelectionBudget`（聊天附件落盘槽位与选择预算）
+  依赖塔菲没有的附件选择流程、`StorageManager` 大改依赖太墟运行时（RuntimePathManager / PRoot / Koin），
+  `QuickNewChatTileService` 是桌面快捷方式入口——本轮都没有消费者，不做「搬进来放着」的空移植。
+
 ## 塔菲逆核 v1.8.4 —— 性能与负载（AI 流式 / 编排 / 故障转移 / 编辑器补全）
 
 这一版只做「更快、更省」和几处真 bug，没有新功能。

@@ -17,6 +17,12 @@ object StreamingRedaction {
         override fun redact(value: String): String = SecretRedactor.redactCredentials(value)
     })
 
+    /** 敏感文本的粗筛关键字（命中才走完整脱敏）。 */
+    private val TRIGGERS = arrayOf(
+        "-----BEGIN", "private key", "password", "passwd", "secret", "token",
+        "authorization", "cookie", "bearer", "api_key", "apikey", "sk-", "eyj", "://",
+    )
+
     /** [StreamingSecretLineRedactor] 持有跨行状态，多线程共用必须串行。 */
     @Synchronized
     fun redact(text: String): String {
@@ -32,6 +38,17 @@ object StreamingRedaction {
             start = nl + 1
         }
         return sb.toString()
+    }
+
+    /**
+     * 快速预判：这段文本是否**可能**含凭据。
+     *
+     * 控制台输出是逐块到达的（Python REPL / shell 每秒几十上百块），对每块都跑十几条正则
+     * 会把主线程吃掉。绝大多数输出（反汇编、文件列表、JSON）一眼就能排除，先过这层门槛。
+     */
+    fun looksSensitive(text: String): Boolean {
+        for (k in TRIGGERS) if (text.contains(k, ignoreCase = true)) return true
+        return false
     }
 
     /**

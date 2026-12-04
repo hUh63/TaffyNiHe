@@ -681,7 +681,11 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     fun appendOut(s: String) {
         if (s.isEmpty()) return
         val piece = if (s.length > 20000) s.substring(s.length - 20000) else s
-        val safe = com.soreverse.mcp.core.StreamingRedaction.redact(piece)
+        val safe = if (com.soreverse.mcp.core.StreamingRedaction.looksSensitive(piece)) {
+            com.soreverse.mcp.core.SecretRedactor.redactCredentials(piece)
+        } else {
+            piece
+        }
         val keep = 20000 - safe.length
         output =
             if (output.length > keep) output.substring(output.length - keep) + safe

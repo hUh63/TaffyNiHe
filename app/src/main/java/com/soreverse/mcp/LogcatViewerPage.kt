@@ -148,7 +148,13 @@ private fun crashType(raw: String): String = when {
     else -> "JAVA"
 }
 
-/** app 日志行的级别字符（第 3 个空格分隔 token 的首字符），不分配字符串。 */
+/**
+ * app 日志行的级别字符，不分配字符串。
+ *
+ * 格式是 `HH:mm:ss.SSS L tag: msg`（AppLog.nowText() 只产出「时间」一个 token），
+ * 级别在**第 2 个** token。旧实现取的是 `split(" ")[2]`——那是 tag 的首字符，
+ * 于是「按级别过滤应用日志」实际按 tag 首字母过滤，勾掉 I 会隐藏所有 tag 以 I 开头的日志。
+ */
 private fun appLogLevelChar(line: String): Char {
     var i = 0
     var token = 0
@@ -156,7 +162,7 @@ private fun appLogLevelChar(line: String): Char {
     while (i < n) {
         while (i < n && line[i] == ' ') i++
         if (i >= n) return ' '
-        if (token == 2) return line[i]
+        if (token == 1) return line[i]
         token++
         while (i < n && line[i] != ' ') i++
     }

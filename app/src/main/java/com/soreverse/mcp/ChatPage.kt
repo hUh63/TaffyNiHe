@@ -133,6 +133,14 @@ internal fun ChatPage(
         scope.safeLaunch(Dispatchers.IO) { runCatching { AiChatStore.save(context, session) } }
     }
 
+    /** 记住「上次打开的是哪条会话」：进程被杀后重进还能接着看，而不是一片空白。 */
+    fun rememberSession(id: Long) {
+        runCatching {
+            context.getSharedPreferences("ai-chat", android.content.Context.MODE_PRIVATE)
+                .edit().putLong("lastSession", id).apply()
+        }
+    }
+
     fun newChat() {
         ChatMemory.job.get()?.cancel()
         ChatMemory.job.set(null)
@@ -175,7 +183,10 @@ internal fun ChatPage(
             DeepChatMessage(now, DeepChatRole.USER, text) +
             DeepChatMessage(assistantId, DeepChatRole.ASSISTANT, "", streaming = true)
         sending = true
-        if (ChatMemory.sessionId.value == 0L) ChatMemory.sessionId.value = now
+        if (ChatMemory.sessionId.value == 0L) {
+            ChatMemory.sessionId.value = now
+            rememberSession(now)
+        }
         if (ChatMemory.title.value.isBlank()) ChatMemory.title.value = AiChatStore.deriveTitle(text)
 
         val seed = buildList {
@@ -250,11 +261,16 @@ internal fun ChatPage(
         if (ChatMemory.restored.value) return@LaunchedEffect
         ChatMemory.restored.value = true
         if (messages.isNotEmpty()) return@LaunchedEffect
-        val sid = ChatMemory.sessionId.value
+        val saved = runCatching {
+            context.getSharedPreferences("ai-chat", android.content.Context.MODE_PRIVATE)
+                .getLong("lastSession", 0L)
+        }.getOrDefault(0L)
+        val sid = ChatMemory.sessionId.value.takeIf { it != 0L } ?: saved
         if (sid != 0L) {
             val s = withContext(Dispatchers.IO) { runCatching { AiChatStore.load(context, sid) }.getOrNull() }
             if (s != null && messages.isEmpty()) {
                 messages = s.messages.map { toUi(it) }
+                ChatMemory.sessionId.value = s.id
                 ChatMemory.title.value = s.title
             }
         }
@@ -267,7 +283,10 @@ internal fun ChatPage(
     }
 
     // 生成中自动跟到底部（用户主动上滑看历史时不打断：只有当前在底部附近才滚）
-    LaunchedEffect(messages.size, messages.lastOrNull()?.text?.length, messages.lastOrNull()?.parts?.size) {
+    val lastTextLen = messages.lastOrNull()?.let { m ->
+        m.text.length + m.parts.sumOf { p -> (p as? RikkaPart.Text)?.text?.length ?: 0 }
+    } ?: 0
+    LaunchedEffect(messages.size, lastTextLen) {
         if (!sending || messages.isEmpty()) return@LaunchedEffect
         val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
         if (lastVisible >= messages.lastIndex - 2) {

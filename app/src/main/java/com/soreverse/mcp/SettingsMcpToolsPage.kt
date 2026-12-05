@@ -310,7 +310,15 @@ internal fun SettingsTempWorkspacePage(
     var showCleanConfirm by remember { mutableStateOf(false) }
     @Suppress("UNUSED_EXPRESSION") refresh
     val count = TempWorkspaceManager.count(context)
-    val stats = TempWorkspaceManager.stats(context)
+    // 统计要遍历整个临时目录（jadx-out / apkeditor-out 动辄几万个文件）。旧实现把它写在组合里
+    // 同步执行：临时目录一大，打开这一页就是一次明显的主线程卡顿。改成 IO 计算、算完再显示。
+    var stats by remember { mutableStateOf<org.json.JSONArray?>(null) }
+    androidx.compose.runtime.LaunchedEffect(refresh) {
+        stats = null
+        stats = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            TempWorkspaceManager.stats(context)
+        }
+    }
 
     SettingsScaffold(
         title = if (t.zh) "临时工作区" else "Temp workspaces",
@@ -348,15 +356,26 @@ internal fun SettingsTempWorkspacePage(
                 subtitle = if (t.zh) "smali-batch / apkeditor-out / extracted / jadx-out 等" else "smali-batch / apkeditor-out / extracted / jadx-out etc.",
                 icon = Icons.Default.Storage,
             )
-            for (i in 0 until stats.length()) {
-                val s = stats.getJSONObject(i)
-                if (s.optInt("itemCount") <= 0) continue
-                GroupDivider()
+            val rows = stats
+            if (rows == null) {
                 NavRow(
-                    title = s.optString("name"),
-                    subtitle = if (t.zh) "${s.optInt("itemCount")} 项 · ${s.optLong("bytes") / 1024 / 1024} MB" else "${s.optInt("itemCount")} items · ${s.optLong("bytes") / 1024 / 1024} MB",
-                    icon = Icons.Default.FolderOpen,
+                    title = if (t.zh) "正在统计占用…" else "Calculating usage…",
+                    subtitle = if (t.zh) "临时目录较大时需要几秒" else "May take a few seconds on large dirs",
+                    icon = Icons.Default.Storage,
                 )
+            } else {
+                for (i in 0 until rows.length()) {
+                    val s = rows.getJSONObject(i)
+                    if (s.optInt("itemCount") <= 0) continue
+                    val bytes = s.optLong("bytes")
+                    val human = if (bytes < 1048576) "${bytes / 1024} KB" else "${bytes / 1048576} MB"
+                    GroupDivider()
+                    NavRow(
+                        title = s.optString("name"),
+                        subtitle = if (t.zh) "${s.optInt("itemCount")} 项 · $human" else "${s.optInt("itemCount")} items · $human",
+                        icon = Icons.Default.FolderOpen,
+                    )
+                }
             }
         }
 

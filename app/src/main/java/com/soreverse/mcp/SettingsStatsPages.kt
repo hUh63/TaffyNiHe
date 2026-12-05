@@ -188,7 +188,10 @@ internal fun TunnelStatsSection(t: UiText) {
             }
         }
     }
-    LaunchedEffect(refreshKey, statsType) {
+    // 只在应用可见时轮询：进后台/锁屏后组合不会销毁，旧写法会一直每 2 秒醒一次
+    val appForeground = rememberAppForeground()
+    LaunchedEffect(refreshKey, statsType, appForeground) {
+        if (!appForeground) return@LaunchedEffect
         while (true) {
             if (statsType == "cloudflare") {
                 cfStats = activeServer(context)?.tunnel?.tunnelStats() ?: JSONObject()

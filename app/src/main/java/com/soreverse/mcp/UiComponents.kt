@@ -44,6 +44,11 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -452,4 +457,33 @@ internal fun CardRow(
         } else null,
         trailingContent = trailing,
     )
+}
+
+/**
+ * 宿主 Activity 是否处于 STARTED 及以上（可见或在前台）。
+ *
+ * 首页与统计页的「状态胶囊」是 1~2 秒一次的轮询（读 SharedPreferences、摸隧道状态、
+ * 查桥接在线）。按 Home 键进后台时组合**不会**被销毁，旧写法
+ * `LaunchedEffect(Unit) { while (true) { ...; delay(1000) } }` 会在锁屏、揣兜里的时候
+ * 一直把进程唤醒，纯粹耗电。轮询一律用这个值当开关（放 UiComponents 是因为
+ * 至少两个页面要用，别各写一份）。
+ */
+@Composable
+internal fun rememberAppForeground(): Boolean {
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var foreground by remember(owner) {
+        mutableStateOf(owner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))
+    }
+    DisposableEffect(owner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_START -> foreground = true
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> foreground = false
+                else -> Unit
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    return foreground
 }

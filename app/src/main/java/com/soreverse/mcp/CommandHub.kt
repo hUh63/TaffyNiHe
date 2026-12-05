@@ -533,33 +533,6 @@ private data class ServiceCell(
  * 服务状态卡：卡内 4 行同宽列表。旧版是 2×2 格子，格子宽度一半、值经常折行成两行，
  * 而且每格还要塞状态点 + 箭头，读起来比列表累。
  */
-/**
- * 应用是否处在前台。
- *
- * 主页是常驻组合（切到别的 tab 就销毁，但进后台/锁屏时组合仍然活着），
- * 页面里 1~2 秒一次的状态轮询在后台会一直空转 —— 直接把「后台耗电」换成「回前台立刻刷新」。
- * 用宿主 Activity 的 Lifecycle 判定，不引入额外依赖。
- */
-@Composable
-private fun rememberAppForeground(): Boolean {
-    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    var foreground by remember(owner) {
-        mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
-    }
-    DisposableEffect(owner) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_START -> foreground = true
-                Lifecycle.Event.ON_STOP -> foreground = false
-                else -> Unit
-            }
-        }
-        owner.lifecycle.addObserver(observer)
-        onDispose { owner.lifecycle.removeObserver(observer) }
-    }
-    return foreground
-}
-
 @Composable
 private fun ServiceCard(
     zh: Boolean,

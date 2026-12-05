@@ -1156,14 +1156,18 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
 
     fun requestPythonSmart(kind: String) {
         val script = PythonRuntime.supportScript(context, "completion.py")
-        if (kind == "complete" && tf.selection.start > 0) {
-            val prev = liveText()[tf.selection.start - 1]
+        // liveText() 是 editor.text.toString()——每调一次就是一份全文拷贝（大文件几百 KB 起）。
+        // 旧实现这里连取 4 次，等于每次打字停顿都白拷三份。
+        val text = liveText()
+        val caret = tf.selection.start.coerceIn(0, text.length)
+        if (kind == "complete" && caret > 0) {
+            val prev = text[caret - 1]
             if (prev == '\n' || prev == '\t' || prev == ' ' || prev == '(') { showCompletions = false; return }
         }
-        val ln = EditorTextOps.lineOf(liveText(), tf.selection.start)
-        val col = EditorTextOps.columnOf(liveText(), tf.selection.start)
-        if (kind == "complete" && tf.selection.start > 0) {
-            val word = tailWord(liveText(), tf.selection.start)
+        val ln = EditorTextOps.lineOf(text, caret)
+        val col = EditorTextOps.columnOf(text, caret)
+        if (kind == "complete" && caret > 0) {
+            val word = tailWord(text, caret)
             if (word.length >= 2) {
                 val local = (PYTHON_WORDS + docSymbols).filter { it.startsWith(word) && it != word }
                     .sorted().take(24)
@@ -1182,7 +1186,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
             val lspOk = withContext(Dispatchers.IO) {
                 runCatchingCancellable {
                     if (!LspClient.ensureStarted(context)) return@runCatchingCancellable false
-                    LspClient.didChange(liveText())
+                    LspClient.didChange(text)
                     when (kind) {
                         "complete" -> {
                             via = "LSP"
@@ -1211,7 +1215,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                     return@safeLaunch
                 }
                 via = if (kind == "defs") "jedi" else "jedi (LSP 回退)"
-                val payload = JSONObject().put("code", liveText()).put("line", ln).put("col", col).put("kind", kind)
+                val payload = JSONObject().put("code", text).put("line", ln).put("col", col).put("kind", kind)
                 val r = withContext(Dispatchers.IO) {
                     PythonRuntime.run(context, payload.toString(), args = listOf(script2), timeoutSec = 30)
                 }

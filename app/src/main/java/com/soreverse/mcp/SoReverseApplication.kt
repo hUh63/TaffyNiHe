@@ -13,6 +13,24 @@ import com.soreverse.mcp.nativecore.RizinNativeEngine
 import top.wkbin.taixu.TaiXuApplication
 
 class SoReverseApplication : TaiXuApplication() {
+    /**
+     * 系统内存紧张时丢掉「可重建」的分析缓存。
+     *
+     * 分析结果（共享 RzCore、命令缓存、整份 SO 的解析数据）在后台/锁屏时没有任何用处，
+     * 却一直占着几十 MB —— 低端机上这就是被 LMK 杀掉的导火索。只在系统明确表示
+     * 「进程已进后台且内存不够」（TRIM_MEMORY_BACKGROUND 及以上）时释放；前台操作中途不碰，
+     * 否则会把正在用的分析结果丢掉、下一次点击要等它重建。MCP 前台服务在跑时不释放——
+     * 它还在对外提供工具能力。
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level < android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) return
+        if (runCatching { com.soreverse.mcp.service.McpForegroundService.isRunning() }.getOrDefault(false)) return
+        val before = com.soreverse.mcp.core.MemoryPressure.heapUsedFraction()
+        runCatching { com.soreverse.mcp.core.MemoryPressure.reclaimAll() }
+        AppLog.i("内存紧张(trim=$level)：已释放可重建的分析缓存，堆占用 ${(before * 100).toInt()}%")
+    }
+
     override fun onCreate() {
         // 启动分段计时：卡在哪一段可以直接从日志里读出来（这是「点哪都快」的度量基线）
         val bootAt = android.os.SystemClock.elapsedRealtime()

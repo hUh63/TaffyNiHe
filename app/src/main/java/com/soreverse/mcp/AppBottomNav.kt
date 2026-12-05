@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
@@ -29,6 +30,7 @@ private data class NavItem(val tab: MainTab, val labelZh: String, val labelEn: S
 
 private val navItems = listOf(
     NavItem(MainTab.Home, "首页", "Home", Icons.Filled.Home),
+    NavItem(MainTab.Chat, "AI", "AI", Icons.Filled.AutoAwesome),
     NavItem(MainTab.Tools, "分析", "Analyze", Icons.Filled.Science),
     NavItem(MainTab.Tasks, "任务", "Tasks", Icons.Filled.Folder),
     NavItem(MainTab.Editor, "编辑器", "Editor", Icons.Filled.Code),

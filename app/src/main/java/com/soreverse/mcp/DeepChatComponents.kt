@@ -43,7 +43,13 @@ import com.soreverse.mcp.core.SurfaceParser
 import com.soreverse.mcp.ui.A2UiRenderer
 
 @Composable
-internal fun DeepChatMessageItem(message: DeepChatMessage, zh: Boolean) {
+internal fun DeepChatMessageItem(
+    message: DeepChatMessage,
+    zh: Boolean,
+    /** 助手气泡上的名字：深度分析里是 SOMCP，通用对话页传「塔菲」。 */
+    label: String = "SOMCP",
+    errorTitle: String = if (zh) "本次分析未完成" else "Analysis incomplete",
+) {
     if (message.role == DeepChatRole.USER) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Surface(
@@ -69,7 +75,7 @@ internal fun DeepChatMessageItem(message: DeepChatMessage, zh: Boolean) {
             ) {
                 Text("AI", color = MaterialTheme.colorScheme.onPrimary, fontSize = AppText.label, fontWeight = FontWeight.Bold)
             }
-            Text("SOMCP", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Text(label, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
             if (message.streaming) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
         }
         if (message.parts.isNotEmpty()) {
@@ -98,7 +104,7 @@ internal fun DeepChatMessageItem(message: DeepChatMessage, zh: Boolean) {
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            if (zh) "本次分析未完成" else "Analysis incomplete",
+                            errorTitle,
                             color = MaterialTheme.colorScheme.onErrorContainer,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,

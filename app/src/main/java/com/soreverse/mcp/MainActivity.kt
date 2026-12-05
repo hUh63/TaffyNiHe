@@ -703,6 +703,16 @@ internal fun SoReverseApp(
                                         tab = MainTab.Settings
                                     },
                                 )
+                                MainTab.Chat -> {
+                                    ChatPage(
+                                        t = t,
+                                        settings = settings,
+                                        onOpenAiSettings = {
+                                            settingsDest = SettingsDest.AiDeep
+                                            tab = MainTab.Settings
+                                        },
+                                    )
+                                }
                                 MainTab.Tools -> {
                                     // 分析页**常驻**、AI 深聊作为覆盖层。
                                     // 原来两者是 if/else 互斥挂载：进出一次深聊会把 AnalysisWorkspace 整棵子树

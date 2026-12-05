@@ -53,7 +53,7 @@ import com.soreverse.mcp.core.RikkaMessage
 import com.soreverse.mcp.core.RikkaPart
 import com.soreverse.mcp.core.SettingsStore
 import com.soreverse.mcp.core.safeLaunch
-import com.soreverse.mcp.mcp.agent.AgentKernel
+import com.soreverse.mcp.core.AiEngineFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -201,7 +201,7 @@ internal fun ChatPage(
             scope.safeLaunch {
                 var lastFlush = 0L
                 try {
-                    val engine = withContext(Dispatchers.IO) { AgentKernel.engine(settings) }
+                    val engine = withContext(Dispatchers.IO) { AiEngineFactory.create(settings) }
                     val finalText = engine.run(
                         systemPrompt = chatSystemPrompt(settings),
                         userPrompt = "",

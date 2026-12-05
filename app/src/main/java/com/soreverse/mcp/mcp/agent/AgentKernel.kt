@@ -1,6 +1,6 @@
 package com.soreverse.mcp.mcp.agent
 
-import com.soreverse.mcp.core.withCompromisedCaBlocklist
+import com.soreverse.mcp.core.AiEngineFactory
 import com.soreverse.mcp.core.AppLog
 import com.soreverse.mcp.core.RikkaAgentEngine
 import com.soreverse.mcp.core.RikkaTool
@@ -112,32 +112,11 @@ internal object AgentKernel {
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    fun client(): OkHttpClient = OkHttpClient.Builder().withCompromisedCaBlocklist()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.MINUTES)
-        .writeTimeout(120, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
-        .build()
-
     /**
-     * 构造引擎前先确认「现在能用哪条 AI 通道」（多通道故障转移）；探测失败不阻塞，
-     * 沿用当前激活通道 —— 与没开故障转移时完全一致。
+     * 构造引擎（含多通道故障转移探测）。真正的构造逻辑在 core/[AiEngineFactory]：
+     * UI 层（通用 AI 对话页）也要用它，放在这里会被架构门禁判成包依赖环。
      */
-    suspend fun engine(settings: SettingsStore): RikkaAgentEngine {
-        settings.ensureUsableAiChannel()
-        return RikkaAgentEngine(
-            client = client(),
-            provider = settings.aiProvider,
-            endpoint = settings.aiEndpoint,
-            apiKey = settings.aiApiKey,
-            model = settings.aiModel,
-            temperature = settings.aiTemperature,
-            customHeaders = stringMap(settings.aiCustomHeadersJson),
-            customBody = additionalBody(settings),
-            // 单点透传：AI 深度分析、子代理、dynamic_analyze_ai 三条链路同时生效
-            toolSchemaMode = settings.aiToolSchemaMode,
-        )
-    }
+    suspend fun engine(settings: SettingsStore): RikkaAgentEngine = AiEngineFactory.create(settings)
 
     fun missingConfig(settings: SettingsStore): List<String> = buildList {
         if (settings.aiEndpoint.isBlank()) add("aiEndpoint")
@@ -147,38 +126,7 @@ internal object AgentKernel {
 
     fun isConfigured(settings: SettingsStore): Boolean = missingConfig(settings).isEmpty()
 
-    private fun stringMap(raw: String): Map<String, String> {
-        val obj = runCatching { JSONObject(raw.ifBlank { "{}" }) }.getOrNull() ?: return emptyMap()
-        return buildMap {
-            val keys = obj.keys()
-            while (keys.hasNext()) {
-                val key = keys.next().trim()
-                if (key.isNotBlank()) put(key, obj.optString(key))
-            }
-        }
-    }
 
-    private fun additionalBody(settings: SettingsStore): Map<String, JsonElement> {
-        val out = LinkedHashMap<String, JsonElement>()
-        val body = runCatching { JSONObject(settings.aiCustomBodyJson.ifBlank { "{}" }) }.getOrNull()
-            ?: return out
-        val keys = body.keys()
-        while (keys.hasNext()) {
-            val key = keys.next().trim()
-            if (key.isBlank()) continue
-            val value = body.opt(key)
-            out[key] = runCatching {
-                Json.parseToJsonElement(
-                    when (value) {
-                        null, JSONObject.NULL -> "null"
-                        is String -> JSONObject.quote(value)
-                        else -> value.toString()
-                    }
-                )
-            }.getOrElse { JsonPrimitive(value?.toString().orEmpty()) }
-        }
-        return out
-    }
 
     private fun truncate(text: String, limit: Int): String =
         if (limit <= 0 || text.length <= limit) text else text.take(limit) + "…[truncated ${text.length - limit} chars]"

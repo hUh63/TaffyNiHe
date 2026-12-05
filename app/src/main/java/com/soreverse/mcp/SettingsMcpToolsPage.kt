@@ -49,6 +49,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.soreverse.mcp.core.SettingsStore
+import com.soreverse.mcp.core.safeLaunch
 import com.soreverse.mcp.core.SigningKeyStore
 import com.soreverse.mcp.core.TempWorkspaceManager
 import com.soreverse.mcp.core.WorkspacePolicy
@@ -313,6 +314,9 @@ internal fun SettingsTempWorkspacePage(
     // 统计要遍历整个临时目录（jadx-out / apkeditor-out 动辄几万个文件）。旧实现把它写在组合里
     // 同步执行：临时目录一大，打开这一页就是一次明显的主线程卡顿。改成 IO 计算、算完再显示。
     var stats by remember { mutableStateOf<org.json.JSONArray?>(null) }
+    // 清理要删成千上万个文件：绝不能点一下就在主线程里删完（ANR 的直接来源）
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var cleaning by remember { mutableStateOf(false) }
     androidx.compose.runtime.LaunchedEffect(refresh) {
         stats = null
         stats = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -382,7 +386,14 @@ internal fun SettingsTempWorkspacePage(
         GlassGroup(title = if (t.zh) "清理" else "Cleanup") {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 PrimaryActionButton(if (t.zh) "按上限裁剪最旧工作区" else "Prune oldest to limit", {
-                    TempWorkspaceManager.pruneToLimit(context); refresh++
+                    cleaning = true
+                    scope.safeLaunch {
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            TempWorkspaceManager.pruneToLimit(context)
+                        }
+                        cleaning = false
+                        refresh++
+                    }
                 }, modifier = Modifier.fillMaxWidth(), leading = Icons.Default.Delete)
                 PrimaryActionButton(if (t.zh) "清理全部临时工作区" else "Clean all temp workspaces", { showCleanConfirm = true }, modifier = Modifier.fillMaxWidth(), leading = Icons.Default.Delete)
             }
@@ -399,9 +410,16 @@ internal fun SettingsTempWorkspacePage(
             text = { Text(if (t.zh) "将删除所有 MCP 工具产生的中间目录（smali 批处理、APK 解包/回编、jadx 输出等）。已保存到工作目录的文件不受影响。" else "All intermediate dirs (smali batch, APK decode/build, jadx output...) will be deleted. Files saved to the work directory are unaffected.") },
             confirmButton = {
                 TextButton({
-                    TempWorkspaceManager.cleanAll(context)
-                    showCleanConfirm = false
-                    refresh++
+                    if (cleaning) return@TextButton
+                    scope.safeLaunch {
+                        cleaning = true
+                        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            TempWorkspaceManager.cleanAll(context)
+                        }
+                        cleaning = false
+                        showCleanConfirm = false
+                        refresh++
+                    }
                 }) {
                     Icon(Icons.Default.Delete, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(4.dp))

@@ -22,10 +22,16 @@ class SoReverseApplication : TaiXuApplication() {
      * 否则会把正在用的分析结果丢掉、下一次点击要等它重建。MCP 前台服务在跑时不释放——
      * 它还在对外提供工具能力。
      */
+    /** 上次 trim 回收时间：系统在后台会连着投 40/60/80 三档，30 秒内只做一次。 */
+    private var lastTrimReclaimAt = 0L
+
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         if (level < android.content.ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) return
         if (runCatching { com.soreverse.mcp.service.McpForegroundService.isRunning() }.getOrDefault(false)) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastTrimReclaimAt < 30_000L) return
+        lastTrimReclaimAt = now
         val before = com.soreverse.mcp.core.MemoryPressure.heapUsedFraction()
         runCatching { com.soreverse.mcp.core.MemoryPressure.reclaimAll() }
         AppLog.i("内存紧张(trim=$level)：已释放可重建的分析缓存，堆占用 ${(before * 100).toInt()}%")

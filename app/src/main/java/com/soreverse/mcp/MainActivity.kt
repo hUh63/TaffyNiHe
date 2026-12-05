@@ -686,6 +686,8 @@ internal fun SoReverseApp(
                                     onNavigate = { target, category ->
                                         if (target == MainTab.Tools) {
                                             tab = MainTab.Tools
+                                        } else if (target == MainTab.Chat) {
+                                            tab = MainTab.Chat
                                         } else if (target == MainTab.Home) {
                                             // 卫星/工具列表 → 展示 MCP 工具清单 或 日志
                                             if (category == "logs") {

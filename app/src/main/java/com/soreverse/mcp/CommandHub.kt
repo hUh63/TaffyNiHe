@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.FlashOn
@@ -248,6 +249,8 @@ internal fun CommandHubScreen(
             ServiceCard(zh = zh, settings = settings, onNavigateSettings = onNavigateSettings)
 
             Spacer(Modifier.height(m.sectionGap))
+            ChatCta(zh = zh) { onNavigate(MainTab.Chat, null) }
+            Spacer(Modifier.height(8.dp))
             AnalyzeCta(zh = zh) { onNavigate(MainTab.Tools, null) }
             Spacer(Modifier.height(28.dp))
         }
@@ -656,6 +659,46 @@ private fun ServiceCard(
 // ══════════════════════════ 主 CTA ══════════════════════════
 
 /** 整页唯一的大色块：进分析台。 */
+/** 首页直达 AI 对话。AI 是高频入口，但底部 tab 只有图标 + 两个字，首页给一张卡更好找。 */
+@Composable
+private fun ChatCta(zh: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Card(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(AppShape.md)).clickable { onClick() },
+        shape = RoundedCornerShape(AppShape.md),
+        colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerHigh),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.size(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (zh) "AI 对话" else "AI Chat",
+                    fontSize = AppText.bodyStrong,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onSurface,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    if (zh) "直接聊天 / 问逆向问题，不依赖 MCP 服务" else "Chat with your model, no MCP service needed",
+                    fontSize = AppText.label,
+                    color = cs.onSurfaceVariant,
+                )
+            }
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = cs.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
 @Composable
 private fun AnalyzeCta(zh: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme

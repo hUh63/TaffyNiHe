@@ -19,6 +19,13 @@ configurations.configureEach {
     resolutionStrategy {
         force("com.google.guava:guava:31.1-jre")
     }
+    // unidbg 的 api/android 全部用本地 patched jar（files 依赖）。仓库里那套
+    // `com.github.zhkl0228.unidbg:*` 只会作为 unidbg-unicorn2 的**传递依赖**混进来
+    // （它的 POM 把这几个模块声明成 .unidbg 组，与 `com.github.zhkl0228` 组的 exclude 不匹配），
+    // 一旦混入就是重复类 —— checkReleaseDuplicateClasses 直接判死（2026-12-06 实测）。
+    // 这里按真实的组坐标全局排掉，不再依赖某个依赖块里的 exclude。
+    exclude(group = "com.github.zhkl0228.unidbg", module = "unidbg-api")
+    exclude(group = "com.github.zhkl0228.unidbg", module = "unidbg-android")
 }
 
 android {

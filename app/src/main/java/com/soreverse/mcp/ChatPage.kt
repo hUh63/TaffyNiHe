@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.soreverse.mcp.core.AiChatMsg
@@ -104,6 +105,8 @@ internal fun ChatPage(
     var messages by ChatMemory.messages
     var sending by ChatMemory.sending
     var input by remember { mutableStateOf("") }
+    // 上次发送时因上下文预算被省略的历史条数（只在界面上解释「模型没看到全部对话」）。
+    var trimmedHint by remember { mutableStateOf(0) }
     var showHistory by remember { mutableStateOf(false) }
     var sessions by remember { mutableStateOf<List<AiChatSession>>(emptyList()) }
     var confirmClearAll by remember { mutableStateOf(false) }
@@ -149,6 +152,7 @@ internal fun ChatPage(
         ChatMemory.sessionId.value = 0L
         ChatMemory.title.value = ""
         input = ""
+        trimmedHint = 0
         // 指针也要清掉：否则杀进程重进会把「刚开的新对话」换成上一条旧对话
         runCatching {
             context.getSharedPreferences("ai-chat", android.content.Context.MODE_PRIVATE)
@@ -166,6 +170,7 @@ internal fun ChatPage(
         ChatMemory.sessionId.value = s.id
         ChatMemory.title.value = s.title
         rememberSession(s.id)
+        trimmedHint = 0
         showHistory = false
     }
 
@@ -195,6 +200,21 @@ internal fun ChatPage(
         }
         if (ChatMemory.title.value.isBlank()) ChatMemory.title.value = AiChatStore.deriveTitle(text)
 
+        val budgetChars = 24_000
+        val picked = ArrayList<DeepChatMessage>()
+        var used = 0
+        for (m in historySource.asReversed()) {
+            if (m.role == DeepChatRole.ASSISTANT && m.text.isBlank() && m.parts.isEmpty()) continue
+            val len = m.text.length
+            if (picked.isNotEmpty() && used + len > budgetChars) break
+            picked.add(m)
+            used += len
+        }
+        picked.reverse()
+        // 对齐到轮次开头：丢掉开头连续的 assistant 消息，保证第一条是 user。
+        while (picked.isNotEmpty() && picked.first().role != DeepChatRole.USER) picked.removeAt(0)
+        trimmedHint = (historySource.size - picked.size).coerceAtLeast(0)
+
         val seed = buildList {
             add(
                 RikkaMessage(
@@ -202,8 +222,10 @@ internal fun ChatPage(
                     listOf(RikkaPart.Text(chatSystemPrompt(settings))),
                 ),
             )
-            // 只带最近若干轮：长对话全量重发既贵又慢，助手上下文里保留最近 30 条足够
-            historySource.takeLast(30).forEach { m ->
+            // 上下文预算：按**字符数**从最近往前取（约 24k 字符 ≈ 6~8k token），而不是只看条数。
+            // 原来只 takeLast(30)：30 条长消息照样能上万 token；而且可能从 assistant 中间截断，
+            // 部分上游（Anthropic）要求首条必须是 user，整轮直接 400。
+            picked.forEach { m ->
                 if (m.role == DeepChatRole.USER && m.text.isNotBlank()) {
                     add(RikkaMessage("user", listOf(RikkaPart.Text(m.text))))
                 } else if (m.role == DeepChatRole.ASSISTANT) {
@@ -358,6 +380,18 @@ internal fun ChatPage(
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (trimmedHint > 0) {
+                    item(key = "trimmed-hint") {
+                        Text(
+                            if (zh) "已省略较早的 $trimmedHint 条对话（上下文预算）"
+                            else "$trimmedHint earlier messages omitted (context budget)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
                 items(messages, key = { it.id }) { m ->
                     DeepChatMessageItem(m, zh, label = if (zh) "塔菲" else "Taffy")
                 }

@@ -75,8 +75,10 @@ internal fun settingsIndex(zh: Boolean): List<SettingsEntry> {
         e(SettingsDest.ServiceConfig, if (zh) "MCP 服务配置" else "MCP service", if (zh) "端口、绑定地址、访问令牌、工具开关" else "Port, bind host, token, tool toggle", "mcp port host token 端口 绑定 令牌 服务", if (zh) "服务与连接" else "Service"),
         e(SettingsDest.ApkBridge, if (zh) "MCP 桥接" else "MCP bridge", if (zh) "把工作区与分析能力暴露给外部客户端" else "Expose workspace and analysis to clients", "bridge 桥接 客户端 apk mcp", if (zh) "服务与连接" else "Service"),
         e(SettingsDest.Tunnel, if (zh) "内网穿透隧道" else "Tunnel", if (zh) "Cloudflare / bore 公网访问" else "Cloudflare / bore public access", "tunnel bore cloudflare 隧道 公网 穿透", if (zh) "服务与连接" else "Service"),
+        e(SettingsDest.TunnelStats, if (zh) "隧道稳定性" else "Tunnel stability", if (zh) "工具调用统计与隧道运行统计" else "Tool call and tunnel statistics", "tunnel stats 隧道 稳定性 统计 调用", if (zh) "服务与连接" else "Service"),
         e(SettingsDest.Probe, if (zh) "外部探针" else "External probe", if (zh) "连通性自检地址" else "Connectivity self-check URL", "probe url 探针 连通 自检", if (zh) "服务与连接" else "Service"),
         e(SettingsDest.AiDeep, if (zh) "AI 深度分析" else "AI deep analysis", if (zh) "大模型端点、密钥、模型与提示词" else "Endpoint, key, model, prompt", "ai llm openai 大模型 密钥 提示词 深度", if (zh) "服务与连接" else "Service"),
+        e(SettingsDest.McpClient, if (zh) "MCP 客户端" else "MCP client", if (zh) "管理外部 MCP 端点，列出并调用它的工具" else "External MCP endpoints and their tools", "mcp client 客户端 外部 端点 调用 工具", if (zh) "服务与连接" else "Service"),
         // 逆向分析
         e(SettingsDest.Reverse, if (zh) "逆向分析（合并页）" else "Reverse analysis (combined)", if (zh) "反汇编、调试、抓包、沙箱、编排、Flutter 一页切换" else "Disasm, debug, capture, sandbox, workflow, Flutter in one page", "逆向 reverse 分析 反汇编 调试 抓包 沙箱 工作流 flutter 合并", if (zh) "逆向分析" else "Reverse"),
         e(SettingsDest.Rizin, "Rizin", if (zh) "反汇编、函数与图分析引擎" else "Disassembly and graph engine", "rizin 反汇编 引擎 图 cfg", if (zh) "逆向分析" else "Reverse"),
@@ -85,6 +87,7 @@ internal fun settingsIndex(zh: Boolean): List<SettingsEntry> {
         e(SettingsDest.Sandbox, if (zh) "动态沙箱" else "Sandbox", if (zh) "Unidbg / 模拟执行环境" else "Unidbg emulation", "unidbg emulation 沙箱 模拟 执行", if (zh) "逆向分析" else "Reverse"),
         e(SettingsDest.Workflow, if (zh) "逆向工作流图" else "Reverse workflow", if (zh) "把分析步骤串成可复用流程" else "Chain analysis steps", "workflow 工作流 流程 编排", if (zh) "逆向分析" else "Reverse"),
         e(SettingsDest.Blutter, "Blutter", if (zh) "Flutter / Dart AOT 快照分析" else "Flutter / Dart AOT analysis", "blutter flutter dart aot snapshot", if (zh) "逆向分析" else "Reverse"),
+        e(SettingsDest.DexScan, if (zh) "加密 DEX 扫描" else "Encrypted DEX scan", if (zh) "加壳 APP 一键脱壳：dump → 解密 → 修头 → 校验" else "Unpack packed apps: dump, decrypt, fix header, verify", "dex unpack dump 脱壳 加密 加壳 解密 xor", if (zh) "逆向分析" else "Reverse"),
         // 编辑与产物
         e(SettingsDest.ApkEdit, if (zh) "APK Manifest 编辑" else "APK manifest editor", if (zh) "包名、权限、组件与调试位" else "Package, permissions, components", "apk manifest 包名 权限 组件 debuggable", if (zh) "编辑与产物" else "Editing"),
         e(SettingsDest.DexExplorer, if (zh) "DEX / APK 浏览器" else "DEX / APK explorer", if (zh) "类、方法与字符串检索" else "Classes, methods, strings", "dex apk 类 方法 字符串 浏览", if (zh) "编辑与产物" else "Editing"),
@@ -100,6 +103,7 @@ internal fun settingsIndex(zh: Boolean): List<SettingsEntry> {
         e(SettingsDest.Python, if (zh) "编辑器" else "Editor", if (zh) "多标签代码编辑、行号、搜索" else "Multi-tab editor", "editor 编辑器 代码 行号 搜索", if (zh) "开发环境" else "Dev"),
         e(SettingsDest.Git, if (zh) "Git 仓库" else "Git repository", if (zh) "克隆、提交、分支与推送" else "Clone, commit, branch, push", "git 仓库 提交 分支 推送 clone", if (zh) "开发环境" else "Dev"),
         e(SettingsDest.Extensions, if (zh) "扩展系统" else "Extensions", if (zh) "插件安装、权限与运行审计" else "Plugins, permissions, audit", "extension plugin 扩展 插件 权限 py", if (zh) "开发环境" else "Dev"),
+        e(SettingsDest.DevEnv, if (zh) "开发环境" else "Dev environment", if (zh) "Linux / 终端 / 可执行 / 编辑器 / Git / 扩展 一页诊断" else "Linux, terminal, exec, editor, git, extensions in one page", "dev env 开发环境 诊断 linux 终端 编辑器 git 扩展", if (zh) "开发环境" else "Dev"),
         // 权限与应用
         e(SettingsDest.Permissions, if (zh) "权限管理" else "Permissions", if (zh) "存储、Shizuku、Root 能力状态" else "Storage, Shizuku, root status", "permission shizuku root 权限 存储", if (zh) "权限与应用" else "App"),
         e(SettingsDest.KeepAlive, if (zh) "后台保活" else "Keep alive", if (zh) "前台服务、唤醒锁与电池白名单" else "Foreground service, wake lock", "keepalive 保活 前台服务 唤醒锁 电池", if (zh) "权限与应用" else "App"),

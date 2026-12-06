@@ -1,3 +1,52 @@
+## 塔菲逆核 v1.8.12 —— 死代码清算 + 可达性审计：三个「有功能没入口」补上
+
+本版做的是「把已经写好、但用户点不到的东西接回界面」，以及一次全量的入口/状态审计。
+
+### 服务配置页：三种客户端接入方式（原来只有一种）
+
+「访问入口」卡里此前只展示 NPX 配置，而 `clientConfigUvx()`（uvx + mcp-proxy）与
+`clientConfigDirect()`（直连 HTTP + Bearer）早就写好、**从没被调用过**。现在：
+
+- 一行 **NPX / UVX / 直连** 三个可选方式，切换即换下方完整 JSON；
+- 右侧复制按钮直接复制当前方式（含 token 的处理与端到端一致）；
+- 新增「导出 stdio 桥脚本」：只支持 stdio 的桌面宿主（Claude Desktop 等）拿到
+  `stdio_bridge.py` 的落地路径，不用再去翻应用目录（该导出函数同样是写了没接线的）。
+
+### 两个页面「有渲染、有标题、有图标，就是没有入口」
+
+- **加密 DEX 扫描**（一键脱壳链 dump → 解密 → 修头 → 校验，以及 XOR 扫描）：补进「逆向分析」组；
+- **MCP 客户端**（管理外部 MCP 端点、列出并调用它的工具）：补进「服务与连接」组。
+
+顺带把设置搜索索引从 40 项补到 **44/44 全覆盖**：此前「开发环境」「隧道稳定性」
+「加密 DEX 扫描」「MCP 客户端」搜不到（索引是手写列表，新增页面时容易漏）。
+
+### 首页「最近」：点一下就继续
+
+原来点最近卡片只是跳到任务页，还要再点一次「继续」。现在点卡片直接恢复工作区并进分析页；
+恢复期间卡片显示「打开中…」并禁用连点（避免排队打开多个工作区）；「全部任务」仍在标题右侧。
+继续任务的逻辑在任务页与首页共用一份，失败（文件没了 / URI 授权过期）照旧弹窗说明。
+
+### 状态残留：换目标后还显示上一个对象的弹窗/搜索词
+
+- 尾跳调用点弹窗：换函数或换工作区时 `open` / `loading` 不重置，会对着新目标的空列表弹旧对话框；
+- 调用图节点 CFG 弹窗与画布内搜索词：换工作区后残留，弹窗还会拿「新 ws + 旧 VA」去请求（结果恒为空）。
+
+### 死代码清算
+
+按「顶层符号零引用」全量扫描后删除（每处都先确认文件内没有其它符号引用）：
+
+- 两个整文件：`DexIndexView.kt`（旧 DEX 索引页，实际入口早已换成 `DexWorkbenchView`）、
+  `SettingsPythonPage.kt`（编辑器独立后废弃）；
+- 9 处函数：`rzInvalidateCommandCache`（功能被 `releaseRizinSharedAnalysis` 完整覆盖）、
+  `SettingsToggleRow`、`IndexedBadge`、`ItemEntry`、`MonoScreen`、`permChars`、
+  `typedSingleChar`（CM6 编辑器后输入事件在 JS 侧）、`parsePdfjInsns`、
+  `isRzReadOnlyCommand` / `mutatesRzAnalysis`、`isKeepAliveReady`、
+  `appleLightColors` / `appleSuccess` / `appleError` / `appleWarning`。
+
+（`AnalyzeController` / `AnalyzeDataAdapter` 里还有一组约 300 行的「上一代基础分析流程」无引用，
+但它与 `openSoForUi` / `analyzeWorkspaceForUi` 连锁，先单独列出待确认是「恢复入口」还是「删除」，
+本版不动，避免删掉将来要用的能力。）
+
 ## 塔菲逆核 v1.8.11 —— 界面骨架第二批：设置可折叠 / 底栏 6→5 / 深色描边
 
 ### 设置根页：分组可折叠

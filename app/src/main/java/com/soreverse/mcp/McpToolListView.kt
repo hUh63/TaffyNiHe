@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -44,10 +45,12 @@ import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -85,6 +88,7 @@ internal val categoryMap = mapOf(
 
 /** 分类中文名 */
 internal val categoryLabelZh = mapOf(
+    "pinned" to "常用",
     "workspace" to "工作区", "analyze" to "分析", "read" to "读取",
     "edit" to "编辑", "emulate" to "模拟", "search" to "搜索",
     "build" to "构建", "session" to "会话", "apk" to "APK",
@@ -97,6 +101,7 @@ internal val categoryLabelZh = mapOf(
 
 /** 分类英文名 */
 internal val categoryLabelEn = mapOf(
+    "pinned" to "Pinned",
     "workspace" to "Workspace", "analyze" to "Analyze", "read" to "Read",
     "edit" to "Edit", "emulate" to "Emulate", "search" to "Search",
     "build" to "Build", "session" to "Session", "apk" to "APK",
@@ -124,6 +129,7 @@ internal fun mcpCategoryIcon(cat: String): ImageVector = when (cat) {
     "apk" -> Icons.Filled.Inventory2
     "system" -> Icons.Filled.Settings
     "meta", "mcp" -> Icons.Filled.Info
+    "pinned" -> Icons.Filled.Star
     "diff" -> Icons.Filled.CompareArrows
     "dotnet" -> Icons.Filled.DataObject
     "utility" -> Icons.Filled.Terminal
@@ -142,6 +148,7 @@ internal fun mcpCategoryTint(cat: String): Color {
         "dynamic", "device", "emulate", "lowlevel" -> "purple"
         "edit", "diff" -> "yellow"
         "soanalyze", "file" -> "green"
+        "pinned" -> "yellow"
         "system", "meta", "mcp", "utility", "session" -> "mono"
         else -> "blue"
     }
@@ -226,6 +233,60 @@ internal fun ToolSearchField(
 
 /** 分组小标题：图标 + 分类名 + 数量，下接 GroupDivider。 */
 @Composable
+
+/** 「常用」区：新手最先会用的工具。名字在目录里不存在时自动跳过（改名不会崩）。 */
+private val PINNED_TOOL_IDS = listOf(
+    "taffy_so_open",
+    "taffy_analyze_elf",
+    "taffy_so_decompile",
+    "taffy_search_strings",
+    "taffy_analyze_xrefs",
+    "taffy_dex_unpack_chain",
+    "taffy_apk_sign",
+    "taffy_logcat",
+)
+
+/**
+ * 常用工具横滑行。
+ *
+ * 167 个工具按分类铺开时，新用户第一屏看到的是 alphabet/分类顺序，而不是「我该先点哪个」。
+ * 这里把最高频的 8 个做成一行 chip（横滑，不占纵向空间），点击直接打开工具详情。
+ */
+@Composable
+private fun PinnedToolRow(items: List<ToolListEntry>, onPick: ((ToolListEntry) -> Unit)?) {
+    LazyRow(
+        Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(items, key = { it.id }) { e ->
+            Surface(
+                onClick = { onPick?.invoke(e) },
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Icon(
+                        entryIcon(e),
+                        contentDescription = null,
+                        tint = mcpCategoryTint(e.category),
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        e.title.removePrefix("taffy_"),
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
 private fun CategoryHeader(cat: String, count: Int, zh: Boolean) {
     Column(Modifier.fillMaxWidth()) {
         Spacer(Modifier.height(10.dp))
@@ -295,6 +356,7 @@ internal fun ToolEntryList(
     zh: Boolean,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(0.dp),
+    pinned: List<ToolListEntry> = emptyList(),
     onPick: ((ToolListEntry) -> Unit)? = null,
 ) {
     if (entries.isEmpty()) {
@@ -313,6 +375,10 @@ internal fun ToolEntryList(
             items(entries, key = { it.id }) { e -> ToolRowCard(e, onPick) }
             item(key = "search-tail") { Spacer(Modifier.height(12.dp)) }
         } else {
+            if (pinned.isNotEmpty()) {
+                item(key = "hdr-pinned") { CategoryHeader("pinned", pinned.size, zh) }
+                item(key = "pinned-row") { PinnedToolRow(pinned, onPick) }
+            }
             entries.groupBy { it.category }.toSortedMap().forEach { (cat, list) ->
                 if (list.isNotEmpty()) {
                     item(key = "hdr-$cat") { CategoryHeader(cat, list.size, zh) }
@@ -546,6 +612,11 @@ internal fun McpToolListView(zh: Boolean, category: String?, onClose: () -> Unit
     }
     val entries = remember(base, zh) { base.map { toolEntryOf(it, zh) } }
     val shown = filterToolEntries(entries, query)
+    // 「常用」只在未按分类筛选时出现（按分类看时再把同类工具重复一遍是噪音）
+    val pinned = remember(entries, picked) {
+        if (picked != null) emptyList()
+        else PINNED_TOOL_IDS.mapNotNull { id -> entries.firstOrNull { it.id == id } }
+    }
 
     val title = if (picked == null) {
         if (zh) "MCP 工具列表" else "MCP Tools"
@@ -579,6 +650,7 @@ internal fun McpToolListView(zh: Boolean, category: String?, onClose: () -> Unit
             zh = zh,
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(start = metrics.pagePad, end = metrics.pagePad, bottom = 24.dp),
+            pinned = pinned,
             onPick = { e -> detail = ToolCatalog.byName[e.id] },
         )
     }

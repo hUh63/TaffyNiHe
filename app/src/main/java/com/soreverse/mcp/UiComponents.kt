@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -56,6 +57,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -473,4 +475,68 @@ internal fun rememberAppForeground(): Boolean {
         onDispose { owner.lifecycle.removeObserver(observer) }
     }
     return foreground
+}
+
+/**
+ * 统一空态：图形 + 标题 + 说明 + 可选主操作。
+ *
+ * 之前每页各写一套：有的只有一行灰字、有的画大图还带两个按钮，跨页观感完全不一致，
+ * 用户也判断不出「是没数据、还是有数据没加载」。空态一律走这里。
+ */
+@Composable
+internal fun EmptyState(
+    title: String,
+    hint: String,
+    primaryLabel: String? = null,
+    onPrimary: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Column(
+            Modifier.padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            EmptyArt()
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                fontSize = AppText.title,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                hint,
+                style = MaterialTheme.typography.bodySmall,
+                fontSize = AppText.body,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            if (primaryLabel != null && onPrimary != null) {
+                Button(onClick = onPrimary) { Text(primaryLabel) }
+            }
+        }
+    }
+}
+
+/** 统一加载态：小转圈 + 一行说明（不是整屏遮罩，列表页可在内容区内联使用）。 */
+@Composable
+internal fun LoadingState(text: String, modifier: Modifier = Modifier) {
+    Box(
+        modifier.fillMaxWidth().padding(vertical = 28.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            Text(
+                text,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }

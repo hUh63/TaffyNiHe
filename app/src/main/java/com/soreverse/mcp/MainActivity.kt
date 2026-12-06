@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -708,6 +709,10 @@ internal fun SoReverseApp(
                                         settingsDest = dest
                                         tab = MainTab.Settings
                                     },
+                                    // 首页「最近」：只取最近更新的 6 条，真正的继续/删除在任务页
+                                    recentTasks = workspaceState.tasks
+                                        .sortedByDescending { it.updatedAt }
+                                        .take(6),
                                 )
                                 MainTab.Chat -> {
                                     ChatPage(
@@ -964,7 +969,8 @@ internal fun SoReverseApp(
     }
 }
 
-// 宽屏（Medium / Expanded）左侧导航栏用的 5 个 tab，图标与文案与 AppBottomNav 保持一致
+// 宽屏（Medium / Expanded）左侧导航栏，条目必须与 AppBottomNav 完全一致 ——
+// 之前漏了「AI 对话」：手机上有这个 tab，横屏/平板上左侧栏却没有，用户只能绕回首页进去。
 private data class SideNavItem(
     val tab: MainTab,
     val labelZh: String,
@@ -974,6 +980,7 @@ private data class SideNavItem(
 
 private val sideNavItems = listOf(
     SideNavItem(MainTab.Home, "首页", "Home", Icons.Filled.Home),
+    SideNavItem(MainTab.Chat, "AI", "AI", Icons.Filled.AutoAwesome),
     SideNavItem(MainTab.Tools, "分析", "Analyze", Icons.Filled.Science),
     SideNavItem(MainTab.Tasks, "任务", "Tasks", Icons.Filled.Folder),
     SideNavItem(MainTab.Editor, "编辑器", "Editor", Icons.Filled.Code),
@@ -994,10 +1001,11 @@ private fun AppSideNavRail(current: MainTab, zh: Boolean, onSelect: (MainTab) ->
                 icon = { Icon(item.icon, contentDescription = null) },
                 label = { Text(if (zh) item.labelZh else item.labelEn) },
                 alwaysShowLabel = true,
+                // 与底栏保持同一套选中态（secondaryContainer 指示器 + onSecondaryContainer 图标）
                 colors = NavigationRailItemDefaults.colors(
-                    selectedIconColor = MaterialTheme.colorScheme.primary,
-                    selectedTextColor = MaterialTheme.colorScheme.primary,
-                    indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                    selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    selectedTextColor = MaterialTheme.colorScheme.onSurface,
+                    indicatorColor = MaterialTheme.colorScheme.secondaryContainer,
                     unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 ),

@@ -9,18 +9,19 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,8 +47,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -69,6 +68,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.soreverse.mcp.core.EndpointInfo
@@ -100,6 +100,8 @@ internal fun CommandHubScreen(
     settings: SettingsStore,
     onNavigate: (MainTab, String?) -> Unit,
     onNavigateSettings: (SettingsDest) -> Unit,
+    /** 首页「最近」只展示最近几条；真正的继续/删除在任务页（那里有打开失败的处理）。 */
+    recentTasks: List<TaskRecord> = emptyList(),
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -175,20 +177,18 @@ internal fun CommandHubScreen(
     }
 
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        TopAppBar(
-            // 外层 MainActivity 的 Scaffold 已给过状态栏 padding，这里再叠一次会多出一截空白
-            windowInsets = WindowInsets(0, 0, 0, 0),
-            title = {
-                Text(
-                    if (zh) "塔菲逆核" else "Taffy",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+        // 顶栏统一走 ScreenHeader（TopAppBar 56dp + titleMedium）：原来是本文件自绘的一份，
+        // 和任务页/对话页各写一套，字号与副标题位置都对不齐。引擎状态压成一行副标题，
+        // 首屏不再被一张大卡占掉 110dp。
+        ScreenHeader(
+            title = if (zh) "塔菲逆核" else "Taffy",
+            subtitle = if (running) {
+                (if (zh) "MCP 运行中 · 127.0.0.1:" else "MCP running · 127.0.0.1:") + settings.port
+            } else {
+                if (zh) "MCP 未启动 · AI 客户端暂时连不上" else "MCP stopped"
             },
-            actions = {
-                // 设置是「全局目的地」而不是功能入口，放顶栏比塞进 8 格网格更符合直觉
+            trailing = {
+                // 设置是「全局目的地」而不是功能入口，放顶栏比塞进工具宫格更符合直觉
                 androidx.compose.material3.IconButton(onClick = { onNavigate(MainTab.Settings, null) }) {
                     Icon(
                         Icons.Filled.Settings,
@@ -197,12 +197,7 @@ internal fun CommandHubScreen(
                         modifier = Modifier.size(21.dp),
                     )
                 }
-                Spacer(Modifier.size(4.dp))
             },
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.background,
-                titleContentColor = MaterialTheme.colorScheme.onSurface,
-            ),
         )
 
         val m = LocalUiMetrics.current
@@ -214,6 +209,15 @@ internal fun CommandHubScreen(
         ) {
             Spacer(Modifier.height(4.dp))
 
+            // 首屏第一眼是「要做什么」，不是「引擎状态如何」：
+            // 原来分析/AI 两个入口在页面最底部，要滑过一张大卡 + 8 个宫格 + 服务卡才看得到。
+            HomeActions(
+                zh = zh,
+                onAnalyze = { onNavigate(MainTab.Tools, null) },
+                onChat = { onNavigate(MainTab.Chat, null) },
+            )
+
+            SectionTitle(if (zh) "引擎" else "Engine")
             EngineCard(
                 running = running,
                 loopbackUrl = loopbackUrl,
@@ -238,8 +242,18 @@ internal fun CommandHubScreen(
                 zh = zh,
             )
 
+            // 「最近」只在有记录时出现：空态不该占据首屏视线，任务页里有完整空态引导。
+            if (recentTasks.isNotEmpty()) {
+                SectionTitle(
+                    text = if (zh) "最近" else "Recent",
+                    action = if (zh) "全部任务" else "All tasks",
+                    onAction = { onNavigate(MainTab.Tasks, null) },
+                )
+                RecentStrip(tasks = recentTasks, zh = zh, onOpenTasks = { onNavigate(MainTab.Tasks, null) })
+            }
+
             SectionTitle(
-                text = if (zh) "工作台" else "Workbench",
+                text = if (zh) "工具" else "Tools",
                 action = if (zh) "全部工具" else "All tools",
                 onAction = { onNavigate(MainTab.Home, null) },
             )
@@ -247,12 +261,7 @@ internal fun CommandHubScreen(
 
             SectionTitle(if (zh) "服务" else "Services")
             ServiceCard(zh = zh, settings = settings, onNavigateSettings = onNavigateSettings)
-
             Spacer(Modifier.height(m.sectionGap))
-            ChatCta(zh = zh) { onNavigate(MainTab.Chat, null) }
-            Spacer(Modifier.height(8.dp))
-            AnalyzeCta(zh = zh) { onNavigate(MainTab.Tools, null) }
-            Spacer(Modifier.height(28.dp))
         }
     }
 }
@@ -467,20 +476,22 @@ private fun WorkbenchGrid(items: List<Satellite>, onNavigate: (MainTab, String?)
     val darkBg = cs.background.luminance() < 0.5f
     var colorIndex = 0
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items.chunked(2).forEach { row ->
+        // 4 列图标宫格：2 列大卡每个 tile 有 32dp 图标 + 两行说明，8 个入口要吃掉 300dp 以上，
+        // 首页一半的高度都给了入口列表。宫格化后同样是 8 个入口，高度降到约 2×76dp。
+        items.chunked(4).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { sat ->
                     val tint = pal.chart[colorIndex % pal.chart.size]
                     colorIndex++
-                    Row(
+                    Column(
                         Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(AppShape.md))
                             .background(cs.surfaceVariant)
                             .border(1.dp, cs.outlineVariant, RoundedCornerShape(AppShape.md))
                             .clickable { onNavigate(sat.tab, sat.toolCategory) }
-                            .padding(horizontal = 12.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .padding(vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
                             Modifier
@@ -496,28 +507,20 @@ private fun WorkbenchGrid(items: List<Satellite>, onNavigate: (MainTab, String?)
                                 modifier = Modifier.size(18.dp),
                             )
                         }
-                        Spacer(Modifier.size(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                sat.label,
-                                fontSize = AppText.bodyStrong,
-                                color = cs.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Spacer(Modifier.height(1.dp))
-                            Text(
-                                sat.desc,
-                                fontSize = AppText.label,
-                                lineHeight = 14.sp,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            sat.label,
+                            fontSize = AppText.label,
+                            color = cs.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
                     }
                 }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
+                // 补齐空格：最后一行不足 4 个时不能让剩下的 tile 被 weight 拉宽
+                repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -658,86 +661,6 @@ private fun ServiceCard(
 
 // ══════════════════════════ 主 CTA ══════════════════════════
 
-/** 整页唯一的大色块：进分析台。 */
-/** 首页直达 AI 对话。AI 是高频入口，但底部 tab 只有图标 + 两个字，首页给一张卡更好找。 */
-@Composable
-private fun ChatCta(zh: Boolean, onClick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    Card(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(AppShape.md)).clickable { onClick() },
-        shape = RoundedCornerShape(AppShape.md),
-        colors = CardDefaults.cardColors(containerColor = cs.surfaceContainerHigh),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = cs.primary, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.size(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (zh) "AI 对话" else "AI Chat",
-                    fontSize = AppText.bodyStrong,
-                    fontWeight = FontWeight.SemiBold,
-                    color = cs.onSurface,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    if (zh) "直接聊天 / 问逆向问题，不依赖 MCP 服务" else "Chat with your model, no MCP service needed",
-                    fontSize = AppText.label,
-                    color = cs.onSurfaceVariant,
-                )
-            }
-            Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = cs.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun AnalyzeCta(zh: Boolean, onClick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    Card(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(AppShape.md)).clickable { onClick() },
-        shape = RoundedCornerShape(AppShape.md),
-        colors = CardDefaults.cardColors(containerColor = cs.primaryContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-    ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Filled.Code, contentDescription = null, tint = cs.onPrimaryContainer, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.size(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    if (zh) "进入分析台" else "Open workbench",
-                    fontSize = AppText.bodyStrong,
-                    fontWeight = FontWeight.SemiBold,
-                    color = cs.onPrimaryContainer,
-                )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    if (zh) "选择 SO / APK 开始逆向" else "Pick an SO / APK to start",
-                    fontSize = AppText.label,
-                    color = cs.onPrimaryContainer.copy(alpha = 0.78f),
-                )
-            }
-            Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = cs.onPrimaryContainer,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-    }
-}
-
 // ══════════════════════════ 数据 ══════════════════════════
 
 private data class Satellite(
@@ -750,12 +673,14 @@ private data class Satellite(
 )
 
 /**
- * 六个入口，两列卡片。
+ * 工具入口。
  *
- * 上一版是 8 个 4 列小宫格（40dp 图标底 + 11sp 单词标签），问题有三个：
- * 一屏里 8 个入口权重完全相同，等于没有主次；标签只有一个词，点进去才知道是什么；
- * 40dp 图标 + 小字挤在 1/4 屏宽里，视觉上比正文还弱。
- * 「设置」也从这里拿掉了 —— 它是全局目的地，顶栏已经有入口。
+ * 版式来回过一次，结论要写清楚：**主次靠首屏分区解决，不能靠把每个入口做大**。
+ * 曾经从 4 列小宫格改成 2 列大卡（想让每个入口更有分量），代价是 8 个入口吃掉 300dp 以上，
+ * 首页一半高度都给了入口列表，「分析文件 / AI 对话」被挤到最底部。
+ * 现在主操作上移到首屏最上方做成两张操作卡，工具宫格退回 4 列（只留图标 + 一个词）——
+ * 密度优先，[Satellite.desc] 仍保留，作为图标的无障碍描述与后续工具页的说明来源。
+ * 「设置」不在这里：它是全局目的地，顶栏已经有入口。
  */
 private fun workbenchTiles(zh: Boolean): List<Satellite> = listOf(
     Satellite(
@@ -796,3 +721,151 @@ private fun workbenchTiles(zh: Boolean): List<Satellite> = listOf(
         MainTab.Home, null,
     ),
 )
+
+// ══════════════════════════ 首屏：主操作 / 最近 ══════════════════════════
+
+/**
+ * 首屏主操作：两张并排的操作卡。
+ *
+ * 一张页面只能有一个主色块 —— 分析是主任务，用 primaryContainer 软底；
+ * AI 对话是高频但次要的入口，用中性底 + tertiary 图标，避免两块强色互抢。
+ */
+@Composable
+private fun HomeActions(zh: Boolean, onAnalyze: () -> Unit, onChat: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ActionTile(
+            icon = Icons.Filled.FolderOpen,
+            title = if (zh) "分析文件" else "Analyze",
+            subtitle = if (zh) "APK / SO / DEX" else "APK / SO / DEX",
+            container = cs.primaryContainer,
+            content = cs.onPrimaryContainer,
+            accent = cs.onPrimaryContainer,
+            onClick = onAnalyze,
+            modifier = Modifier.weight(1f),
+        )
+        ActionTile(
+            icon = Icons.Filled.AutoAwesome,
+            title = if (zh) "AI 对话" else "AI chat",
+            subtitle = if (zh) "直接提问，不依赖服务" else "Chat, no service needed",
+            container = cs.surfaceVariant,
+            content = cs.onSurface,
+            accent = cs.tertiary,
+            onClick = onChat,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/** 操作卡：图标在上、两行文字在下，整卡点按。高度固定 92dp，两张卡并排时高度天然对齐。 */
+@Composable
+private fun ActionTile(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    container: Color,
+    content: Color,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier
+            .height(92.dp)
+            .clip(RoundedCornerShape(AppShape.md))
+            .background(container)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
+        Column(Modifier.fillMaxWidth()) {
+            Text(
+                title,
+                fontSize = AppText.bodyStrong,
+                fontWeight = FontWeight.SemiBold,
+                color = content,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                subtitle,
+                fontSize = AppText.label,
+                color = content.copy(alpha = 0.72f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * 「最近」横滑卡片：只做入口，点击进任务页。
+ *
+ * 不在首页直接「继续」：继续要重新打开主文件、重建共享工作区，失败时（文件被移走 / URI 授权过期）
+ * 需要给出可读原因和「重新选文件」入口 —— 那套交互在任务页里，首页照搬只会做出半截功能。
+ */
+@Composable
+private fun RecentStrip(tasks: List<TaskRecord>, zh: Boolean, onOpenTasks: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        tasks.forEach { task ->
+            val icon = when (task.kind) {
+                "apk" -> Icons.Filled.Inventory2
+                "so" -> Icons.Filled.Memory
+                else -> Icons.Filled.FolderOpen
+            }
+            Column(
+                Modifier
+                    .width(168.dp)
+                    .clip(RoundedCornerShape(AppShape.md))
+                    .background(cs.surfaceVariant)
+                    .border(1.dp, cs.outlineVariant, RoundedCornerShape(AppShape.md))
+                    .clickable { onOpenTasks() }
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.size(6.dp))
+                    Text(
+                        if (task.status == "active") (if (zh) "进行中" else "active") else (if (zh) "已完成" else "done"),
+                        fontSize = AppText.label,
+                        color = if (task.status == "active") cs.primary else cs.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    task.title.ifBlank { task.mainName },
+                    fontSize = AppText.body,
+                    fontWeight = FontWeight.Medium,
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    agoText(task.updatedAt, zh),
+                    fontSize = AppText.label,
+                    color = cs.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+/** 相对时间：首页只需要「刚刚 / N 分钟前 / N 小时前 / N 天前」。 */
+private fun agoText(ms: Long, zh: Boolean): String {
+    if (ms <= 0L) return ""
+    val minutes = ((System.currentTimeMillis() - ms).coerceAtLeast(0L)) / 60_000L
+    return when {
+        minutes < 1L -> if (zh) "刚刚" else "now"
+        minutes < 60L -> if (zh) "$minutes 分钟前" else "${minutes}m ago"
+        minutes < 60L * 24 -> if (zh) "${minutes / 60} 小时前" else "${minutes / 60}h ago"
+        else -> if (zh) "${minutes / (60 * 24)} 天前" else "${minutes / (60 * 24)}d ago"
+    }
+}

@@ -70,37 +70,24 @@ internal fun TasksPage(
     val done = state.tasks.filter { it.status != "active" }
     var pendingClear by remember { mutableStateOf<TaskRecord?>(null) }
 
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        item {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 2.dp, end = 2.dp, bottom = 2.dp),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        if (zh) "任务" else "Tasks",
-                        fontSize = AppText.display,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Text(
-                        if (zh) "围绕同一个文件的分析记录，随时接着做"
-                        else "Analysis records that you can resume anytime",
-                        fontSize = AppText.label,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 1.dp),
-                    )
-                }
+    // 顶栏统一走 ScreenHeader（56dp TopAppBar + titleMedium）：原来是页面内的 22sp 大标题，
+    // 和首页/对话页/设置页的字号档位都不一致，而且滚动时会被一起卷走、不吸顶。
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader(
+            title = if (zh) "任务" else "Tasks",
+            subtitle = if (zh) "围绕同一个文件的分析记录，随时接着做" else "Analysis records you can resume anytime",
+            trailing = {
                 CountPill(
                     text = if (zh) "进行中 ${active.size} · 历史 ${done.size}"
                     else "${active.size} active · ${done.size} history",
                 )
-            }
-        }
+            },
+        )
+        LazyColumn(
+            Modifier.fillMaxWidth().weight(1f),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
         if (active.isEmpty() && done.isEmpty()) {
             item { EmptyTasks(zh, onGoAnalyze) }
         }
@@ -125,6 +112,7 @@ internal fun TasksPage(
                     onGoAnalyze = onGoAnalyze,
                 )
             }
+        }
         }
     }
 

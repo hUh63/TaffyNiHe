@@ -3413,8 +3413,8 @@ private fun FunctionsView(
 // 「发起新搜索」弹出搜索窗体（搜索内容 + 搜索类型 + 搜索方式 + 区分大小写 / 正则表达式）。
 
 /** Exbin `SearchTabFragment.SEARCH_TYPES`。 */
-private val exbinSearchTypesZh = listOf("代码", "符号名", "立即数", "类名", "引用字符串", "引用常量", "引用全局变量", "引用函数")
-private val exbinSearchTypesEn = listOf("Code", "Symbol", "Immediate", "Class", "String ref", "Const ref", "Global var", "Function ref")
+private val exbinSearchTypesZh = listOf("代码", "符号名", "立即数", "类名", "引用字符串", "引用常量", "引用全局变量", "引用函数", "全部")
+private val exbinSearchTypesEn = listOf("Code", "Symbol", "Immediate", "Class", "String ref", "Const ref", "Global var", "Function ref", "Everything")
 
 /** Exbin `SearchTabFragment.SEARCH_METHODS`（每种搜索类型对应的搜索方式）。 */
 private val exbinSearchMethodsZh = listOf(
@@ -3426,6 +3426,7 @@ private val exbinSearchMethodsZh = listOf(
     listOf("常量值", "常量地址"),                               // 5 引用常量
     listOf("变量地址", "变量名"),                               // 6 引用全局变量
     listOf("函数地址", "函数名", "函数参数", "函数返回类型"),     // 7 引用函数
+    listOf("名称或内容"),                                      // 8 全部
 )
 private val exbinSearchMethodsEn = listOf(
     listOf("Address", "Instruction"),
@@ -3436,6 +3437,7 @@ private val exbinSearchMethodsEn = listOf(
     listOf("Const value", "Const address"),
     listOf("Var address", "Var name"),
     listOf("Fn address", "Fn name", "Fn params", "Fn return"),
+    listOf("Name or content"),
 )
 
 /**
@@ -3455,6 +3457,7 @@ private fun exbinSearchSource(typeIdx: Int, methodIdx: Int): Pair<String, String
     4 -> if (methodIdx == 0) "strings" to "addr" else "strings" to "content"
     5 -> if (methodIdx == 1) "data" to "addr" else "data" to "auto"  // 引用常量（常量地址 / 常量值）
     6 -> if (methodIdx == 0) "symbols" to "addr" else "symbols" to "name"
+    // 8 = 全部：由 runSearch 里的并行分支处理（这里返回 null 只是兜底）
     else -> null
 }
 
@@ -3684,6 +3687,48 @@ private fun SearchView(
         // 立即数：搜索数值（rizin /v）
         if (typeIdx == 2) {
             runRzSearch("/v $q", if (zh) "立即数" else "immediate", q)
+            return
+        }
+        // 「全部」：一次搜函数名 / 符号名 / 字符串内容，结果按来源打标。
+        // 场景是「不确定东西在哪」——原来必须先选对类型，选错就 0 结果。
+        if (typeIdx == 8) {
+            if (busy) return
+            busy = true
+            header = if (zh) "搜索中…" else "searching…"
+            scope.safeLaunch {
+                val merged = withContext(Dispatchers.IO) {
+                    runCatchingCancellable {
+                        val acc = ArrayList<AnalysisRow>()
+                        for ((view, field) in listOf(
+                            "functions" to "name",
+                            "symbols" to "name",
+                            "strings" to "content",
+                        )) {
+                            val json = rawListCall(context, ws, view, "", 3000)
+                            val base = rowsOf(json?.toString(), view)
+                            val sel = exbinFilterRows(base, q, caseSensitive, useRegex, field, tools.sigCache)
+                            val label = when (view) {
+                                "functions" -> if (zh) "函数" else "fn"
+                                "symbols" -> if (zh) "符号" else "sym"
+                                else -> if (zh) "字符串" else "str"
+                            }
+                            sel.take(300).forEach { r ->
+                                acc.add(
+                                    r.copy(
+                                        key = "$view|${r.key}",
+                                        meta = label + (if (r.meta.isBlank()) "" else " · " + r.meta),
+                                    )
+                                )
+                            }
+                        }
+                        acc
+                    }.getOrDefault(emptyList())
+                }
+                rows = merged
+                header = if (zh) "搜索结果 (\"$q\") — ${merged.size} 个" else "search results (\"$q\") — ${merged.size}"
+                if (merged.isEmpty()) notice = if (zh) "没有匹配结果" else "no matches"
+                busy = false
+            }
             return
         }
         val src = exbinSearchSource(typeIdx, methodIdx)

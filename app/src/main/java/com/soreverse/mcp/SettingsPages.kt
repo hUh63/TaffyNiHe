@@ -250,7 +250,7 @@ internal fun SettingsRootPage(
         item("status") { SettingsStatusCard(settings, t) }
 
         item("service") {
-            SettingsSection(if (t.zh) "服务与连接" else "Service & connections") {
+            SettingsSection(if (t.zh) "服务与连接" else "Service & connections", collapsible = true) {
                 PreferenceSurface(first = true, last = false) {
                     CategoryEntry(t, SettingsDest.ServiceConfig, if (t.zh) "端口、绑定地址、访问令牌与工具开关" else "Port, bind host, token, tool switches", ":${settings.port}", onDest)
                 }
@@ -270,7 +270,7 @@ internal fun SettingsRootPage(
         }
 
         item("reverse") {
-            SettingsSection(if (t.zh) "逆向分析" else "Reverse engineering") {
+            SettingsSection(if (t.zh) "逆向分析" else "Reverse engineering", collapsible = true) {
                 // 原来这里是 6 个箭头（Rizin / eDBG / 抓包 / 沙箱 / 工作流 / Blutter），点进去还要再点一次。
                 // 现在 6 项在同一个页面的 6 个 pane 里直接切，根页只留一个入口。
                 PreferenceSurface(first = true, last = true) {
@@ -280,7 +280,7 @@ internal fun SettingsRootPage(
         }
 
         item("editing") {
-            SettingsSection(if (t.zh) "编辑与产物" else "Editing & artifacts") {
+            SettingsSection(if (t.zh) "编辑与产物" else "Editing & artifacts", collapsible = true) {
                 PreferenceSurface(first = true, last = false) {
                     CategoryEntry(t, SettingsDest.ApkEdit, if (t.zh) "包名、权限、组件与调试位" else "Package, permissions, components", null, onDest)
                 }
@@ -306,7 +306,7 @@ internal fun SettingsRootPage(
         }
 
         item("devenv") {
-            SettingsSection(if (t.zh) "开发环境" else "Dev environment") {
+            SettingsSection(if (t.zh) "开发环境" else "Dev environment", collapsible = true) {
                 PreferenceSurface(first = true, last = true) {
                     SettingsCategoryRow(
                         icon = settingsIcon(SettingsDest.Linux),
@@ -320,7 +320,7 @@ internal fun SettingsRootPage(
         }
 
         item("app") {
-            SettingsSection(if (t.zh) "权限与应用" else "Permissions & app") {
+            SettingsSection(if (t.zh) "权限与应用" else "Permissions & app", collapsible = true) {
                 PreferenceSurface(first = true, last = false) {
                     CategoryEntry(t, SettingsDest.Permissions, if (t.zh) "存储、Shizuku、Root 能力状态" else "Storage, Shizuku, root status", null, onDest)
                 }
@@ -345,7 +345,7 @@ internal fun SettingsRootPage(
         // 原来是「诊断与关于」一张 8 行卡：排障时要往下扫过 4 条法务/致谢条目，
         // 找东西全靠眼力。拆成两张卡——「诊断」是日常会用到的，「关于」是低频只读。
         item("diagnostics") {
-            SettingsSection(if (t.zh) "诊断" else "Diagnostics") {
+            SettingsSection(if (t.zh) "诊断" else "Diagnostics", collapsible = true) {
                 PreferenceSurface(first = true, last = false) {
                     CategoryEntry(t, SettingsDest.Surface, if (t.zh) "端口/绑定/鉴权/隧道的只读汇总" else "Read-only view of ports, bind, auth, tunnel", null, onDest)
                 }
@@ -365,7 +365,7 @@ internal fun SettingsRootPage(
         }
 
         item("about") {
-            SettingsSection(if (t.zh) "关于" else "About") {
+            SettingsSection(if (t.zh) "关于" else "About", collapsible = true) {
                 PreferenceSurface(first = true, last = false) {
                     CategoryEntry(t, SettingsDest.Help, if (t.zh) "工具说明与常见问题" else "Tool docs and FAQ", null, onDest)
                 }

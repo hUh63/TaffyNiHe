@@ -761,6 +761,8 @@ internal fun SoReverseApp(
                                 MainTab.Tasks -> TasksPage(
                                     t = t,
                                     state = workspaceState,
+                                    // 任务已并入首页：顶栏给返回，底栏停在「首页」
+                                    onBack = { tab = MainTab.Home },
                                     resumingTaskId = resumingTaskId,
                                     onGoAnalyze = { tab = MainTab.Tools },
                                     onContinueTask = { taskId ->
@@ -981,7 +983,6 @@ private val sideNavItems = listOf(
     SideNavItem(MainTab.Home, "首页", "Home", Icons.Filled.Home),
     SideNavItem(MainTab.Chat, "AI", "AI", Icons.Filled.AutoAwesome),
     SideNavItem(MainTab.Tools, "分析", "Analyze", Icons.Filled.Science),
-    SideNavItem(MainTab.Tasks, "任务", "Tasks", Icons.Filled.Folder),
     SideNavItem(MainTab.Editor, "编辑器", "Editor", Icons.Filled.Code),
     SideNavItem(MainTab.Settings, "设置", "Settings", Icons.Filled.Settings),
 )
@@ -994,8 +995,10 @@ private fun AppSideNavRail(current: MainTab, zh: Boolean, onSelect: (MainTab) ->
     ) {
         Spacer(Modifier.height(8.dp))
         sideNavItems.forEach { item ->
+            // 与底栏同一套归属：任务页高亮首页
+            val sel = current == item.tab || (item.tab == MainTab.Home && current == MainTab.Tasks)
             NavigationRailItem(
-                selected = current == item.tab,
+                selected = sel,
                 onClick = { onSelect(item.tab) },
                 icon = { Icon(item.icon, contentDescription = null) },
                 label = { Text(if (zh) item.labelZh else item.labelEn) },

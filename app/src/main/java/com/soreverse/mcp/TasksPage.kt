@@ -64,6 +64,8 @@ internal fun TasksPage(
     resumingTaskId: String? = null,
     onContinueTask: (String) -> Unit,
     onGoAnalyze: () -> Unit = {},
+    /** 任务已并入首页：从首页进来时顶栏给返回；为空则不显示（保留独立使用的可能）。 */
+    onBack: (() -> Unit)? = null,
 ) {
     val zh = t.zh
     val active = state.tasks.filter { it.status == "active" }
@@ -76,6 +78,8 @@ internal fun TasksPage(
         ScreenHeader(
             title = if (zh) "任务" else "Tasks",
             subtitle = if (zh) "围绕同一个文件的分析记录，随时接着做" else "Analysis records you can resume anytime",
+            showBack = onBack != null,
+            onBack = onBack,
             trailing = {
                 CountPill(
                     text = if (zh) "进行中 ${active.size} · 历史 ${done.size}"

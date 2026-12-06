@@ -248,11 +248,14 @@ internal fun accentPaletteOf(accent: Color, dark: Boolean, name: String = ""): A
     val tintedLow = if (dark) tone(h, 0.10f, 0.082f) else tone(h, 0.16f, 0.984f)
     val tintedBase = if (dark) tone(h, 0.10f, 0.104f) else tone(h, 0f, 1f)
     // 亮度与原灰阶持平（浅 0.80 / 深 0.335），只把色相掺进来；对比度不变，观感统一
-    val outline = if (dark) tone(h, 0.12f, 0.335f) else tone(h, 0.13f, 0.800f)
+    // 1dp 描边是这套界面的骨架（卡片/输入框/分割线全靠它分界），所以它对容器的对比度必须
+    // 够看清：深色下 outlineVariant 对背景从 1.55~1.70 提到 2.00~2.29，outline 对
+    // surfaceVariant 从 1.90 提到 2.42；浅色下同步加深一档。
+    val outline = if (dark) tone(h, 0.12f, 0.400f) else tone(h, 0.13f, 0.735f)
     // 描边要压在 surfaceVariant 上还看得见（chip 底是最暗的浅色表面，l=0.945 / 深色 0.155）：
     // 原来的 0.910 / 0.200 只有 1.08 / 1.16:1，1dp 分割线在 chip 里等于没有。
     // 现在留 1.18:1 的余量 —— Compose 的 Color 内部是半精度浮点，卡在 1.15 附近测不准。
-    val outlineVariant = if (dark) tone(h, 0.10f, 0.216f) else tone(h, 0.12f, 0.870f)
+    val outlineVariant = if (dark) tone(h, 0.10f, 0.285f) else tone(h, 0.12f, 0.845f)
 
     val chart = listOf(
         accent,
@@ -426,8 +429,9 @@ internal fun appLightColors(accent: Color, highContrast: Boolean, accentName: St
         surfaceContainer = p.tintedBase,
         surfaceContainerHigh = p.tintedSurfaceHigh,
         surfaceContainerHighest = p.tintedSurface,
-        outline = if (highContrast) Color(0xFF3F4650) else p.outline,
-        outlineVariant = p.outlineVariant,
+        outline = if (highContrast) Color(0xFF5A6472) else p.outline,
+        // 高对比度下描边要跟着变强：原来这里直接抄普通值，开关等于只改了文字色
+        outlineVariant = if (highContrast) Color(0xFF4A525E) else p.outlineVariant,
         inverseSurface = Color(0xFF1E232B),
         inverseOnSurface = Color(0xFFF2F4F7),
         inversePrimary = accentPaletteOf(accent, dark = true, name = accentName).accent,
@@ -473,8 +477,8 @@ internal fun appDarkColors(accent: Color, pureBlack: Boolean, highContrast: Bool
         surfaceContainer = p.tintedBase,
         surfaceContainerHigh = p.tintedSurfaceHigh,
         surfaceContainerHighest = p.tintedSurface,
-        outline = if (highContrast) Color(0xFFA3ACBA) else p.outline,
-        outlineVariant = p.outlineVariant,
+        outline = if (highContrast) Color(0xFF6E7784) else p.outline,
+        outlineVariant = if (highContrast) Color(0xFF9AA3B0) else p.outlineVariant,
         inverseSurface = Color(0xFFE7EAF0),
         inverseOnSurface = Color(0xFF0B0D11),
         inversePrimary = accentPaletteOf(accent, dark = false, name = accentName).accent,

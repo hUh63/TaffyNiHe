@@ -23,6 +23,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -35,6 +37,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -169,19 +175,43 @@ internal fun SettingsScaffold(
 
 /** 组标题（primary 小标题，压在卡片外面）+ 组内各行。 */
 @Composable
-internal fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsSection(
+    title: String,
+    /** 根页这种「一屏装下 30+ 条目」的页面才开折叠；子页默认全展开，不隐藏内容。 */
+    collapsible: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    // 默认展开：折叠是「用户主动收起来」的能力，不是隐藏信息的手段。
+    // 状态按分组标题存，滚动回收后仍然保持。
+    var expanded by rememberSaveable(title) { mutableStateOf(true) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(
-            title,
-            modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp),
-            // 分组标题用次要文字色 + 字距：用主色写小节标题，一页里出现六七次就变成调色板，
-            // 而且会和「右侧状态值是主色」抢注意力。Exbin 的分组标题一律中性色。
-            fontSize = AppText.label,
-            fontWeight = FontWeight.Medium,
-            letterSpacing = 0.8.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        content()
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .then(if (collapsible) Modifier.clickable { expanded = !expanded } else Modifier)
+                .padding(start = 4.dp, top = 6.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                title,
+                modifier = Modifier.weight(1f),
+                // 分组标题用次要文字色 + 字距：用主色写小节标题，一页里出现六七次就变成调色板，
+                // 而且会和「右侧状态值是主色」抢注意力。Exbin 的分组标题一律中性色。
+                fontSize = AppText.label,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.8.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (collapsible) {
+                Icon(
+                    if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+                    contentDescription = if (expanded) "收起" else "展开",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+        if (expanded) content()
     }
 }
 

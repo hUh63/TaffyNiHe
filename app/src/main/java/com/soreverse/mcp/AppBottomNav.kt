@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Code
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Settings
@@ -28,11 +27,13 @@ import androidx.compose.ui.unit.dp
 
 private data class NavItem(val tab: MainTab, val labelZh: String, val labelEn: String, val icon: ImageVector)
 
+// 5 个一级目的地（M3 建议上限 5）：「任务」不再是独立 tab —— 它是首页「最近」列表的展开，
+// 从首页进入、用顶栏返回，底栏停留在「首页」。原先把任务当成第 6 个 tab，
+// 既不满足 M3 的 3~5 限制，也让「首页/任务」两个 tab 的信息高度重叠。
 private val navItems = listOf(
     NavItem(MainTab.Home, "首页", "Home", Icons.Filled.Home),
     NavItem(MainTab.Chat, "AI", "AI", Icons.Filled.AutoAwesome),
     NavItem(MainTab.Tools, "分析", "Analyze", Icons.Filled.Science),
-    NavItem(MainTab.Tasks, "任务", "Tasks", Icons.Filled.Folder),
     NavItem(MainTab.Editor, "编辑器", "Editor", Icons.Filled.Code),
     NavItem(MainTab.Settings, "设置", "Settings", Icons.Filled.Settings),
 )
@@ -62,15 +63,17 @@ internal fun AppBottomNav(current: MainTab, zh: Boolean, onSelect: (MainTab) -> 
             windowInsets = WindowInsets(0, 0, 0, 0),
         ) {
             navItems.forEach { item ->
+                // 任务页并入首页：进任务页时高亮「首页」，避免出现「底栏没有任何一项选中」的空档
+                val sel = current == item.tab || (item.tab == MainTab.Home && current == MainTab.Tasks)
                 NavigationBarItem(
-                    selected = current == item.tab,
+                    selected = sel,
                     onClick = { onSelect(item.tab) },
                     icon = { Icon(item.icon, contentDescription = null, modifier = Modifier.size(22.dp)) },
                     label = {
                         Text(
                             if (zh) item.labelZh else item.labelEn,
                             fontSize = AppText.label,
-                            fontWeight = if (current == item.tab) FontWeight.Medium else FontWeight.Normal,
+                            fontWeight = if (sel) FontWeight.Medium else FontWeight.Normal,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )

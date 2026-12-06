@@ -100,8 +100,11 @@ internal fun CommandHubScreen(
     settings: SettingsStore,
     onNavigate: (MainTab, String?) -> Unit,
     onNavigateSettings: (SettingsDest) -> Unit,
-    /** 首页「最近」只展示最近几条；真正的继续/删除在任务页（那里有打开失败的处理）。 */
+    /** 首页「最近」只展示最近几条；点一下直接从任务恢复（失败会弹窗说清楚），删除仍在任务页。 */
     recentTasks: List<TaskRecord> = emptyList(),
+    /** 正在恢复的任务 id：卡片显示「打开中」并禁用点击，避免连点排队打开多个工作区。 */
+    resumingTaskId: String? = null,
+    onContinueTask: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -249,7 +252,12 @@ internal fun CommandHubScreen(
                     action = if (zh) "全部任务" else "All tasks",
                     onAction = { onNavigate(MainTab.Tasks, null) },
                 )
-                RecentStrip(tasks = recentTasks, zh = zh, onOpenTasks = { onNavigate(MainTab.Tasks, null) })
+                RecentStrip(
+                    tasks = recentTasks,
+                    zh = zh,
+                    busyTaskId = resumingTaskId,
+                    onContinue = onContinueTask,
+                )
             }
 
             SectionTitle(
@@ -807,7 +815,12 @@ private fun ActionTile(
  * 需要给出可读原因和「重新选文件」入口 —— 那套交互在任务页里，首页照搬只会做出半截功能。
  */
 @Composable
-private fun RecentStrip(tasks: List<TaskRecord>, zh: Boolean, onOpenTasks: () -> Unit) {
+private fun RecentStrip(
+    tasks: List<TaskRecord>,
+    zh: Boolean,
+    busyTaskId: String?,
+    onContinue: (String) -> Unit,
+) {
     val cs = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -825,16 +838,17 @@ private fun RecentStrip(tasks: List<TaskRecord>, zh: Boolean, onOpenTasks: () ->
                     .clip(RoundedCornerShape(AppShape.md))
                     .background(cs.surfaceVariant)
                     .border(1.dp, cs.outlineVariant, RoundedCornerShape(AppShape.md))
-                    .clickable { onOpenTasks() }
+                    .clickable(enabled = busyTaskId == null) { onContinue(task.id) }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(icon, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.size(6.dp))
                     Text(
-                        if (task.status == "active") (if (zh) "进行中" else "active") else (if (zh) "已完成" else "done"),
+                        if (busyTaskId == task.id) (if (zh) "打开中…" else "opening…")
+                        else if (task.status == "active") (if (zh) "进行中" else "active") else (if (zh) "已完成" else "done"),
                         fontSize = AppText.label,
-                        color = if (task.status == "active") cs.primary else cs.onSurfaceVariant,
+                        color = if (busyTaskId == task.id) cs.primary else if (task.status == "active") cs.primary else cs.onSurfaceVariant,
                     )
                 }
                 Spacer(Modifier.height(6.dp))

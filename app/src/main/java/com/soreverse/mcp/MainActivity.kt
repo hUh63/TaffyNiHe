@@ -662,6 +662,18 @@ internal fun SoReverseApp(
                             },
                         ) {
                         val animMs = if (reduceMotion) 0 else 180
+                        // 「继续任务」两处共用：任务页的列表行、首页「最近」卡片。
+                        // 继续 = 重新打开任务主文件并重建共享工作区；失败（文件没了 / URI 授权过期）用弹窗说清楚。
+                        val continueTask: (String) -> Unit = { taskId ->
+                            if (resumingTaskId == null) {
+                                resumingTaskId = taskId
+                                appScope.launch {
+                                    val failure = resumeTaskWorkspace(context, workspaceState, taskId, t.zh)
+                                    resumingTaskId = null
+                                    if (failure == null) tab = MainTab.Tools else taskResumeError = failure
+                                }
+                            }
+                        }
                         // 编辑器独立页：常驻挂载以保活（切走时移出可视区——不销毁、不接收触摸）
                         val editorActive = tab == MainTab.Editor
                         if (editorActive) editorMounted = true
@@ -715,10 +727,12 @@ internal fun SoReverseApp(
                                         settingsDest = dest
                                         tab = MainTab.Settings
                                     },
-                                    // 首页「最近」：只取最近更新的 6 条，真正的继续/删除在任务页
+                                    // 首页「最近」：只取最近更新的 6 条，点一下直接继续（删除仍在任务页）
                                     recentTasks = workspaceState.tasks
                                         .sortedByDescending { it.updatedAt }
                                         .take(6),
+                                    resumingTaskId = resumingTaskId,
+                                    onContinueTask = continueTask,
                                 )
                                 MainTab.Chat -> {
                                     ChatPage(
@@ -775,16 +789,7 @@ internal fun SoReverseApp(
                                     onBack = { tab = tasksOrigin },
                                     resumingTaskId = resumingTaskId,
                                     onGoAnalyze = { tab = MainTab.Tools },
-                                    onContinueTask = { taskId ->
-                                        // 继续 = 重新打开任务主文件并重建共享工作区，再切回分析页；
-                                        // 失败（文件没了 / URI 授权过期）就用弹窗说清楚，不再“点了没反应”。
-                                        resumingTaskId = taskId
-                                        appScope.launch {
-                                            val failure = resumeTaskWorkspace(context, workspaceState, taskId, t.zh)
-                                            resumingTaskId = null
-                                            if (failure == null) tab = MainTab.Tools else taskResumeError = failure
-                                        }
-                                    },
+                                    onContinueTask = continueTask,
                                 )
                                 MainTab.Editor -> Box(Modifier.fillMaxSize())
                                 MainTab.Settings -> SettingsHub(

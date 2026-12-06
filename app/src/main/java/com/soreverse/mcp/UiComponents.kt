@@ -490,6 +490,8 @@ internal fun EmptyState(
     primaryLabel: String? = null,
     onPrimary: (() -> Unit)? = null,
     modifier: Modifier = Modifier.fillMaxWidth(),
+    /** 额外内容（如 AI 对话的建议卡片）：跟在说明文字之后、主操作之前。 */
+    content: (@Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit)? = null,
 ) {
     // 默认只占满宽度（列表内联用）；整屏空态由调用方传 Modifier.fillMaxSize()。
     // 不在这里写死 fillMaxSize：放进 LazyColumn item 时高度是无界的。
@@ -514,6 +516,7 @@ internal fun EmptyState(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
+        if (content != null) content()
         if (primaryLabel != null && onPrimary != null) {
             Button(onClick = onPrimary) { Text(primaryLabel) }
         }

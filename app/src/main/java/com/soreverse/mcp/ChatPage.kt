@@ -19,6 +19,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Delete
@@ -345,20 +349,12 @@ internal fun ChatPage(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
         if (messages.isEmpty()) {
-            Column(
-                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+            EmptyState(
+                title = if (zh) "有什么可以帮你的？" else "How can I help?",
+                hint = if (zh) "用的是「设置 → AI 深度分析」里配置的端点与模型；这里的对话不依赖 MCP 服务，也不会自动清理。"
+                else "Uses the endpoint and model from Settings → AI. Chat here does not require the MCP service.",
+                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
             ) {
-                Text(
-                    if (zh) "有什么可以帮你的？" else "How can I help?",
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Text(
-                    if (zh) "用的是「设置 → AI 深度分析」里配置的端点与模型；这里的对话不依赖 MCP 服务，也不会自动清理。"
-                    else "Uses the endpoint and model from Settings → AI. Chat here does not require the MCP service.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 chatSuggestions(zh).forEach { s ->
                     // 建议卡片原来只有样子没有点击（点了没反应）：点一下直接发出这句问题。
                     Surface(
@@ -433,6 +429,11 @@ internal fun ChatPage(
         }
     }
 
+    // 会话行的「更多」菜单 / 重命名对话框
+    var sessionMenu by remember { mutableStateOf<Long?>(null) }
+    var renaming by remember { mutableStateOf<AiChatSession?>(null) }
+    var renameText by remember { mutableStateOf("") }
+
     if (showHistory) {
         AlertDialog(
             onDismissRequest = { showHistory = false },
@@ -451,7 +452,7 @@ internal fun ChatPage(
                             ) {
                                 Column(Modifier.weight(1f).padding(end = 6.dp)) {
                                     Text(
-                                        s.title,
+                                        (if (s.pinned) "📌 " else "") + s.title,
                                         style = MaterialTheme.typography.bodyMedium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -462,13 +463,51 @@ internal fun ChatPage(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
-                                IconButton({ runCatching { AiChatStore.delete(context, s.id) }; sessions = sessions.filterNot { it.id == s.id } }) {
-                                    Icon(
-                                        Icons.Default.Delete,
-                                        if (zh) "删除" else "Delete",
-                                        modifier = Modifier.size(18.dp),
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                Box {
+                                    IconButton({ sessionMenu = s.id }) {
+                                        Icon(
+                                            Icons.Default.MoreVert,
+                                            if (zh) "更多" else "More",
+                                            modifier = Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                    DropdownMenu(expanded = sessionMenu == s.id, onDismissRequest = { sessionMenu = null }) {
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    when {
+                                                        s.pinned -> if (zh) "取消置顶" else "Unpin"
+                                                        else -> if (zh) "置顶" else "Pin"
+                                                    },
+                                                )
+                                            },
+                                            onClick = {
+                                                sessionMenu = null
+                                                val target = !s.pinned
+                                                scope.safeLaunch(Dispatchers.IO) {
+                                                    runCatching { AiChatStore.setPinned(context, s.id, target) }
+                                                    sessions = runCatching { AiChatStore.list(context) }.getOrDefault(sessions)
+                                                }
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(if (zh) "重命名" else "Rename") },
+                                            onClick = {
+                                                sessionMenu = null
+                                                renameText = s.title
+                                                renaming = s
+                                            },
+                                        )
+                                        DropdownMenuItem(
+                                            text = { Text(if (zh) "删除" else "Delete", color = MaterialTheme.colorScheme.error) },
+                                            onClick = {
+                                                sessionMenu = null
+                                                runCatching { AiChatStore.delete(context, s.id) }
+                                                sessions = sessions.filterNot { it.id == s.id }
+                                            },
+                                        )
+                                    }
                                 }
                             }
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -508,6 +547,49 @@ internal fun ChatPage(
             },
         )
     }
+
+    renaming?.let { s ->
+        RenameSessionDialog(
+            session = s,
+            zh = zh,
+            onDismiss = { renaming = null },
+            onSave = { clean ->
+                runCatching { AiChatStore.rename(context, s.id, clean) }
+                sessions = sessions.map { if (it.id == s.id) it.copy(title = clean) else it }
+            },
+        )
+    }
+}
+
+/** 重命名对话：只有非空标题才写盘（空白视为取消）。 */
+@Composable
+private fun RenameSessionDialog(
+    session: AiChatSession,
+    zh: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (String) -> Unit,
+) {
+    var text by remember(session.id) { mutableStateOf(session.title) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (zh) "重命名对话" else "Rename chat") },
+        text = {
+            OutlinedTextField(
+                value = text,
+                onValueChange = { text = it.take(80) },
+                singleLine = true,
+                label = { Text(if (zh) "标题" else "Title") },
+            )
+        },
+        confirmButton = {
+            TextButton({
+                val clean = text.trim()
+                if (clean.isNotEmpty()) onSave(clean)
+                onDismiss()
+            }) { Text(if (zh) "保存" else "Save") }
+        },
+        dismissButton = { TextButton(onDismiss) { Text(if (zh) "取消" else "Cancel") } },
+    )
 }
 
 /** 聊天用的 system prompt：用户在设置里写了就用用户的，没写给一段克制的默认值。 */

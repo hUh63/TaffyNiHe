@@ -211,22 +211,23 @@ private fun SectionLabel(text: String, count: Int) {
 
 @Composable
 private fun EmptyTasks(zh: Boolean, onGoAnalyze: () -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().padding(top = 64.dp, start = 20.dp, end = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text("📭", style = MaterialTheme.typography.displaySmall)
-        Text(if (zh) "还没有任务" else "No tasks yet", style = MaterialTheme.typography.titleMedium)
-        Text(
-            if (zh) "在分析页选择一个 APK / SO 就会自动生成任务记录，之后可以随时回到这里继续。"
-            else "Pick an APK / SO in the analysis page to create a task record; come back here anytime to continue.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.size(4.dp))
-        PrimaryActionButton(if (zh) "去分析页选文件" else "Pick a file", onClick = onGoAnalyze)
+    // 统一空态（图形 + 标题 + 说明 + 主操作）：原来是手绘的 📭 emoji 版，和其他页不一致。
+    EmptyState(
+        title = if (zh) "还没有任务" else "No tasks yet",
+        hint = if (zh) "在分析页选择一个 APK / SO 就会自动生成任务记录，之后可以随时回到这里继续。"
+        else "Pick an APK / SO in the analysis page to create a task record; come back here anytime to continue.",
+        primaryLabel = if (zh) "去分析页选文件" else "Pick a file",
+        onPrimary = onGoAnalyze,
+        modifier = Modifier.fillMaxWidth().padding(top = 56.dp),
+    )
+}
+
+/** 分析页视图 key → 展示名（复用侧栏导航的短标签；查不到就原样显示）。 */
+private fun lastViewLabel(view: String, zh: Boolean): String {
+    val item = analysisNavItems.firstOrNull { it.key == view }
+    return when {
+        item != null -> if (zh) item.short else item.en
+        else -> view
     }
 }
 
@@ -318,6 +319,10 @@ private fun TaskCard(
                 MetaChip(info.size)
                 MetaChip(info.stateText)
                 MetaChip(if (zh) "更新 ${formatTaskTime(task.updatedAt)}" else "upd ${formatTaskTime(task.updatedAt)}")
+                // 「继续」会回到这个视图，提前告诉用户上次停在哪
+                if (task.lastView.isNotBlank()) {
+                    MetaChip((if (zh) "上次 " else "at ") + lastViewLabel(task.lastView, zh))
+                }
             }
             info.hint?.let {
                 Box(Modifier.padding(top = 8.dp)) {

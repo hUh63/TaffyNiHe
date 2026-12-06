@@ -28,6 +28,8 @@ internal data class AiChatSession(
     val title: String,
     val updatedAt: Long,
     val messages: List<AiChatMsg>,
+    /** 置顶：列表里排在最前（不受 updatedAt 影响）。 */
+    val pinned: Boolean = false,
 )
 
 internal object AiChatStore {
@@ -50,7 +52,7 @@ internal object AiChatStore {
                 if (f.length() > MAX_SESSION_BYTES) return@runCatching null
                 parse(JSONObject(f.readText()))
             }.getOrNull()
-        }.sortedByDescending { it.updatedAt }
+        }.sortedWith(compareByDescending<AiChatSession> { it.pinned }.thenByDescending { it.updatedAt })
     }
 
     fun load(context: Context, id: Long): AiChatSession? = runCatching {
@@ -64,6 +66,7 @@ internal object AiChatStore {
             .put("id", session.id)
             .put("title", session.title)
             .put("updatedAt", session.updatedAt)
+            .put("pinned", session.pinned)
             .put("messages", JSONArray().apply {
                 session.messages.forEach { m ->
                     put(
@@ -92,6 +95,20 @@ internal object AiChatStore {
         val line = text.lineSequence().map { it.trim() }.firstOrNull { it.isNotBlank() } ?: ""
         val cleaned = line.replace(Regex("\\s+"), " ")
         return if (cleaned.length <= 24) cleaned.ifBlank { "新对话" } else cleaned.take(24) + "…"
+    }
+
+    /** 重命名会话；空白标题视为无效（保留原标题，避免列表出现无名条目）。 */
+    fun rename(context: Context, id: Long, title: String) {
+        val clean = title.trim().take(80)
+        if (clean.isEmpty()) return
+        val s = load(context, id) ?: return
+        save(context, s.copy(title = clean))
+    }
+
+    /** 置顶 / 取消置顶。不改 updatedAt：置顶不是「最近使用」。 */
+    fun setPinned(context: Context, id: Long, pinned: Boolean) {
+        val s = load(context, id) ?: return
+        save(context, s.copy(pinned = pinned))
     }
 
     private fun prune(context: Context) {
@@ -123,6 +140,7 @@ internal object AiChatStore {
             title = o.optString("title", "新对话"),
             updatedAt = o.optLong("updatedAt", 0L),
             messages = msgs,
+            pinned = o.optBoolean("pinned", false),
         )
     }
 }

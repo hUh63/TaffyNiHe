@@ -236,6 +236,8 @@ internal suspend fun resumeTaskWorkspace(
     tools.clearTabs()
     tools.resetForNewWorkspace()
     state.continueTask(taskId)
+    // 回到上次停留的视图（resetForNewWorkspace 已把它复位成 functions）
+    if (task.lastView.isNotBlank()) tools.analysisView = task.lastView
     return null
 }
 
@@ -336,6 +338,10 @@ internal fun AnalysisWorkspace(
     val view = tools.analysisView
     var railOpen by remember { mutableStateOf(false) }
 
+    // 记住当前任务停在哪个视图：「继续」时直接回到这里（TaskRecord.lastView）。
+    // 切视图很频繁，touchLastView 内部只在与上次不同时才写盘。
+    LaunchedEffect(view, state.currentTaskId) { state.touchLastView(view) }
+
     Box(Modifier.fillMaxSize()) {
     Row(Modifier.fillMaxSize()) {
         // ── 侧栏（对齐 Explorer So 的 NavigationRail：主页 / 搜索 / 虚表 / 调用图 / 交叉引用 / …）──
@@ -388,7 +394,15 @@ internal fun AnalysisWorkspace(
 
                         "search" -> SearchView(
                             tools = tools, zh = zh, context = context,
-                        ) { n, v -> selectFunction(n, v) }
+                        ) { n, v ->
+                            // 结果本身是地址时直接去地址查看器（搜索永远查不出「地址」这种实体）
+                            if (looksLikeAddress(n)) {
+                                tools.disasmAddr = n.trim()
+                                tools.analysisView = "addrview"
+                            } else {
+                                selectFunction(n, v)
+                            }
+                        }
 
                         "funcdetail" -> FuncDetailView(
                             tools = tools, zh = zh, context = context,
@@ -3727,7 +3741,8 @@ private fun SearchView(
                                 )
                             }
                         }
-                        acc
+                        // 同名符号/同一字符串会重复返回（symtab + dynsym 各一条），按 key 去重
+                        acc.distinctBy { it.key }
                     }.getOrDefault(emptyList())
                 }
                 rows = merged
@@ -3828,6 +3843,23 @@ private fun SearchView(
                 overflow = TextOverflow.Ellipsis,
             )
         }
+        // 关键词本身是地址时给一条直达入口：搜「0x16c8」不可能命中字符串/符号，但用户往往只是想跳过去
+        if (ws.isNotBlank() && looksLikeAddress(lastQuery)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    if (zh) "这是一个地址：" else "that's an address:",
+                    fontSize = AppText.label,
+                    color = cs.onSurfaceVariant,
+                )
+                ExbinFunctionButton(if (zh) "去地址查看器" else "Open address view", primary = true) {
+                    onSelect(lastQuery, lastQuery)
+                }
+            }
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 ws.isBlank() -> AnalysisEmptyState(
@@ -3916,6 +3948,23 @@ private fun SearchView(
 }
 
 // ───────────────────────── 反汇编 ─────────────────────────
+
+/**
+ * 判断一个字符串是否是「地址」而不是名字。
+ *
+ * 过于宽松会把 `1234`（可能是函数名一部分）当地址，所以要求：带 `0x` 前缀，
+ * 或长度 4~16 且全是 hex **并且含 a-f**（纯十进制数字不当地址）。
+ */
+private fun looksLikeAddress(s: String): Boolean {
+    val raw = s.trim()
+    if (raw.isEmpty()) return false
+    val has0x = raw.length > 2 && raw[0] == '0' && (raw[1] == 'x' || raw[1] == 'X')
+    val body = if (has0x) raw.substring(2) else raw
+    if (body.length !in 4..16) return false
+    val isHex = body.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+    if (!isHex) return false
+    return has0x || body.any { it in 'a'..'f' || it in 'A'..'F' }
+}
 
 /** 拆一行反汇编：地址 / 机器码 / 指令。机器码判定保守（连续十六进制字节）。 */
 private fun splitDisasmLine(line: String): Triple<String, String, String> {
@@ -9315,8 +9364,11 @@ private fun AddrViewerView(tools: ToolPagesState, zh: Boolean, context: android.
     var info by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(ws) {
-        if (addr.isBlank()) addr = tools.selectedFunctionVa.ifBlank { tools.disasmAddr }
+    // ws 切换 或 外部指定了新地址（搜索结果「去地址查看器」）时同步输入框；
+    // 用户自己输入的地址不会被打断（disasmAddr 未变 → effect 不重启）。
+    LaunchedEffect(ws, tools.disasmAddr) {
+        val seed = tools.disasmAddr.ifBlank { tools.selectedFunctionVa }
+        if (seed.isNotBlank() && seed != addr) addr = seed
     }
 
     fun load() {

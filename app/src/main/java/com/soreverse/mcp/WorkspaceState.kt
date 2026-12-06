@@ -22,12 +22,17 @@ internal data class TaskRecord(
     var updatedAt: Long,
     var status: String,        // "active" | "completed"
     var notes: String = "",    // 用户备注
+    /**
+     * 上次停在分析页的哪个视图（functions / disasm / search …）。
+     * 「继续」任务时直接回到这个位置，省掉每次重新点导航——空串表示未记录。
+     */
+    var lastView: String = "",
 ) {
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).put("title", title).put("kind", kind)
         .put("mainPath", mainPath).put("mainName", mainName)
         .put("createdAt", createdAt).put("updatedAt", updatedAt)
-        .put("status", status).put("notes", notes)
+        .put("status", status).put("notes", notes).put("lastView", lastView)
 
     companion object {
         fun fromJson(o: JSONObject): TaskRecord = TaskRecord(
@@ -40,6 +45,7 @@ internal data class TaskRecord(
             updatedAt = o.optLong("updatedAt"),
             status = o.optString("status"),
             notes = o.optString("notes"),
+            lastView = o.optString("lastView"),
         )
     }
 }
@@ -140,6 +146,21 @@ internal class WorkspaceState(private val context: Context) {
             persist()
         }
         return removed
+    }
+
+    /**
+     * 记录「当前任务上次停在哪个视图」。
+     *
+     * 只在值真的变化时写盘：分析页切视图很频繁（点函数、点导航都会变），
+     * 每切一次就 persist 一次小 JSON 没必要；比较是纯内存操作。
+     */
+    fun touchLastView(view: String) {
+        val id = currentTaskId ?: return
+        if (view.isBlank()) return
+        val cur = tasks.firstOrNull { it.id == id } ?: return
+        if (cur.lastView == view) return
+        tasks = tasks.map { if (it.id == id) it.copy(lastView = view) else it }
+        persist()
     }
 
     /** 继续未完成任务：切回该任务并设为当前。 */

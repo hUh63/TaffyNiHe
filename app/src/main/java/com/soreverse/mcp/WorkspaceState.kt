@@ -124,6 +124,22 @@ internal class WorkspaceState(private val context: Context) {
         persist()
     }
 
+    /**
+     * 清理已完成/历史任务，返回删除条数。
+     *
+     * 进行中（status == "active"）的任务保留；只删记录，不动原文件。
+     * 一次性 persist()，避免逐条删除写多次盘。
+     */
+    fun clearFinishedTasks(): Int {
+        val keep = tasks.filter { it.status == "active" }
+        val removed = tasks.size - keep.size
+        if (removed > 0) {
+            tasks = keep
+            persist()
+        }
+        return removed
+    }
+
     /** 继续未完成任务：切回该任务并设为当前。 */
     fun continueTask(id: String) {
         val task = tasks.firstOrNull { it.id == id } ?: return

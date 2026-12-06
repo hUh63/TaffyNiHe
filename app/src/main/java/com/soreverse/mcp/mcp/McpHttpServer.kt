@@ -1029,7 +1029,7 @@ $historyRows
         val elapsedMicros = (System.nanoTime() - started) / 1000
         val isOk = payload.optBoolean("ok", true) && !payload.has("error")
         val errMsg = payload.optJSONObject("error")?.optString("message").orEmpty()
-        ToolStats.record(name, isOk, elapsedMicros, errMsg)
+        ToolStats.record(name, isOk, elapsedMicros, errMsg, args.keys().asSequence().joinToString(","))
         AppLog.i("Tool call $name -> ok=$isOk (${elapsedMicros / 1000.0}ms)")
         return payload
     }

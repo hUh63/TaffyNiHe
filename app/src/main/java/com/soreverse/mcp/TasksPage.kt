@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -71,6 +72,8 @@ internal fun TasksPage(
     val active = state.tasks.filter { it.status == "active" }
     val done = state.tasks.filter { it.status != "active" }
     var pendingClear by remember { mutableStateOf<TaskRecord?>(null) }
+    var confirmClearFinished by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
 
     // 顶栏统一走 ScreenHeader（56dp TopAppBar + titleMedium）：原来是页面内的 22sp 大标题，
     // 和首页/对话页/设置页的字号档位都不一致，而且滚动时会被一起卷走、不吸顶。
@@ -85,6 +88,16 @@ internal fun TasksPage(
                     text = if (zh) "进行中 ${active.size} · 历史 ${done.size}"
                     else "${active.size} active · ${done.size} history",
                 )
+                // 历史越攒越多，一条条点删除很烦：给一次性清理（只删记录，不动原文件、不动进行中）
+                if (done.isNotEmpty()) {
+                    androidx.compose.material3.IconButton(onClick = { confirmClearFinished = true }) {
+                        Icon(
+                            Icons.Filled.Delete,
+                            contentDescription = if (zh) "清理历史任务" else "Clear finished tasks",
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                }
             },
         )
         LazyColumn(
@@ -118,6 +131,25 @@ internal fun TasksPage(
             }
         }
         }
+    }
+
+    if (confirmClearFinished) {
+        ConfirmDialog(
+            title = if (zh) "清理历史任务？" else "Clear finished tasks?",
+            message = if (zh) "将删除 ${done.size} 条已完成任务的记录（进行中的保留，原文件不动）。"
+            else "Deletes ${done.size} finished task records. Active tasks and files stay untouched.",
+            confirmText = if (zh) "清理" else "Clear",
+            onConfirm = {
+                val n = state.clearFinishedTasks()
+                confirmClearFinished = false
+                android.widget.Toast.makeText(
+                    context,
+                    if (zh) "已清理 $n 条记录" else "Cleared $n records",
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            },
+            onDismiss = { confirmClearFinished = false },
+        )
     }
 
     pendingClear?.let { target ->

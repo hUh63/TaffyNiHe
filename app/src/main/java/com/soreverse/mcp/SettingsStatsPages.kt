@@ -142,6 +142,35 @@ internal fun ToolStatsSection(t: UiText, settings: SettingsStore) {
             )
         }
     }
+    val recent = remember(snapshot) {
+        runCatching { com.soreverse.mcp.core.ToolStats.recent().asReversed().take(12) }.getOrDefault(emptyList())
+    }
+    if (recent.isNotEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        Text(
+            if (t.zh) "最近调用（旧 → 新）" else "Recent calls (old → new)",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        recent.forEach { c ->
+            val line = buildString {
+                append(if (c.ok) "✓ " else "✗ ")
+                append(c.name)
+                append("  ")
+                append(c.micros / 1000)
+                append("ms")
+                if (c.argKeys.isNotBlank()) append("  ").append(c.argKeys)
+                if (!c.ok && c.error.isNotBlank()) append("  ").append(c.error.take(60))
+            }
+            Text(
+                line,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (c.ok) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
     Spacer(Modifier.height(8.dp))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         SecondaryActionButton(if (t.zh) "刷新" else "Refresh", { refreshKey++; snapshot = com.soreverse.mcp.core.ToolStats.snapshot() }, Modifier.weight(1f))

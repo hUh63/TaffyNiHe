@@ -48,11 +48,35 @@ object ToolStats {
 
     fun reset() {
         stats.clear()
+        synchronized(this) { recentCalls.clear() }
         startedAt = System.currentTimeMillis()
         runCatching { statsFile()?.delete() }
     }
 
-    fun record(name: String, ok: Boolean, micros: Long, error: String = "") {
+    /** 一条最近调用记录：排查「客户端连上了但工具失败」时，比聚合统计有用得多。 */
+    data class RecentCall(
+        val at: Long,
+        val name: String,
+        val ok: Boolean,
+        val micros: Long,
+        val argKeys: String,
+        val error: String,
+    )
+
+    private val recentCalls = ArrayDeque<RecentCall>()
+    private const val RECENT_MAX = 40
+
+    /** 最近调用（旧 → 新），最多 [RECENT_MAX] 条，仅进程内。 */
+    fun recent(): List<RecentCall> = synchronized(this) { recentCalls.toList() }
+
+    private fun pushRecent(c: RecentCall) {
+        synchronized(this) {
+            recentCalls.addLast(c)
+            while (recentCalls.size > RECENT_MAX) recentCalls.removeFirst()
+        }
+    }
+
+    fun record(name: String, ok: Boolean, micros: Long, error: String = "", argKeys: String = "") {
         if (!enabled) return
         val s = stats.computeIfAbsent(name) { Stat() }
         synchronized(s) {
@@ -63,6 +87,7 @@ object ToolStats {
             if (!ok) s.lastError = error
             s.lastAt = System.currentTimeMillis()
         }
+        pushRecent(RecentCall(System.currentTimeMillis(), name, ok, micros, argKeys.take(120), error.take(200)))
         maybePersist()
     }
 

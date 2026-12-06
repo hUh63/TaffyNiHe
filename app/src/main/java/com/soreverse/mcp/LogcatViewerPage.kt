@@ -217,6 +217,12 @@ private const val MAX_LOG_LINES = 2000
 /** 崩溃/ANR 行特征。原来在每行日志的回调里 new 一次 listOf，日志刷屏时是纯浪费。 */
 private val CRASH_KEYS = listOf("FATAL EXCEPTION", "Process: ", "ANR in ", "SIGSEGV", "SIGABRT", "*** *** ***")
 
+/** 崩溃通知的固定 id：同一槽位覆盖，不再按时间戳生成新 id 把通知栏刷爆。 */
+private const val CRASH_NOTIFY_ID = 0x4C43
+
+/** 通知渠道只建一次（每次 notify 都建一次就是一次多余的跨进程调用）。 */
+@Volatile private var crashChannelReady = false
+
 /**
  * Logcat 查看器（对标 LogFox 的 GUI 交互）：
  * 实时日志流 + 级别过滤 + 多 tag 过滤 + 关键字高亮 + 级别着色 + 暂停/清空。
@@ -289,6 +295,7 @@ internal fun LogcatViewerPage(t: UiText) {
     var recordWriter by remember { mutableStateOf<FileWriter?>(null) }
     // 崩溃/ANR 通知去重签名
     var lastCrashSig by remember { mutableStateOf("") }
+    var lastCrashNotifyAt by remember { mutableStateOf(0L) }
     // ── READ_LOGS 授权状态（访问所有设备日志）──
     var readLogsGranted by remember { mutableStateOf(false) }
     // ── 过滤器预设（保存/管理）──
@@ -322,20 +329,27 @@ internal fun LogcatViewerPage(t: UiText) {
 
     fun notifyCrash(line: LogLine) {
         if (!crashNotify) return
-        val crashKeys = listOf("FATAL EXCEPTION", "Process: ", "ANR in ", "SIGSEGV", "SIGABRT", "*** *** ***")
-        if (crashKeys.none { line.raw.contains(it, ignoreCase = true) }) return
+        if (CRASH_KEYS.none { line.raw.contains(it, ignoreCase = true) }) return
         val sig = (line.tag + line.message).take(120)
         if (sig == lastCrashSig) return
         lastCrashSig = sig
+        // 崩溃循环时几秒内会刷出几十条匹配行。旧实现每条都用 `now % 100000` 当通知 id，
+        // 且每次都重新 createNotificationChannel —— 通知栏被一堆「检测到崩溃」刷爆、用户被反复
+        // 挑起的横幅打断，每次 notify 还多一次跨进程建渠道。现在：固定 id（覆盖而非堆积）
+        // + 15s 节流 + 渠道只建一次。
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastCrashNotifyAt < 15_000) return
+        lastCrashNotifyAt = nowMs
         runCatching {
             val channelId = "logcat_crash"
-            if (Build.VERSION.SDK_INT >= 26) {
+            if (Build.VERSION.SDK_INT >= 26 && !crashChannelReady) {
                 val channel = android.app.NotificationChannel(
                     channelId, if (zh) "Logcat 崩溃" else "Logcat crash",
                     android.app.NotificationManager.IMPORTANCE_HIGH,
                 )
                 val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as android.app.NotificationManager
                 nm.createNotificationChannel(channel)
+                crashChannelReady = true
             }
             val builder = androidx.core.app.NotificationCompat.Builder(context, channelId)
                 .setSmallIcon(android.R.drawable.ic_dialog_alert)
@@ -344,7 +358,7 @@ internal fun LogcatViewerPage(t: UiText) {
                 .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(line.raw.take(500)))
                 .setAutoCancel(true)
             androidx.core.app.NotificationManagerCompat.from(context).notify(
-                (System.currentTimeMillis() % 100000).toInt(),
+                CRASH_NOTIFY_ID,
                 builder.build(),
             )
         }

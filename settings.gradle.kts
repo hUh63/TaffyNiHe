@@ -2,13 +2,16 @@ pluginManagement {
     // 太墟移植：convention 插件（taixu.android.library / taixu.jvm.library …）
     includeBuild("build-logic")
     repositories {
+        // 镜像优先、官方兜底：GitHub runner 直连 repo.maven.apache.org 偶发 DNS/连接失败
+        // （2026-12-06 连续两轮在「运行单元测试」下载 kotlin-build-statistics 时失败），
+        // 而官方仓库排在前面时 Gradle 会先把整次构建判死，来不及回落到可用镜像。
+        maven("https://maven.aliyun.com/repository/gradle-plugin")
+        maven("https://maven.aliyun.com/repository/google")
+        maven("https://maven.aliyun.com/repository/public")
+        maven("https://maven.aliyun.com/repository/central")
         google()
         mavenCentral()
         gradlePluginPortal()
-        maven("https://maven.aliyun.com/repository/google")
-        maven("https://maven.aliyun.com/repository/public")
-        maven("https://maven.aliyun.com/repository/gradle-plugin")
-        maven("https://maven.aliyun.com/repository/central")
     }
 }
 
@@ -17,14 +20,15 @@ dependencyResolutionManagement {
     repositories {
         // 太墟移植：本地仓库托管第三方预编译 AAR（termux terminal-emulator / terminal-view）
         maven { url = uri(rootDir.resolve("repo")) }
-        google()
-        mavenCentral()
         // jitpack 必须排在 aliyun 之前：APKEditor / smali 这类 com.github.* 依赖只有 jitpack 有，
-        // 而 aliyun 镜像偶发 502 时 Gradle 会把该仓库 disabled 并整体失败（2026-11-16 实测过一次）。
+        // 而 aliyun 镜像偶发 5xx 时 Gradle 会把该仓库 disabled 并整体失败（2026-11-16 实测过一次）。
         maven("https://jitpack.io")
+        // 镜像优先、官方兜底（原因同上：runner 直连 maven central 会整次失败，不会自动回落）。
         maven("https://maven.aliyun.com/repository/google")
         maven("https://maven.aliyun.com/repository/public")
         maven("https://maven.aliyun.com/repository/central")
+        google()
+        mavenCentral()
     }
 }
 

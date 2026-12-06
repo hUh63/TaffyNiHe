@@ -3323,17 +3323,7 @@ private fun FunctionsView(
             IconButton(onClick = {
                 val name = "functions_${System.currentTimeMillis()}.tsv"
                 val body = shown.joinToString("\n") { "${it.addr}\t${it.name}\t${it.size}" }
-                runCatching { java.io.File(exportsDir(context), name).writeText(body) }
-                    .onSuccess {
-                        android.widget.Toast.makeText(
-                            context,
-                            if (zh) "已导出 $name" else "Exported $name",
-                            android.widget.Toast.LENGTH_SHORT,
-                        ).show()
-                    }
-                    .onFailure { e ->
-                        android.widget.Toast.makeText(context, e.message ?: "export failed", android.widget.Toast.LENGTH_SHORT).show()
-                    }
+                android.widget.Toast.makeText(context, exportMsg(saveTextExport(context, name, body), zh), android.widget.Toast.LENGTH_SHORT).show()
             }) {
                 Icon(Icons.Filled.Save, contentDescription = if (zh) "导出函数列表到文件" else "export list to file", tint = cs.primary)
             }
@@ -10493,19 +10483,19 @@ private fun GlobalXRefView(
                         val o = JSONObject()
                         o.put("nodes", JSONArray(nodes.map { it.toString() }))
                         o.put("edges", JSONArray(edges.map { JSONObject().put("from", it.first).put("to", it.second) }))
-                        val f = java.io.File(exportsDir(context), "xref_${System.currentTimeMillis()}.json")
-                        val r = runCatching { f.writeText(o.toString(2)) }
-                        if (r.isSuccess) (if (zh) "已导出：${f.absolutePath}" else "saved: ${f.absolutePath}")
-                        else (if (zh) "导出失败" else "export failed")
+                        exportMsg(
+                            saveTextExport(context, "xref_${System.currentTimeMillis()}.json", o.toString(2)),
+                            zh,
+                        )
                     }
                     else -> {
                         fun esc(v: String) = "\"" + v.replace("\"", "\"\"") + "\""
                         val sb = StringBuilder("from,to\n")
                         edges.forEach { sb.append(esc(it.first)).append(',').append(esc(it.second)).append('\n') }
-                        val f = java.io.File(exportsDir(context), "xref_${System.currentTimeMillis()}.csv")
-                        val r = runCatching { f.writeText(sb.toString()) }
-                        if (r.isSuccess) (if (zh) "已导出：${f.absolutePath}" else "saved: ${f.absolutePath}")
-                        else (if (zh) "导出失败" else "export failed")
+                        exportMsg(
+                            saveTextExport(context, "xref_${System.currentTimeMillis()}.csv", sb.toString()),
+                            zh,
+                        )
                     }
                 }
             },
@@ -12524,6 +12514,20 @@ private fun DetailBlock(title: String, body: String) {
 /** 统一的导出目录（外部私有 exports/，同时被 FileProvider 暴露以便分享）。 */
 internal fun exportsDir(context: android.content.Context): java.io.File =
     java.io.File(context.getExternalFilesDir(null), "exports").apply { mkdirs() }
+
+/**
+ * 把文本写进导出目录，返回文件；失败返回 null。
+ *
+ * 之前每处导出都各写一遍 `runCatching { File(...).writeText(x) }` + 三行 toast 文案，
+ * 三份代码里的失败分支还不完全一致（有的给 exception.message、有的给固定文案）。
+ */
+private fun saveTextExport(context: android.content.Context, name: String, content: String): java.io.File? =
+    runCatching { java.io.File(exportsDir(context), name).apply { writeText(content) } }.getOrNull()
+
+/** 统一的「已导出 / 导出失败」提示文案（配合 [saveTextExport]）。 */
+private fun exportMsg(f: java.io.File?, zh: Boolean): String =
+    if (f != null) (if (zh) "已导出：${f.absolutePath}" else "saved: ${f.absolutePath}")
+    else (if (zh) "导出失败" else "export failed")
 
 /** 分享一个导出文件（FileProvider + ACTION_SEND）。 */
 private fun shareExportFile(context: android.content.Context, f: java.io.File, zh: Boolean) {

@@ -49,8 +49,8 @@ android {
         // 太墟移植：convention 插件（build-logic）统一 minSdk=29，太墟模块全部按 Android 10+ 设计
         minSdk = 29
         targetSdk = 36
-        versionCode = 359
-        versionName = "1.8.8"
+        versionCode = 360
+        versionName = "1.8.9"
 
         // 逆核: 禁用 CMake native 编译, 完全使用从原版 SOMCP 提取的预编译 so(在 jniLibs/)。
         // 原因: 我们没有 rizin/lief 的交叉编译产物, CMake 只会产出 stub 桩覆盖真 so。
@@ -154,6 +154,10 @@ android {
                 "win32-x86/**",
                 "win32-x86-64/**",
                 "darwin/**",
+                // unidbg 自带的 iOS sysroot（ios/7.1/**、ios/override/**，共 270 个文件约 39 MB）：
+                // 塔菲只做 Android 侧模拟，iOS 那套 dylib/icu 数据在 APK 里纯属体积（1.8.8 实测
+                // arm64 APK 因此从 237MB 涨到 277MB），直接排除。
+                "ios/**",
                 "natives/osx_*/**",
                 "natives/windows_*/**",
                 "com/sun/jna/aix-*/**",

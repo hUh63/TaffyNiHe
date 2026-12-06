@@ -1,3 +1,12 @@
+## 塔菲逆核 v1.8.9 —— 剔掉误打包的 39 MB iOS sysroot
+
+v1.8.8 把依赖解析改成「镜像优先」后，unidbg 那套坐标里多出一个带 **iOS sysroot** 的传递 artifact，
+`ios/7.1/**`、`ios/override/**` 共 270 个文件（约 39 MB）被原样打进 APK：
+arm64 包从 237 MB 涨到 277 MB，其余三个 ABI 同幅增长，而塔菲只做 Android 侧模拟，这些 dylib/icu 数据永远用不到。
+
+- `packaging.resources.excludes` 新增 `ios/**`；
+- 四个 ABI 的 APK 体积回到 v1.8.7 水平，功能不受影响。
+
 ## 塔菲逆核 v1.8.8 —— 性能与负载专项：渲染热路径、常驻轮询、崩溃通知
 
 同步上游：SOMCP 仍停在 v1.0.23（其后只有 README / ktlint 门 / license 头）；太墟 12-04 的两个提交

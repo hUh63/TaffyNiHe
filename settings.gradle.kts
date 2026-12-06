@@ -2,16 +2,17 @@ pluginManagement {
     // 太墟移植：convention 插件（taixu.android.library / taixu.jvm.library …）
     includeBuild("build-logic")
     repositories {
-        // 镜像优先、官方兜底：GitHub runner 直连 repo.maven.apache.org 偶发 DNS/连接失败
-        // （2026-12-06 连续两轮在「运行单元测试」下载 kotlin-build-statistics 时失败），
-        // 而官方仓库排在前面时 Gradle 会先把整次构建判死，来不及回落到可用镜像。
-        maven("https://maven.aliyun.com/repository/gradle-plugin")
-        maven("https://maven.aliyun.com/repository/google")
-        maven("https://maven.aliyun.com/repository/public")
-        maven("https://maven.aliyun.com/repository/central")
+        // 插件解析维持「官方优先」：把 aliyun gradle-plugin 镜像提到最前会让 KSP 这类
+        // 只在 gradlePluginPortal / google 上有的插件标记被镜像的 404 干扰，
+        // 2026-12-06 实测报 Plugin [id: 'com.google.devtools.ksp'] was not found。
+        // 需要镜像兜底的依赖解析在 dependencyResolutionManagement 里单独调整。
         google()
         mavenCentral()
         gradlePluginPortal()
+        maven("https://maven.aliyun.com/repository/google")
+        maven("https://maven.aliyun.com/repository/public")
+        maven("https://maven.aliyun.com/repository/gradle-plugin")
+        maven("https://maven.aliyun.com/repository/central")
     }
 }
 

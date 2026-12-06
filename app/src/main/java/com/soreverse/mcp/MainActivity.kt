@@ -689,20 +689,19 @@ internal fun SoReverseApp(
                                     t = t,
                                     settings = settings,
                                     onNavigate = { target, category ->
-                                        if (target == MainTab.Tools) {
-                                            tab = MainTab.Tools
-                                        } else if (target == MainTab.Chat) {
-                                            tab = MainTab.Chat
-                                        } else if (target == MainTab.Home) {
-                                            // 卫星/工具列表 → 展示 MCP 工具清单 或 日志
-                                            if (category == "logs") {
-                                                showLogs = true
-                                            } else {
-                                                showMcpToolList = true
-                                                mcpToolCategory = category
+                                        // Home 是「打开工具清单 / 日志」的特殊目的地，其余 tab 直接切。
+                                        // 原来这里是 if/else 链，只写了 Tools / Chat / Home / Settings 四个分支，
+                                        // 任务与编辑器落到「什么都不做」—— 首页「最近」点任务卡会毫无反应。
+                                        when (target) {
+                                            MainTab.Home -> {
+                                                if (category == "logs") {
+                                                    showLogs = true
+                                                } else {
+                                                    showMcpToolList = true
+                                                    mcpToolCategory = category
+                                                }
                                             }
-                                        } else if (target == MainTab.Settings) {
-                                            tab = MainTab.Settings
+                                            else -> tab = target
                                         }
                                     },
                                     onNavigateSettings = { dest ->

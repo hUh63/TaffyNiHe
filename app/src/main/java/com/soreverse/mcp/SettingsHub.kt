@@ -185,7 +185,7 @@ internal fun SettingsHub(
             SettingsDest.Export -> SettingsExportPage(t, settings, onBack)
             SettingsDest.Audit -> SettingsAuditPage(t, settings, onBack)
             SettingsDest.Blutter -> SettingsBlutterPage(t, onBack)
-            SettingsDest.Tunnel -> SettingsTunnelPage(t, settings, onBack)
+            SettingsDest.Tunnel -> SettingsTunnelPage(t, settings, onBack, onOpenStats = { onDest(SettingsDest.TunnelStats) })
             SettingsDest.ApkBridge -> SettingsApkBridgePage(t, settings, onBack)
             SettingsDest.AiDeep -> SettingsAiDeepPage(t, settings, onBack)
             SettingsDest.Updates -> SettingsUpdatesPage(t, settings, updateManager, availableRelease, onRelease, onBack)

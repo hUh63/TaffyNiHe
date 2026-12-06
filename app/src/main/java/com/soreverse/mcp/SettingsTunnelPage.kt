@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.AlertDialog
@@ -54,6 +55,8 @@ internal fun SettingsTunnelPage(
     t: UiText,
     settings: SettingsStore,
     onBack: () -> Unit,
+    /** 「隧道稳定性」独立页的入口；空表示不显示（例如被嵌到别的页面里时）。 */
+    onOpenStats: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -380,6 +383,18 @@ internal fun SettingsTunnelPage(
                         dismissButton = { TextButton(onClick = { confirmClearHistory = false }) { Text(if (t.zh) "取消" else "Cancel") } },
                     )
                 }
+            }
+        }
+        // 「隧道稳定性」在设置里有独立页面（SettingsDest.TunnelStats），但此前没有任何入口能进 ——
+        // 连接成功率/重连次数只能在别处的内嵌摘要里瞄一眼。「有页面、点不到」比没有更糟，这里补一个入口。
+        if (onOpenStats != null) {
+            GlassGroup {
+                NavRow(
+                    title = if (t.zh) "隧道稳定性" else "Tunnel stability",
+                    subtitle = if (t.zh) "连接成功率 · 重连次数 · 最近下线原因" else "Success rate · reconnects · last drop",
+                    icon = Icons.Filled.Cloud,
+                    onClick = onOpenStats,
+                )
             }
         }
         // 隧道运行日志

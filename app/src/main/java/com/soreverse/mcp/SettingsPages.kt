@@ -246,8 +246,11 @@ internal fun SettingsRootPage(
                 PreferenceSurface(first = false, last = false) {
                     CategoryEntry(t, SettingsDest.Probe, if (t.zh) "连通性自检地址" else "Connectivity self-check URL", null, onDest)
                 }
-                PreferenceSurface(first = false, last = true) {
+                PreferenceSurface(first = false, last = false) {
                     CategoryEntry(t, SettingsDest.AiDeep, if (t.zh) "大模型端点、密钥与提示词" else "LLM endpoint, key, prompt", null, onDest)
+                }
+                PreferenceSurface(first = false, last = true) {
+                    CategoryEntry(t, SettingsDest.McpClient, if (t.zh) "管理外部 MCP 端点，列出并直接调用它的工具" else "External MCP endpoints: list and call their tools", null, onDest)
                 }
             }
         }
@@ -256,8 +259,11 @@ internal fun SettingsRootPage(
             SettingsSection(if (t.zh) "逆向分析" else "Reverse engineering", collapsible = true) {
                 // 原来这里是 6 个箭头（Rizin / eDBG / 抓包 / 沙箱 / 工作流 / Blutter），点进去还要再点一次。
                 // 现在 6 项在同一个页面的 6 个 pane 里直接切，根页只留一个入口。
-                PreferenceSurface(first = true, last = true) {
+                PreferenceSurface(first = true, last = false) {
                     CategoryEntry(t, SettingsDest.Reverse, if (t.zh) "反汇编 · 调试 · 抓包 · 沙箱 · 编排 · Flutter" else "Disasm · debug · capture · sandbox · workflow · Flutter", if (t.zh) "6 项" else "6 items", onDest)
+                }
+                PreferenceSurface(first = false, last = true) {
+                    CategoryEntry(t, SettingsDest.DexScan, if (t.zh) "加壳 APP 一键脱壳：dump → 解密 → 修头 → 校验" else "Unpack packed apps: dump, decrypt, fix header, verify", null, onDest)
                 }
             }
         }

@@ -62,8 +62,9 @@ internal fun TailExpandButton(
     linear: List<Pair<Long, String>>,
     zh: Boolean,
 ) {
-    var open by remember { mutableStateOf(false) }
-    var loading by remember { mutableStateOf(false) }
+    // 换函数/换工作区时连弹窗开合与加载态一起重置，否则会对着新目标的空列表弹旧对话框。
+    var open by remember(funcVa, ws) { mutableStateOf(false) }
+    var loading by remember(funcVa, ws) { mutableStateOf(false) }
     // 结果按目标函数（+工作区+指令数）分桶：换函数 / 打了补丁之后不能继续显示旧列表。
     var rows by remember(funcVa, ws, linear.size) { mutableStateOf<List<TailCallRow>>(emptyList()) }
     var message by remember(funcVa, ws, linear.size) { mutableStateOf("") }

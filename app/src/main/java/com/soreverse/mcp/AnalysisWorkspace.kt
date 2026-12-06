@@ -13444,11 +13444,12 @@ private fun CallGraphGraphPane(
     var root by rememberSaveable { mutableStateOf("") }
     var rebuild by remember { mutableStateOf(0) }
     var optionsOpen by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf(findQ) }
+    var query by remember(ws) { mutableStateOf(findQ) }
     // 节点点击 → 该函数的基本块级 CFG 弹窗（对齐 Exbin GlobalCfgFragment.showCfgPopup）
-    var cfgPopup by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var cfgPopupJson by remember { mutableStateOf("") }
-    var popupLoading by remember { mutableStateOf(false) }
+    // 换工作区必须丢掉上一个 SO 的节点弹窗（否则会拿新 ws + 旧 VA 去请求，结果恒为空）。
+    var cfgPopup by remember(ws) { mutableStateOf<Pair<String, String>?>(null) }
+    var cfgPopupJson by remember(ws) { mutableStateOf("") }
+    var popupLoading by remember(ws) { mutableStateOf(false) }
 
     val depth = depthText.toIntOrNull()?.coerceIn(1, 8) ?: 2
     val maxN = maxText.toIntOrNull()?.coerceIn(10, 50000) ?: 120

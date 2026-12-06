@@ -73,6 +73,3 @@ internal fun classifyRzCommand(command: String): RzCmdKind {
     return RzCmdKind.READ_ONLY
 }
 
-    classifyRzCommand(command) == RzCmdKind.READ_ONLY
-
-    classifyRzCommand(command) == RzCmdKind.MUTATING

@@ -489,54 +489,34 @@ internal fun EmptyState(
     hint: String,
     primaryLabel: String? = null,
     onPrimary: (() -> Unit)? = null,
-    modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier.fillMaxWidth(),
 ) {
-    Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Column(
-            Modifier.padding(24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            EmptyArt()
-            Text(
-                title,
-                style = MaterialTheme.typography.titleSmall,
-                fontSize = AppText.title,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                textAlign = TextAlign.Center,
-            )
-            Text(
-                hint,
-                style = MaterialTheme.typography.bodySmall,
-                fontSize = AppText.body,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            if (primaryLabel != null && onPrimary != null) {
-                Button(onClick = onPrimary) { Text(primaryLabel) }
-            }
+    // 默认只占满宽度（列表内联用）；整屏空态由调用方传 Modifier.fillMaxSize()。
+    // 不在这里写死 fillMaxSize：放进 LazyColumn item 时高度是无界的。
+    Column(
+        modifier.padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        EmptyArt()
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall,
+            fontSize = AppText.title,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textAlign = TextAlign.Center,
+        )
+        Text(
+            hint,
+            style = MaterialTheme.typography.bodySmall,
+            fontSize = AppText.body,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        if (primaryLabel != null && onPrimary != null) {
+            Button(onClick = onPrimary) { Text(primaryLabel) }
         }
     }
 }
 
-/** 统一加载态：小转圈 + 一行说明（不是整屏遮罩，列表页可在内容区内联使用）。 */
-@Composable
-internal fun LoadingState(text: String, modifier: Modifier = Modifier) {
-    Box(
-        modifier.fillMaxWidth().padding(vertical = 28.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-            Text(
-                text,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}

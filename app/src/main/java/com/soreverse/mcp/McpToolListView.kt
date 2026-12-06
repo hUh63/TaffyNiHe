@@ -360,13 +360,11 @@ internal fun ToolEntryList(
     onPick: ((ToolListEntry) -> Unit)? = null,
 ) {
     if (entries.isEmpty()) {
-        Box(modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
-            Text(
-                if (zh) "没有匹配的工具" else "No matching tools",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        EmptyState(
+            title = if (zh) "没有匹配的工具" else "No matching tools",
+            hint = if (zh) "换个关键词，或清空上方搜索框" else "Try another keyword, or clear the search",
+            modifier = modifier.fillMaxWidth(),
+        )
         return
     }
     val searching = query.isNotBlank()

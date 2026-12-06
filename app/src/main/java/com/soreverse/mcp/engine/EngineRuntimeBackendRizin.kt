@@ -11,12 +11,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
-/** 清掉只读命令缓存（重新分析后调用，否则查询会返回分析前的旧结果）。 */
-internal fun rzInvalidateCommandCache() {
-    RzCmdCache.clear()
-    RzQueryCache.clear()
-}
-
 /**
  * 字节内容变了之后必须调用一次（hex / 汇编 / 符号补丁、undo / redo / rollback / append）。
  *

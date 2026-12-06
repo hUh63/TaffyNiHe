@@ -2345,23 +2345,6 @@ private fun AnalysisErrorBanner(message: String) {
     }
 }
 
-@Composable
-private fun MonoScreen(text: String) {
-    Box(
-        Modifier.fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .horizontalScroll(rememberScrollState())
-            .padding(10.dp),
-    ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = AppText.body),
-            color = MaterialTheme.colorScheme.onSurface,
-            lineHeight = 17.sp,
-        )
-    }
-}
-
 private fun copyToClipboard(context: android.content.Context, text: String, zh: Boolean) {
     if (text.isBlank()) return
     runCatching {
@@ -6800,16 +6783,6 @@ private fun SectionsView(
         onPick = onPick,
     )
 }
-
-private fun permChars(perm: String): List<Pair<String, Boolean>> {
-    val p = perm.uppercase()
-    return listOf(
-        "R" to (p.contains("R")),
-        "W" to (p.contains("W")),
-        "X" to (p.contains("X")),
-    )
-}
-
 /** 从列表 JSON 里取数组（items 优先，functions 兼容）。 */
 private fun itemsArray(json: String?): JSONArray {
     if (json.isNullOrBlank()) return JSONArray()

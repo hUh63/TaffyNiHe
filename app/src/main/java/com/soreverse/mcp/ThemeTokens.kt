@@ -559,13 +559,7 @@ internal object AppleColors {
         val glassStroke = Color(0x1AFFFFFF)
     }
 }
-
-internal fun appleLightColors() = appLightColors(AppPalette.pink, false, "pink")
 internal fun appleDarkColors() = appDarkColors(AppPalette.pink, true, false, "pink")
-internal fun appleSuccess(dark: Boolean = false): Color = statusSuccess(dark)
-internal fun appleError(dark: Boolean = false): Color = statusError(dark)
-internal fun appleWarning(dark: Boolean = false): Color = statusWarning(dark)
-
 internal val LocalUiMetrics = staticCompositionLocalOf {
     uiMetrics("comfortable", "medium")
 }

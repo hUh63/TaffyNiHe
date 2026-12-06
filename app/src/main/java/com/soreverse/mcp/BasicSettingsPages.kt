@@ -276,13 +276,6 @@ internal fun SettingsKeepAlivePage(
         }
     }
 }
-
-internal fun isKeepAliveReady(context: Context, settings: SettingsStore): Boolean {
-    val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-    val batteryReady = Build.VERSION.SDK_INT < 23 || powerManager.isIgnoringBatteryOptimizations(context.packageName)
-    return settings.wakeLockEnabled && batteryReady
-}
-
 internal fun keepAliveAdvice(zh: Boolean): String {
     val brand = Build.BRAND.lowercase()
     val base = if (zh) {

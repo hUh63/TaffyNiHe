@@ -1125,32 +1125,6 @@ private fun fitText(paint: Paint, text: String, maxWidth: Float): String {
 
 // ───────────────────────── 背景 / 边路径 / 拖动 / 小地图 ─────────────────────────
 
-/** 解析 rizin pdfj（函数反汇编 JSON）→ 块入口地址 → 指令行列表。 */
-internal fun parsePdfjInsns(jsonText: String): Map<Long, List<String>> {
-    if (jsonText.isBlank()) return emptyMap()
-    return try {
-        val o = JSONObject(jsonText)
-        val blocks = o.optJSONArray("blocks") ?: return emptyMap()
-        val m = HashMap<Long, List<String>>()
-        for (i in 0 until blocks.length()) {
-            val b = blocks.optJSONObject(i) ?: continue
-            val addr = parseCfgAddr(b.opt("addr")?.toString() ?: "")
-            if (addr < 0L) continue
-            val ops = b.optJSONArray("ops") ?: continue
-            val lines = ArrayList<String>(ops.length())
-            for (j in 0 until ops.length()) {
-                val op = ops.optJSONObject(j) ?: continue
-                val t = firstNonBlankText(op, "disasm", "opcode", "text", "code")
-                if (t.isNotBlank()) lines.add(t.lineSequence().firstOrNull().orEmpty().trim())
-            }
-            if (lines.isNotEmpty()) m[addr] = lines
-        }
-        m
-    } catch (_: Exception) {
-        emptyMap()
-    }
-}
-
 /**
  * 解析 `agf json`（块级控制流图）：`{"nodes":[{"title":"0x1234","body":"<多行反汇编>","offset":1234}]}`。
  *

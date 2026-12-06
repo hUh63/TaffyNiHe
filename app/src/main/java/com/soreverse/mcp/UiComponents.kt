@@ -372,19 +372,6 @@ internal fun PageScroll(content: @Composable ColumnScope.() -> Unit) {
     )
 }
 
-@Composable
-internal fun IndexedBadge(index: Int) {
-    Box(
-        Modifier
-            .size(28.dp)
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text("${index + 1}", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
-    }
-}
-
 /** 承载任意内容区 —— M3 [Card]（同 [GlassGroup]，可选内边距）。 */
 @Composable
 internal fun AppCard(

@@ -192,14 +192,6 @@ private fun tailWord(text: String, caret: Int, extra: String = ""): String {
     }
     return text.substring(i, end)
 }
-
-private fun typedSingleChar(old: String, new: String): String? {
-    if (new.length != old.length + 1) return null
-    var i = 0
-    while (i < old.length && old[i] == new[i]) i++
-    return new.substring(i, i + 1)
-}
-
 /** 语言显示名。 */
 private fun langLabel(m: CodeHighlighter.Lang, zh: Boolean): String = when (m) {
     CodeHighlighter.Lang.PYTHON -> "Python"

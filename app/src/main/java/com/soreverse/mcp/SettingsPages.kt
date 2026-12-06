@@ -215,23 +215,6 @@ private fun CategoryEntry(
     )
 }
 
-@Composable
-private fun ItemEntry(
-    t: UiText,
-    dest: SettingsDest,
-    subtitle: String,
-    value: String? = null,
-    onDest: (SettingsDest) -> Unit,
-) {
-    SettingsItemRow(
-        icon = settingsIcon(dest),
-        title = settingsTitle(t, dest),
-        subtitle = subtitle,
-        value = value,
-        onClick = { onDest(dest) },
-    )
-}
-
 /** 设置根页：搜索胶囊 + 运行态卡 + 六个分组（每组一张「拼接卡」）。 */
 @Composable
 internal fun SettingsRootPage(

@@ -172,9 +172,9 @@ internal fun SettingsServiceConfigPage(
         GlassGroup(
             title = if (t.zh) "访问入口" else "Endpoints",
             footer = if (t.zh) {
-                "点地址复制；「测试」用浏览器打开。桌面客户端优先用下方 NPX / UVX 配置。"
+                "点地址复制；「测试」用浏览器打开。下方可选 NPX / UVX / 直连（HTTP）三种客户端配置，只支持 stdio 的宿主可用「导出 stdio 桥脚本」。"
             } else {
-                "Tap an address to copy; Test opens it in a browser. Prefer the NPX/UVX config below for desktop clients."
+                "Tap an address to copy; Test opens it in a browser. Pick NPX, UVX or direct HTTP below; stdio-only hosts can export the bridge script."
             },
         ) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -205,7 +205,48 @@ internal fun SettingsServiceConfigPage(
                 }
             }
             GroupDivider()
-            Text(clientConfig(preferred, settings), modifier = Modifier.padding(14.dp), fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+            var clientMode by remember { mutableStateOf("npx") }
+            val clientText = when (clientMode) {
+                "uvx" -> clientConfigUvx(preferred, settings)
+                "direct" -> clientConfigDirect(preferred, settings)
+                else -> clientConfig(preferred, settings)
+            }
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ToolChip("NPX", selected = clientMode == "npx") { clientMode = "npx" }
+                        ToolChip("UVX", selected = clientMode == "uvx") { clientMode = "uvx" }
+                        ToolChip(if (t.zh) "直连" else "HTTP", selected = clientMode == "direct") { clientMode = "direct" }
+                    }
+                    IconButton(onClick = { copy(context, clientText, t.copied) }) {
+                        Icon(
+                            Icons.Filled.ContentCopy,
+                            contentDescription = if (t.zh) "复制配置" else "Copy config",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                Text(clientText, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                SecondaryActionButton(if (t.zh) "导出 stdio 桥脚本" else "Export stdio bridge") {
+                    val bridgePath = exportStdioBridge(context)
+                    if (bridgePath != null) {
+                        copy(context, bridgePath, t.copied)
+                    } else {
+                        Toast.makeText(
+                            context,
+                            if (t.zh) "导出失败" else "Export failed",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            }
         }
         GlassGroup(title = if (t.zh) "访问控制" else "Access control", footer = if (t.zh) "修改端口、绑定地址或 Token 后需重启服务。" else "Restart the service after changing port, bind address, or token.") {
             // v1.3.7: 原「MCP 访问控制」独立页与本分组完全重复，已合并到此处；保留其「谁能连接」说明

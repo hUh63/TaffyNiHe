@@ -135,6 +135,8 @@ internal class WorkspaceState(private val context: Context) {
         val removed = tasks.size - keep.size
         if (removed > 0) {
             tasks = keep
+            // 当前任务若正好被清掉（历史态被删），指针要跟着清，否则「继续」会指向不存在的记录
+            if (currentTaskId != null && keep.none { it.id == currentTaskId }) currentTaskId = null
             persist()
         }
         return removed

@@ -360,7 +360,9 @@ internal fun ChatPage(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 chatSuggestions(zh).forEach { s ->
+                    // 建议卡片原来只有样子没有点击（点了没反应）：点一下直接发出这句问题。
                     Surface(
+                        onClick = { input = s; send() },
                         shape = RoundedCornerShape(12.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         modifier = Modifier.fillMaxWidth(),

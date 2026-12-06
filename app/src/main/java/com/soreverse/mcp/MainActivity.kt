@@ -402,6 +402,9 @@ internal fun SoReverseApp(
     // App 未声明 configChanges，屏幕旋转 / 深色切换 / 字体缩放都会重建 Activity，
     // 用 rememberSaveable 保住当前 tab 与设置子页，不要每次都弹回首页。
     var tab by rememberSaveable { mutableStateOf(MainTab.Home) }
+    // 任务页并入首页后成了「二级页」，返回要回到进来的地方：
+    // 从首页进就回首页，从分析页的「任务」小条进就回分析页（原来一律回首页，会把分析现场一起丢掉）。
+    var tasksOrigin by remember { mutableStateOf(MainTab.Home) }
     var editorMounted by remember { mutableStateOf(false) }
     // 编辑器有未保存内容时，切换底部导航前的二次确认目标页（null = 无待确认）
     var pendingLeave by remember { mutableStateOf<MainTab?>(null) }
@@ -542,7 +545,7 @@ internal fun SoReverseApp(
 
     // 底部导航：非首页 tab 按返回回到首页；首页交给系统退出。
     val backToHomeActive = !inInternalDetail && tab != MainTab.Home
-    DisposableEffect(predictiveBack, tab, settingsDest, analyzeState.expandedSoPath, analyzeState.showDeepReport) {
+    DisposableEffect(predictiveBack, tab, settingsDest, analyzeState.expandedSoPath, analyzeState.showDeepReport, tasksOrigin) {
         val detailActive = inInternalDetail && (!predictiveBack || Build.VERSION.SDK_INT < 34)
         val callback = object : OnBackPressedCallback(detailActive || backToHomeActive) {
             override fun handleOnBackPressed() {
@@ -550,7 +553,8 @@ internal fun SoReverseApp(
                     closeInternalDetail()
                 } else if (tab != MainTab.Home) {
                     requestDeepLeave {
-                        tab = MainTab.Home
+                        // 任务页是首页/分析页的二级页：返回回到进来的地方，其余 tab 回首页
+                        tab = if (tab == MainTab.Tasks) tasksOrigin else MainTab.Home
                         settingsDest = SettingsDest.Root
                         toolCategory = null
                     }
@@ -701,7 +705,10 @@ internal fun SoReverseApp(
                                                     mcpToolCategory = category
                                                 }
                                             }
-                                            else -> tab = target
+                                            else -> {
+                                                if (target == MainTab.Tasks) tasksOrigin = MainTab.Home
+                                                tab = target
+                                            }
                                         }
                                     },
                                     onNavigateSettings = { dest ->
@@ -732,7 +739,10 @@ internal fun SoReverseApp(
                                             t = t,
                                             state = workspaceState,
                                             context = context,
-                                            onOpenTask = { tab = MainTab.Tasks },
+                                            onOpenTask = {
+                                                tasksOrigin = MainTab.Tools
+                                                tab = MainTab.Tasks
+                                            },
                                             onAiAnalyze = { path ->
                                                 launchDeepAnalysis(context, path, "", settings, analyzeState, appScope, deepService, t.zh)
                                             },
@@ -761,8 +771,8 @@ internal fun SoReverseApp(
                                 MainTab.Tasks -> TasksPage(
                                     t = t,
                                     state = workspaceState,
-                                    // 任务已并入首页：顶栏给返回，底栏停在「首页」
-                                    onBack = { tab = MainTab.Home },
+                                    // 任务已并入首页：顶栏返回回到进来的地方（首页 / 分析页）
+                                    onBack = { tab = tasksOrigin },
                                     resumingTaskId = resumingTaskId,
                                     onGoAnalyze = { tab = MainTab.Tools },
                                     onContinueTask = { taskId ->

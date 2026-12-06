@@ -3,7 +3,6 @@ package com.soreverse.mcp
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -31,7 +30,6 @@ import com.soreverse.mcp.core.DeepAnalysisService
 import com.soreverse.mcp.core.AiGatewayServer
 import com.soreverse.mcp.core.AiProbe
 import com.soreverse.mcp.core.SettingsStore
-import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull

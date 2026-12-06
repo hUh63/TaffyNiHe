@@ -42,7 +42,6 @@ import com.soreverse.mcp.core.LinuxRootfs
 import com.soreverse.mcp.core.PermissionManager
 import com.soreverse.mcp.core.RootShell
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.soreverse.mcp.core.safeLaunch
 

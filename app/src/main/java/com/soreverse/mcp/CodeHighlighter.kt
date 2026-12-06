@@ -6,7 +6,6 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.unit.sp
 
 /**
  * 轻量语法高亮（借鉴 Xed-Editor 的语法高亮能力，零依赖实现）。

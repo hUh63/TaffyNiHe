@@ -2,7 +2,6 @@ package com.soreverse.mcp
 
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,7 +20,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 import com.soreverse.mcp.mcp.SchemaBuilder
 import androidx.compose.foundation.lazy.items

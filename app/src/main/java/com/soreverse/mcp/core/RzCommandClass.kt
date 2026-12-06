@@ -73,3 +73,10 @@ internal fun classifyRzCommand(command: String): RzCmdKind {
     return RzCmdKind.READ_ONLY
 }
 
+/** 整条命令链都可以安全缓存（薄包装，保留给单测与后续调用点）。 */
+internal fun isRzReadOnlyCommand(command: String): Boolean =
+    classifyRzCommand(command) == RzCmdKind.READ_ONLY
+
+/** 命令链会改动分析数据库（需要清空缓存）。 */
+internal fun mutatesRzAnalysis(command: String): Boolean =
+    classifyRzCommand(command) == RzCmdKind.MUTATING

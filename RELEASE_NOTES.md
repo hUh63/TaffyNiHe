@@ -39,9 +39,11 @@
   `SettingsPythonPage.kt`（编辑器独立后废弃）；
 - 9 处函数：`rzInvalidateCommandCache`（功能被 `releaseRizinSharedAnalysis` 完整覆盖）、
   `SettingsToggleRow`、`IndexedBadge`、`ItemEntry`、`MonoScreen`、`permChars`、
-  `typedSingleChar`（CM6 编辑器后输入事件在 JS 侧）、`parsePdfjInsns`、
-  `isRzReadOnlyCommand` / `mutatesRzAnalysis`、`isKeepAliveReady`、
+  `typedSingleChar`（CM6 编辑器后输入事件在 JS 侧）、`parsePdfjInsns`、`isKeepAliveReady`、
   `appleLightColors` / `appleSuccess` / `appleError` / `appleWarning`。
+
+（`isRzReadOnlyCommand` / `mutatesRzAnalysis` 扫描时看似无调用，实际被 `RzCommandClassTest`
+单测引用，已保留；这里也记一笔：零引用扫描必须连 `app/src/test` 一起扫，否则会把被测 API 误判成死代码。）
 
 （`AnalyzeController` / `AnalyzeDataAdapter` 里还有一组约 300 行的「上一代基础分析流程」无引用，
 但它与 `openSoForUi` / `analyzeWorkspaceForUi` 连锁，先单独列出待确认是「恢复入口」还是「删除」，

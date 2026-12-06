@@ -26,6 +26,11 @@ configurations.configureEach {
     // 这里按真实的组坐标全局排掉，不再依赖某个依赖块里的 exclude。
     exclude(group = "com.github.zhkl0228.unidbg", module = "unidbg-api")
     exclude(group = "com.github.zhkl0228.unidbg", module = "unidbg-android")
+    // unidbg 这套在 jitpack 上同时以两个组坐标存在（`com.github.zhkl0228` 与项目自己的
+    // `com.github.zhkl0228.unidbg`）。我们只保留前者（既有依赖声明用它），后者作为传递依赖
+    // 混进来就是同一个 jar 的两份 —— 同样是重复类。
+    exclude(group = "com.github.zhkl0228.unidbg", module = "unidbg-unicorn2")
+    exclude(group = "com.github.zhkl0228.unidbg", module = "unidbg")
 }
 
 android {

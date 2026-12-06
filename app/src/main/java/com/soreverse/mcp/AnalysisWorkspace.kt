@@ -40,7 +40,9 @@ import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -3680,11 +3682,24 @@ private fun FunctionsView(
                     )
                 }
             }
-            // 导出函数列表（对齐 btn_export，导出到剪贴板）
+            // 导出函数列表：写到导出目录（图标是 Save，语义就该是落文件）。
+            // 原来是复制到剪贴板——列表一大就截断，而且和 Save 图标不符。
             IconButton(onClick = {
-                copyToClipboard(context, shown.joinToString("\n") { "${it.addr}\t${it.name}\t${it.size}" }, zh)
+                val name = "functions_${System.currentTimeMillis()}.tsv"
+                val body = shown.joinToString("\n") { "${it.addr}\t${it.name}\t${it.size}" }
+                runCatching { java.io.File(exportsDir(context), name).writeText(body) }
+                    .onSuccess {
+                        android.widget.Toast.makeText(
+                            context,
+                            if (zh) "已导出 $name" else "Exported $name",
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                    .onFailure { e ->
+                        android.widget.Toast.makeText(context, e.message ?: "export failed", android.widget.Toast.LENGTH_SHORT).show()
+                    }
             }) {
-                Icon(Icons.Filled.Save, contentDescription = if (zh) "导出函数列表" else "export list", tint = cs.primary)
+                Icon(Icons.Filled.Save, contentDescription = if (zh) "导出函数列表到文件" else "export list to file", tint = cs.primary)
             }
         }
         // 状态行（tv_status：paddingH 14 / paddingTop 4，labelSmall 主色；仅筛选/排序非默认时显示）
@@ -3765,6 +3780,7 @@ private fun FunctionsView(
                     },
                     icon = Icons.Filled.Memory,
                     onPick = { row -> onSelect(row.title, row.text) },
+                    onLongPick = { row -> copyToClipboard(context, "${row.text}\t${row.title}", zh) },
                 )
             }
         }
@@ -6350,10 +6366,13 @@ private fun rowMatches(r: CfgTreeRow, blocks: List<CfgBlock>, insns: Map<Long, L
 
 /** 卡片列表（结构类视图共用：图标 + 标题 + 地址/元信息 + 类型 chip）。 */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun AnalysisCardList(
     rows: kotlin.collections.List<AnalysisRow>,
     icon: ImageVector,
     onPick: (AnalysisRow) -> Unit,
+    /** 长按动作（可选）：列表里快速复制地址/名称，不必点进详情页。 */
+    onLongPick: ((AnalysisRow) -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     LazyColumn(
@@ -6366,7 +6385,13 @@ private fun AnalysisCardList(
                     .padding(horizontal = 8.dp, vertical = 3.dp)
                     .clip(shape)
                     .background(cs.surfaceVariant)
-                    .clickable { onPick(row) }
+                    .then(
+                        if (onLongPick != null) {
+                            Modifier.combinedClickable(onClick = { onPick(row) }, onLongClick = { onLongPick(row) })
+                        } else {
+                            Modifier.clickable { onPick(row) }
+                        }
+                    )
                     .padding(12.dp),
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

@@ -52,7 +52,6 @@ import java.io.File
 import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 
 class McpHttpServer(private val context: Context, private val port: Int, private val host: String) : CoroutineScope {

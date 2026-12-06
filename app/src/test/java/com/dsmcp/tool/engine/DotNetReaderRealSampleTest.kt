@@ -11,7 +11,6 @@
 // 不是从被测代码里抄的。
 package com.dsmcp.tool.engine
 
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull

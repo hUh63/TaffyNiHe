@@ -1,7 +1,6 @@
 package com.soreverse.mcp.mcp.agent
 
 import com.soreverse.mcp.core.AppLog
-import com.soreverse.mcp.core.SettingsStore
 import com.soreverse.mcp.mcp.ToolCatalog
 import com.soreverse.mcp.mcp.ToolContext
 import java.io.File

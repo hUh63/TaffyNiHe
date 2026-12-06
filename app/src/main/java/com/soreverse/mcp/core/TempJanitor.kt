@@ -1,7 +1,6 @@
 package com.soreverse.mcp.core
 
 import android.content.Context
-import java.io.File
 
 /**
  * 缓存目录里的一次性中间产物清理器。

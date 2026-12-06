@@ -3,7 +3,6 @@ package com.soreverse.mcp
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,7 +56,6 @@ import com.soreverse.mcp.core.UpdateChannel
 import com.soreverse.mcp.core.UpdateCheckResult
 import com.soreverse.mcp.core.UpdateDownloadEvent
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import java.io.File
 import com.soreverse.mcp.core.safeLaunch
 

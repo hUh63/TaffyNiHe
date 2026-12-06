@@ -3,7 +3,6 @@ package com.soreverse.mcp.mcp
 import com.soreverse.mcp.core.intValue
 import com.soreverse.mcp.core.str
 import org.json.JSONArray
-import org.json.JSONObject
 
 /**
  * 借鉴 SOMCP v1.0.23 的 T1 审计批（上游 PR #179，30 个只读审计工具）。

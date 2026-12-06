@@ -8,7 +8,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.*
 import java.nio.*
-import java.nio.channels.FileChannel
 import java.nio.charset.StandardCharsets
 
 /**

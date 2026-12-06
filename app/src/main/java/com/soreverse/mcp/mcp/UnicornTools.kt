@@ -7,7 +7,6 @@ import com.soreverse.mcp.core.str
 import com.soreverse.mcp.nativecore.NativeEngine
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 
 /**
  * 塔菲逆核: Unicorn 直接 CPU 模拟工具(参考 Flutter解析工具的 libunicorn_java.so 独立模拟能力)。

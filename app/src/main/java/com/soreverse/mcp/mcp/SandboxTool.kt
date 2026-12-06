@@ -3,7 +3,6 @@ package com.soreverse.mcp.mcp
 import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
-import android.content.IntentSender
 import com.soreverse.mcp.core.PermissionManager
 import com.soreverse.mcp.core.RootShell
 import com.soreverse.mcp.core.err

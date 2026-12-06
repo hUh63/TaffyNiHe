@@ -6370,9 +6370,10 @@ private fun rowMatches(r: CfgTreeRow, blocks: List<CfgBlock>, insns: Map<Long, L
 private fun AnalysisCardList(
     rows: kotlin.collections.List<AnalysisRow>,
     icon: ImageVector,
-    onPick: (AnalysisRow) -> Unit,
     /** 长按动作（可选）：列表里快速复制地址/名称，不必点进详情页。 */
     onLongPick: ((AnalysisRow) -> Unit)? = null,
+    // onPick 必须保持最后一个参数：多处调用点用的是尾随 lambda，插到它后面会把 lambda 绑错。
+    onPick: (AnalysisRow) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     LazyColumn(

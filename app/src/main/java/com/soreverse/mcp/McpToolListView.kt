@@ -231,9 +231,6 @@ internal fun ToolSearchField(
     )
 }
 
-/** 分组小标题：图标 + 分类名 + 数量，下接 GroupDivider。 */
-@Composable
-
 /** 「常用」区：新手最先会用的工具。名字在目录里不存在时自动跳过（改名不会崩）。 */
 private val PINNED_TOOL_IDS = listOf(
     "taffy_so_open",
@@ -287,6 +284,8 @@ private fun PinnedToolRow(items: List<ToolListEntry>, onPick: ((ToolListEntry) -
     }
 }
 
+/** 分组小标题：图标 + 分类名 + 数量，下接 GroupDivider。 */
+@Composable
 private fun CategoryHeader(cat: String, count: Int, zh: Boolean) {
     Column(Modifier.fillMaxWidth()) {
         Spacer(Modifier.height(10.dp))

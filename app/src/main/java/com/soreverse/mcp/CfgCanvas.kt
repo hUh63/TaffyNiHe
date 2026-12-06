@@ -1209,7 +1209,7 @@ internal fun parseGraphInsns(jsonText: String): Map<Long, List<String>> {
 private fun cleanCfgInsnLine(raw: String): String? {
     val t = raw.trim().trimEnd()
     if (t.isEmpty()) return null
-    val m = Regex("^0x[0-9a-fA-F]+:?\\s+(.*)$").find(t)
+    val m = CodeRe.addrColonInsn.find(t)
     val body = (m?.groupValues?.get(1) ?: t).trim()
     // rizin 把注释（"; sym.xxx(...)"）也当作 body 的一行，会污染「N 条指令」计数与首行摘要。
     if (body.startsWith(";") || body.startsWith("//")) return null
@@ -1269,7 +1269,7 @@ internal fun parsePdfjLinear(jsonText: String): List<Pair<Long, String>> {
 internal fun parsePseudoBlocks(text: String): Map<Long, List<String>> {
     if (text.isBlank()) return emptyMap()
     val m = LinkedHashMap<Long, MutableList<String>>()
-    val re = Regex("^label_([0-9a-fA-F]+):?$")
+    val re = CodeRe.labelAddr
     var cur = -1L
     text.lineSequence().forEach { raw ->
         val t = raw.trim()

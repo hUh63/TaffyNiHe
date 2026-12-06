@@ -84,8 +84,12 @@ internal fun SettingsTunnelPage(
     var showImport by remember { mutableStateOf(false) }
     var importText by rememberSaveable { mutableStateOf("") }
 
-    // 状态轮询
-    LaunchedEffect(tunnelType) {
+    // 状态轮询：只在页面处于前台时跑。
+    // 隧道状态本身由前台服务/守护进程维持，界面在后台反复读它没有任何意义，
+    // 只会让设备在息屏时也按 3s 一次被唤醒。
+    val appForeground = rememberAppForeground()
+    LaunchedEffect(tunnelType, appForeground) {
+        if (!appForeground) return@LaunchedEffect
         while (true) {
             if (tunnelType == "cloudflare") {
                 cfStatus = tunnelStatusOf(context)
@@ -386,7 +390,9 @@ internal fun SettingsTunnelPage(
             var logLines by remember { mutableStateOf<List<String>>(emptyList()) }
             ToggleRow(if (t.zh) "显示日志" else "Show log", showLog) { showLog = it }
             if (showLog) {
-                LaunchedEffect(tunnelType) {
+                // 同上：前台才刷新日志，后台（或息屏）不读文件、不重组。
+                LaunchedEffect(tunnelType, appForeground) {
+                    if (!appForeground) return@LaunchedEffect
                     while (true) {
                         logLines = withContext(Dispatchers.IO) {
                             if (tunnelType == "cloudflare") cfTunnelLog(context).orEmpty()

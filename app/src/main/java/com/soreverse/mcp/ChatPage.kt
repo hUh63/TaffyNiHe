@@ -149,6 +149,11 @@ internal fun ChatPage(
         ChatMemory.sessionId.value = 0L
         ChatMemory.title.value = ""
         input = ""
+        // 指针也要清掉：否则杀进程重进会把「刚开的新对话」换成上一条旧对话
+        runCatching {
+            context.getSharedPreferences("ai-chat", android.content.Context.MODE_PRIVATE)
+                .edit().putLong("lastSession", 0L).apply()
+        }
     }
 
     fun openSession(id: Long) {
@@ -160,6 +165,7 @@ internal fun ChatPage(
         messages = s.messages.map { toUi(it) }
         ChatMemory.sessionId.value = s.id
         ChatMemory.title.value = s.title
+        rememberSession(s.id)
         showHistory = false
     }
 

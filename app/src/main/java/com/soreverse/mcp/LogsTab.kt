@@ -55,9 +55,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.snapshotFlow
 import com.soreverse.mcp.core.AppLog
 import com.soreverse.mcp.core.SettingsStore
+import com.soreverse.mcp.core.appLogLevelChar
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -74,10 +77,15 @@ internal fun LogsTab(t: UiText, settings: SettingsStore, onBack: (() -> Unit)? =
     var searchText by rememberSaveable { mutableStateOf("") }
     var contentVersion by remember { mutableStateOf(0L) }
     // 日志高频写入时，不要「每来一行」都触发一次全表过滤 + 逐行本地化（全在主线程）。
-    // 这里把刷新合并成 200ms 一次的节拍：写入仍然实时进列表，只是重组被限流。
+    // 但也不能用常驻定时器：旧实现是 while(true){ delay(200) }，页面挂着就永远 5Hz 唤醒，
+    // 一行日志都没有时同样在空转（切后台也照跑）。现在改成「写入去抖」：
+    // 只有真有新行时才醒一次，200ms 内的连续写入合并成一帧；后台期间不刷新，回前台补一帧。
     var pendingVersion by remember { mutableStateOf(0L) }
-    LaunchedEffect(Unit) {
-        while (true) {
+    val appForeground = rememberAppForeground()
+    LaunchedEffect(appForeground) {
+        if (!appForeground) return@LaunchedEffect
+        if (pendingVersion != contentVersion) contentVersion = pendingVersion
+        snapshotFlow { pendingVersion }.collectLatest {
             kotlinx.coroutines.delay(200)
             if (pendingVersion != contentVersion) contentVersion = pendingVersion
         }
@@ -106,10 +114,14 @@ internal fun LogsTab(t: UiText, settings: SettingsStore, onBack: (() -> Unit)? =
     // 过滤条件抽成局部函数：列表渲染用节流后的快照，而「复制 / 导出」必须取**最新**
     // 一份（节流最多落后 200ms，日志刷屏时点复制会少最后几行）。
     fun matchLine(line: String): Boolean {
+        // 级别判定取「第 2 个 token 的首字符」：旧实现用 `" E " in line`，
+        // 消息正文里恰好出现「 E 」就会被当成错误行；而且 AppLog 的级别只有单字符，
+        // 用子串匹配还会漏掉 F（assert 级）这类应当归到错误里的行。
+        val lv = appLogLevelChar(line)
         val levelMatch = when (logFilter) {
-            "E" -> " E " in line
-            "W" -> " W " in line
-            "I" -> " I " in line
+            "E" -> lv == 'E' || lv == 'F'
+            "W" -> lv == 'W'
+            "I" -> lv == 'I'
             else -> true
         }
         val searchMatch = searchText.isBlank() ||

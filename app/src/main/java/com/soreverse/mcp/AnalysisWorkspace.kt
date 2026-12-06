@@ -2019,7 +2019,7 @@ private fun HexLine(line: String) {
     if (line.isBlank()) { Spacer(Modifier.height(2.dp)); return }
     val hl = highlightHexLine(line)
     if (hl != null) { Text(hl, style = monoStyle()); return }
-    val parts = line.split(Regex("\\s{2,}"), limit = 3)
+    val parts = line.split(CodeRe.ws2, limit = 3)
     Row(Modifier.fillMaxWidth()) {
         Text(parts.getOrElse(0) { "" }, style = monoStyle(), color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (parts.size > 1) { Spacer(Modifier.size(8.dp)); Text(parts[1], style = monoStyle(), color = MaterialTheme.colorScheme.primary) }
@@ -2030,8 +2030,8 @@ private fun HexLine(line: String) {
 /** 单行 hexdump 的等宽分色（偏移 / 字节 / ASCII）；不像 hexdump 行则返回 null。 */
 @Composable
 private fun highlightHexLine(line: String): AnnotatedString? {
-    val parts = line.split(Regex("\\s{2,}"), limit = 3)
-    if (parts.size < 2 || !parts[0].matches(Regex("[0-9a-fA-F]{4,16}"))) return null
+    val parts = line.split(CodeRe.ws2, limit = 3)
+    if (parts.size < 2 || !CodeRe.hexOffset.matches(parts[0])) return null
     val offColor = MaterialTheme.colorScheme.onSurfaceVariant
     val hexColor = MaterialTheme.colorScheme.primary
     val ascColor = MaterialTheme.colorScheme.onSurface
@@ -2089,11 +2089,11 @@ private fun DisasmLine(line: String) {
         tokens.forEachIndexed { ti, tk ->
             if (ti > 0) append(" ")
             if (tk.isEmpty()) return@forEachIndexed
-            val isAlpha = tk.matches(Regex("[a-z][a-z0-9.]*"))
+            val isAlpha = CodeRe.mnemonic.matches(tk)
             val color = when {
-                tk.matches(Regex("(0x)?[0-9a-fA-F]{4,16}:?")) -> cs.onSurfaceVariant
-                tk.startsWith("#") || tk.matches(Regex("0x[0-9a-fA-F]+")) -> cs.secondary
-                tk.matches(Regex("(x|w|q|d|s|v)[0-9]{1,2}|sp|lr|pc|wzr|xzr|fp|rax|rbx|rcx|rdx|rsi|rdi")) -> cs.tertiary
+                CodeRe.addrTok.matches(tk) -> cs.onSurfaceVariant
+                tk.startsWith("#") || CodeRe.hexImm.matches(tk) -> cs.secondary
+                CodeRe.regTok.matches(tk) -> cs.tertiary
                 first && isAlpha -> cs.primary
                 else -> cs.onSurface
             }
@@ -4016,7 +4016,7 @@ private fun SearchView(
                         text = r.optString("stdout").ifBlank { r.optString("text") }
                         if (text.isNotBlank()) break
                     }
-                    val re = Regex("0x[0-9a-fA-F]{4,}")
+                    val re = CodeRe.codeAddr
                     val seen = LinkedHashSet<String>()
                     re.findAll(text).forEach { seen.add(it.value.lowercase()) }
                     seen.take(3000).map { a ->
@@ -4258,15 +4258,15 @@ private fun splitDisasmLine(line: String): Triple<String, String, String> {
     // 兼容两种写法：
     //   0x16c8: ff 83 02 d1    sub sp, sp, #0xa0   （原生 rizin 文本：地址后带冒号，机器码与指令之间为多个空格）
     //   0x16c8  sub sp, sp, #0xa0                  （无机器码）
-    val m = Regex("^(0x[0-9a-fA-F]+):?\\s+(.*)$").find(trimmed) ?: return Triple("", "", trimmed)
+    val m = CodeRe.addrColonInsn.find(trimmed) ?: return Triple("", "", trimmed)
     val addrOut = m.groupValues[1]
     val rest = m.groupValues[2]
     // 机器码与指令之间由 2+ 个空格分隔（native 输出 4 个空格）
-    val gap = Regex("\\s{2,}").find(rest)
+    val gap = CodeRe.ws2.find(rest)
     if (gap != null) {
         val head = rest.substring(0, gap.range.first).trim()
         val tail = rest.substring(gap.range.last + 1).trim()
-        val hexTok = Regex("^[0-9a-fA-F]{2}(?:\\s*[0-9a-fA-F]{2})*$")
+        val hexTok = CodeRe.hexBytesTok
         if (head.isNotEmpty() && tail.isNotEmpty() && hexTok.matches(head)) {
             val bytes = if (head.contains(' ')) head else head.chunked(2).joinToString(" ")
             return Triple(addrOut, bytes.lowercase(), tail)
@@ -4296,10 +4296,10 @@ private fun disasmInstrAnnotated(instr: String, cs: androidx.compose.material3.C
         code.split(" ").forEachIndexed { ti, tk ->
             if (ti > 0) append(" ")
             if (tk.isEmpty()) return@forEachIndexed
-            val isAlpha = tk.matches(Regex("[a-z][a-z0-9.]*"))
+            val isAlpha = CodeRe.mnemonic.matches(tk)
             val color = when {
-                tk.startsWith("#") || tk.matches(Regex("0x[0-9a-fA-F]+")) -> cs.secondary
-                tk.matches(Regex("(x|w|q|d|s|v)[0-9]{1,2}|sp|lr|pc|wzr|xzr|fp|rax|rbx|rcx|rdx|rsi|rdi")) -> cs.tertiary
+                tk.startsWith("#") || CodeRe.hexImm.matches(tk) -> cs.secondary
+                CodeRe.regTok.matches(tk) -> cs.tertiary
                 first && isAlpha -> cs.primary
                 else -> cs.onSurface
             }
@@ -5116,7 +5116,7 @@ private class FlattenReport(
 
 /** 从基本块指令摘要里取最后一个较小的立即数（状态常量）。 */
 private fun parseStateConst(summary: String): Long? {
-    val re = Regex("#(0x[0-9a-fA-F]+|[0-9]+)")
+    val re = CodeRe.immConst
     var last: Long? = null
     re.findAll(summary).forEach { m ->
         val t = m.groupValues[1]
@@ -5507,7 +5507,7 @@ private fun highlightPseudo(line: String, cs: androidx.compose.material3.ColorSc
     val comment = if (ci >= 0) line.substring(ci) else ""
     val mono = SpanStyle(fontFamily = FontFamily.Monospace, fontSize = AppText.label)
     return buildAnnotatedString {
-        val re = Regex("(\"(?:\\\\.|[^\"\\\\])*\")|('(?:\\\\.|[^'\\\\])*')|(0x[0-9a-fA-F]+)|(\\b\\d+\\b)|([A-Za-z_][A-Za-z0-9_]*)")
+        val re = CodeRe.pseudoToken
         var last = 0
         for (m in re.findAll(code)) {
             if (m.range.first > last) {
@@ -8674,12 +8674,12 @@ private fun splitInsn(line: String): Pair<String, String>? {
     var s = line.trim()
     if (s.isEmpty() || s.startsWith(";") || s.startsWith("//") || s.startsWith("//")) return null
     // 去掉行首地址：0x1234: / 1234: / 0x1234 后跟若干 hex 字节
-    s = s.replace(Regex("^0x[0-9a-fA-F]+\\s*:?\\s*"), "")
-    s = s.replace(Regex("^[0-9a-fA-F]{4,16}\\s*:?\\s*"), "")
+    s = s.replace(CodeRe.addrHead0x, "")
+    s = s.replace(CodeRe.addrHeadBare, "")
     // 去掉行内注释
     s = s.substringBefore(";").substringBefore("//").trim()
     if (s.isEmpty()) return null
-    val parts = s.split(Regex("\\s+"), limit = 2)
+    val parts = s.split(CodeRe.ws1, limit = 2)
     val mnem = parts[0].lowercase().trimEnd(',')
     if (mnem.isEmpty()) return null
     return mnem to (parts.getOrNull(1) ?: "")
@@ -8702,15 +8702,15 @@ private fun describeOperand(op: String): String {
         o.startsWith("[") -> "内存 " + o.replace("[", "[").replace("]", "]")
             .replace("#", "").let { "访问 $it" }
         o.startsWith("#") -> "立即数 ${o.substring(1)}"
-        o.matches(Regex("^[wx]\\d{1,2}$")) -> "通用寄存器 $o"
-        o.matches(Regex("^[wW]zr$|^[xX]zr$")) -> "零寄存器 $o"
+        CodeRe.genReg.matches(o) -> "通用寄存器 $o"
+        CodeRe.zeroReg.matches(o) -> "零寄存器 $o"
         o.equals("sp", true) || o.equals("wsp", true) -> "栈指针"
-        o.matches(Regex("^(lr|x30)$", RegexOption.IGNORE_CASE)) -> "链接寄存器（返回地址）"
-        o.matches(Regex("^(fp|x29)$", RegexOption.IGNORE_CASE)) -> "帧指针"
-        o.matches(Regex("^(pc|x15)$", RegexOption.IGNORE_CASE)) -> "程序计数器"
-        o.matches(Regex("^[vqds]\\d{1,2}$", RegexOption.IGNORE_CASE)) -> "SIMD/浮点寄存器 $o"
-        o.matches(Regex("^\\{.*\\}$")) -> "寄存器列表 $o"
-        o.startsWith("0x") || o.matches(Regex("^\\d+$")) -> "常量／偏移 $o"
+        CodeRe.lrReg.matches(o) -> "链接寄存器（返回地址）"
+        CodeRe.fpReg.matches(o) -> "帧指针"
+        CodeRe.pcReg.matches(o) -> "程序计数器"
+        CodeRe.simdReg.matches(o) -> "SIMD/浮点寄存器 $o"
+        CodeRe.regList.matches(o) -> "寄存器列表 $o"
+        o.startsWith("0x") || CodeRe.decImm.matches(o) -> "常量／偏移 $o"
         else -> "符号／标签 $o"
     }
 }
@@ -8854,14 +8854,14 @@ private fun parseAsmLines(input: String): List<AsmLine> {
         if (raw.isEmpty() || raw.startsWith(";") || raw.startsWith("//")) return@mapNotNull null
         var addr = ""
         var rest = raw
-        val m = Regex("^(0x[0-9a-fA-F]+|[0-9a-fA-F]{4,16})\\s*:?\\s+").find(raw)
+        val m = CodeRe.addrPrefix.find(raw)
         if (m != null) {
             addr = m.groupValues[1]
             rest = raw.substring(m.value.length).trim()
         }
         rest = rest.substringBefore(";").substringBefore("//").trim()
         if (rest.isEmpty()) return@mapNotNull null
-        val parts = rest.split(Regex("\\s+"), limit = 2)
+        val parts = rest.split(CodeRe.ws1, limit = 2)
         AsmLine(addr, parts[0].lowercase().trimEnd(','), parts.getOrNull(1)?.trim() ?: "", raw)
     }
 }

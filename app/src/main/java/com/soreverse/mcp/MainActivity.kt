@@ -210,7 +210,11 @@ internal fun IntegrityGate(content: @Composable () -> Unit) {
     LaunchedEffect(Unit) {
         result = withContext(Dispatchers.IO) { IntegrityGuard.verify(context.applicationContext) }
     }
-    LaunchedEffect(result?.trusted) {
+    // 轮询同样只在前台跑：校验结果只用于「启动态 + 常驻警示」，
+    // 应用在后台时没有任何人能看见它，3s 一次唤醒纯属耗电。回前台会自动补一次。
+    val appForeground = rememberAppForeground()
+    LaunchedEffect(result?.trusted, appForeground) {
+        if (!appForeground) return@LaunchedEffect
         while (result?.trusted == true) {
             delay(3_000)
             result = withContext(Dispatchers.IO) { IntegrityGuard.verify(context.applicationContext) }

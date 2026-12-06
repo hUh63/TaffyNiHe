@@ -178,3 +178,24 @@ object AppLog {
         else -> 1
     }
 }
+
+/**
+ * 取 AppLog 行文本里的级别字符，不分配任何字符串。
+ *
+ * 行格式是 `HH:mm:ss.SSS L tag: msg`（[nowText] 只产出「时间」一个 token），级别在**第 2 个** token。
+ * 两个坑：①按 `split(" ")[2]` 取到的是 tag 首字符；②用 `" E " in line` 判定会把
+ * 正文里恰好出现「 E 」的行误判成错误级。字符级扫描对两个问题都免疫，日志页每秒判上千行也不产生垃圾。
+ */
+internal fun appLogLevelChar(line: String): Char {
+    var i = 0
+    var token = 0
+    val n = line.length
+    while (i < n) {
+        while (i < n && line[i] == ' ') i++
+        if (i >= n) return ' '
+        if (token == 1) return line[i]
+        token++
+        while (i < n && line[i] != ' ') i++
+    }
+    return ' '
+}

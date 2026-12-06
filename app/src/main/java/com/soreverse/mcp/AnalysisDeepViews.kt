@@ -622,7 +622,7 @@ internal fun hardMatch(strings: List<String>): List<HardFinding> {
             out += HardFinding("反调试/环境", desc, "命中「$sig」：${ev.take(160)}", sev)
         }
     }
-    if (strings.any { it.matches(Regex("^sub_[0-9A-Fa-f]{4,}$")) }) {
+    if (strings.any { CodeRe.subName.matches(it) }) {
         out += HardFinding("符号剥离", "符号剥离 (sub_ 命名)", "大量函数名为 sub_xxxx，符号表可能被剥离。", "low")
     }
     return out

@@ -5,6 +5,12 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -145,6 +151,8 @@ internal fun ToolStatsSection(t: UiText, settings: SettingsStore) {
     val recent = remember(snapshot) {
         runCatching { com.soreverse.mcp.core.ToolStats.recent().asReversed().take(12) }.getOrDefault(emptyList())
     }
+    // 点任一行展开：完整参数（敏感键已打码）与完整错误——聚合统计回答不了「我那次为什么失败」。
+    var callDetail by remember { mutableStateOf<com.soreverse.mcp.core.ToolStats.RecentCall?>(null) }
     if (recent.isNotEmpty()) {
         Spacer(Modifier.height(8.dp))
         Text(
@@ -159,8 +167,7 @@ internal fun ToolStatsSection(t: UiText, settings: SettingsStore) {
                 append("  ")
                 append(c.micros / 1000)
                 append("ms")
-                if (c.argKeys.isNotBlank()) append("  ").append(c.argKeys)
-                if (!c.ok && c.error.isNotBlank()) append("  ").append(c.error.take(60))
+                if (c.args.isNotBlank()) append("  ").append(c.args)
             }
             Text(
                 line,
@@ -168,8 +175,35 @@ internal fun ToolStatsSection(t: UiText, settings: SettingsStore) {
                 color = if (c.ok) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { callDetail = c }
+                    .padding(vertical = 4.dp),
             )
         }
+        Text(
+            if (t.zh) "点一行查看完整参数与错误" else "tap a row for full args and error",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+        )
+    }
+    callDetail?.let { c ->
+        AlertDialog(
+            onDismissRequest = { callDetail = null },
+            title = { Text(if (c.ok) "✓ ${c.name}" else "✗ ${c.name}", style = MaterialTheme.typography.titleSmall) },
+            text = {
+                Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+                    StatDetailRow(if (t.zh) "时间" else "Time", SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(Date(c.at)))
+                    StatDetailRow(if (t.zh) "耗时" else "Elapsed", "${c.micros / 1000} ms")
+                    StatDetailRow(if (t.zh) "结果" else "Result", if (c.ok) (if (t.zh) "成功" else "ok") else (if (t.zh) "失败" else "failed"))
+                    StatDetailRow(if (t.zh) "参数" else "Args", c.args.ifBlank { if (t.zh) "（无参数）" else "(none)" }, mono = true)
+                    if (c.error.isNotBlank()) {
+                        StatDetailRow(if (t.zh) "错误" else "Error", c.error, mono = true)
+                    }
+                }
+            },
+            confirmButton = { TextButton({ callDetail = null }) { Text(if (t.zh) "关闭" else "Close") } },
+        )
     }
     Spacer(Modifier.height(8.dp))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -317,5 +351,22 @@ internal fun TunnelStatsSection(t: UiText) {
             val ts = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
             tunnelStatsExportLauncher.launch("tunnel_stats_$ts.json")
         }, Modifier.weight(1f))
+    }
+}
+
+/** 详情对话框里的一行「标签 / 值」，值可换行（错误信息常是多行）。 */
+@Composable
+private fun StatDetailRow(label: String, value: String, mono: Boolean = false) {
+    Column(Modifier.padding(vertical = 4.dp)) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.bodySmall,
+            fontFamily = if (mono) FontFamily.Monospace else null,
+        )
     }
 }

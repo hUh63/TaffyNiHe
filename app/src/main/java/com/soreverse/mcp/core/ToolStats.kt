@@ -60,6 +60,8 @@ object ToolStats {
         val ok: Boolean,
         val micros: Long,
         val argKeys: String,
+        /** 键=值 一行摘要（敏感键打码、长值截断），见 [ArgSummary]。 */
+        val args: String,
         val error: String,
     )
 
@@ -76,7 +78,14 @@ object ToolStats {
         }
     }
 
-    fun record(name: String, ok: Boolean, micros: Long, error: String = "", argKeys: String = "") {
+    fun record(
+        name: String,
+        ok: Boolean,
+        micros: Long,
+        error: String = "",
+        argKeys: String = "",
+        argsSummary: String = "",
+    ) {
         if (!enabled) return
         val s = stats.computeIfAbsent(name) { Stat() }
         synchronized(s) {
@@ -87,7 +96,17 @@ object ToolStats {
             if (!ok) s.lastError = error
             s.lastAt = System.currentTimeMillis()
         }
-        pushRecent(RecentCall(System.currentTimeMillis(), name, ok, micros, argKeys.take(120), error.take(200)))
+        pushRecent(
+            RecentCall(
+                at = System.currentTimeMillis(),
+                name = name,
+                ok = ok,
+                micros = micros,
+                argKeys = argKeys.take(120),
+                args = argsSummary.take(240),
+                error = error.take(600),
+            ),
+        )
         maybePersist()
     }
 

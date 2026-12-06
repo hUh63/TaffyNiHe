@@ -91,7 +91,7 @@ internal fun describeOverview(ov: JSONObject, json: JSONObject?, sb: StringBuild
         sb.append("架构: ").append(ov.optString("architecture", "-"))
         if (ov.has("bits")) sb.append("/${ov.optInt("bits")}bit")
         sb.append("\n")
-        sb.append("大小: ").append(fmtBytes(ov.optLong("size", 0L))).append("\n")
+        sb.append("大小: ").append(fmtBytesLocal(ov.optLong("size", 0L))).append("\n")
         sb.append("类型: ").append(ov.optString("elfType", "-")).append("\n")
         sb.append("入口点: ").append(ov.optString("entryPoint", "0x0")).append("\n")
         sb.append("字节序: ").append(ov.optString("endian", "-")).append("\n")
@@ -106,7 +106,7 @@ internal fun describeOverview(ov: JSONObject, json: JSONObject?, sb: StringBuild
         sb.append("Arch: ").append(ov.optString("architecture", "-"))
         if (ov.has("bits")) sb.append("/${ov.optInt("bits")}bit")
         sb.append("\n")
-        sb.append("Size: ").append(fmtBytes(ov.optLong("size", 0L))).append("\n")
+        sb.append("Size: ").append(fmtBytesLocal(ov.optLong("size", 0L))).append("\n")
         sb.append("Type: ").append(ov.optString("elfType", "-")).append("\n")
         sb.append("Entry: ").append(ov.optString("entryPoint", "0x0")).append("\n")
         sb.append("Endian: ").append(ov.optString("endian", "-")).append("\n")
@@ -338,7 +338,7 @@ internal fun describeOverviewExtras(ov: JSONObject, sb: StringBuilder, zh: Boole
             val label = if (zh) fieldLabelCh(k) else k
             val vStr = when (v) {
                 is Boolean -> if (v) (if (zh) "是" else "Yes") else (if (zh) "否" else "No")
-                is Number -> if (k == "size") fmtBytes(v.toLong()) else v.toString()
+                is Number -> if (k == "size") fmtBytesLocal(v.toLong()) else v.toString()
                 else -> v?.toString() ?: "-"
             }
             sb.append("$pad$label: $vStr\n")
@@ -348,7 +348,7 @@ internal fun describeOverviewExtras(ov: JSONObject, sb: StringBuilder, zh: Boole
 internal fun gh(s: String?): Boolean = !s.isNullOrBlank()
 
 /** 组装 overview "其他信息" 的可读文字（供详细模式卡片显示；简洁模式直接写入 StringBuilder） */
-private fun overviewExtrasText(ov: JSONObject, zh: Boolean): String {
+internal fun overviewExtrasText(ov: JSONObject, zh: Boolean): String {
     val sb = StringBuilder()
     describeOverviewExtras(ov, sb, zh)
     return sb.toString()
@@ -395,7 +395,7 @@ internal fun fieldLabelCh(k: String): String = when (k) {
     else -> k
 }
 
-internal fun fmtBytes(v: Long): String {
+private fun fmtBytesLocal(v: Long): String {
     val units = arrayOf("B", "KB", "MB", "GB"); var u = 0; var value = v.toDouble()
     while (value >= 1024 && u < units.size - 1) { value /= 1024; u++ }
     return "%.1f %s".format(value, units[u])

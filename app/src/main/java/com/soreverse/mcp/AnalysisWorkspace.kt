@@ -1502,6 +1502,12 @@ private fun MetricRowFull(vararg pairs: Pair<String, String>) {
 }
 
 
+private fun fmtBytes(v: Long): String {
+    val units = arrayOf("B", "KB", "MB", "GB"); var u = 0; var value = v.toDouble()
+    while (value >= 1024 && u < units.size - 1) { value /= 1024; u++ }
+    return "%.1f %s".format(value, units[u])
+}
+
 /** 工作台顶层标签（IDA 风格）：可选带关闭按钮。 */
 @Composable
 private fun WbTab(label: String, selected: Boolean, onClose: (() -> Unit)? = null, onClick: () -> Unit) {

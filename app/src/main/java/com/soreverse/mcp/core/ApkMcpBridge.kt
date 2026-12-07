@@ -265,29 +265,9 @@ class ApkMcpBridge(private val settings: SettingsStore) {
     }
 
     private val connections = CopyOnWriteArrayList<BridgeConnection>()
-    private val stateListeners = CopyOnWriteArrayList<() -> Unit>()
 
     init {
         syncConnectionsFromSettings()
-    }
-
-    /**
-     * Register a listener to be notified when bridge state changes.
-     * Returns a function to unregister the listener.
-     */
-    fun addStateListener(listener: () -> Unit): () -> Unit {
-        stateListeners.add(listener)
-        return { stateListeners.remove(listener) }
-    }
-
-    private fun notifyStateListeners() {
-        stateListeners.forEach { listener ->
-            try {
-                listener()
-            } catch (e: Exception) {
-                AppLog.w("State listener failed: ${e.message}")
-            }
-        }
     }
 
     /**

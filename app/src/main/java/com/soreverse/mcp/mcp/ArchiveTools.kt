@@ -27,19 +27,6 @@ object ArchiveTools {
     private const val MAX_TAR_ENTRY_BYTES = 256L * 1024 * 1024
 
     /** 安全加固：zip 条目读取上限（防 zip 炸弹/超大条目 OOM）。 */
-    private fun readZipEntryCapped(zis: java.util.zip.ZipInputStream, limit: Long = MAX_TAR_ENTRY_BYTES): ByteArray {
-        val out = java.io.ByteArrayOutputStream()
-        val buf = ByteArray(64 * 1024)
-        var total = 0L
-        while (true) {
-            val n = zis.read(buf)
-            if (n < 0) break
-            total += n
-            if (total > limit) throw IllegalStateException("zip 条目过大 (>${limit / 1024 / 1024}MB 上限)")
-            out.write(buf, 0, n)
-        }
-        return out.toByteArray()
-    }
 
     // ── 工具函数 ──
 
@@ -71,16 +58,6 @@ object ArchiveTools {
         }
     }
 
-    private fun formatName(format: String): String = when (format) {
-        "zip" -> "ZIP"
-        "tar" -> "TAR"
-        "tar.gz", "tgz" -> "TAR.GZ"
-        "tar.bz2" -> "TAR.BZ2"
-        "gz" -> "GZip"
-        "bz2" -> "BZip2"
-        "7z" -> "7z"
-        else -> format
-    }
 
     // ── TAR 格式实现 (USTAR) ──
 

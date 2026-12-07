@@ -672,11 +672,6 @@ $historyRows
 </body></html>"""
     }
 
-    private fun sseHello(): String {
-        val endpoint = JSONObject().put("uri", "/messages").put("method", "POST")
-        return "event: endpoint\ndata: $endpoint\n\n: Taffy ready\n\n"
-    }
-
     private fun dispatchBody(body: String, methods: MutableSet<String>): Any {
         val trimmed = body.trim()
         if (trimmed.isEmpty()) return jsonRpcError(JSONObject.NULL, -32700, "Parse error")
@@ -969,6 +964,14 @@ $historyRows
     }
 
     private fun callToolPayload(name: String, args: JSONObject): JSONObject {
+        // 设置里禁用过的工具：连调用也拒绝（客户端可能缓存着旧的 tools/list 列表，
+        // 只从列表里隐藏是不够的）。taffy_unified 的目标工具在递归调用时同样会被拦。
+        if (isToolDisabled(settingsRef, name)) {
+            return err(
+                "TOOL_DISABLED",
+                "tool '$name' is disabled in Settings → 编辑校验与审计 → 禁用工具",
+            )
+        }
         // 统一工具模式分发：taffy_unified 按 tool 参数路由到目标工具（内置或桥接）
         if (name == UNIFIED_TOOL) return handleUnifiedCall(args)
         val native = EngineProvider.get(context)
@@ -1283,13 +1286,16 @@ $historyRows
         val includeCategory = settings.includeCategoryInSchema
         val lean = settings.leanTools
         val mergedHash = apkBridge.mergedTools().map { it.name }.hashCode()
-        val key = "$includeCategory|$lean|${settings.apkMcpMergeTools}|${settings.apkMcpAutoProbe}|$mergedHash"
+        // 禁用的工具有变化时缓存必须失效，否则客户端继续看到旧列表
+        val key = "$includeCategory|$lean|${settings.apkMcpMergeTools}|${settings.apkMcpAutoProbe}|$mergedHash|${settings.disabledTools}"
         toolsCacheValue?.takeIf { toolsCacheKey == key }?.let { return it }
         val out = JSONArray()
         ToolCatalog.ALL.forEach { handler ->
             // leanTools=true hides generic (non-RE) utilities from tools/list to cut
             // token noise; they stay callable by name and return when leanTools=false.
             if (lean && handler.meta.generic) return@forEach
+            // 设置里禁用的工具不出现在 tools/list
+            if (isToolDisabled(settings, handler.meta.name)) return@forEach
             out.put(ToolCatalog.toolDescriptor(handler, includeCategory, leanDesc = lean))
         }
         if (settings.apkMcpMergeTools) {
@@ -1299,6 +1305,7 @@ $historyRows
                 else if (settings.apkMcpAutoProbe) apkBridge.probe().let { apkBridge.mergedTools() }
                 else emptyList()
             toolsToShow.forEach { td ->
+                if (isToolDisabled(settings, td.name)) return@forEach
                 val schema = td.inputSchema ?: JSONObject().put("type", "object").put("properties", JSONObject())
                 val obj = JSONObject()
                     .put("name", td.name)

@@ -513,14 +513,6 @@ object ElfOverviewBuilder {
             .put("detail", detail)
             .put("text", title)
 
-    private fun recommendItem(id: String, tone: String, title: String, detail: String): JSONObject =
-        JSONObject()
-            .put("id", id)
-            .put("tone", tone)
-            .put("title", title)
-            .put("detail", detail)
-            .put("text", "• $title：$detail")
-
     private fun attackItem(id: String, tone: String, title: String, value: String, detail: String): JSONObject =
         JSONObject()
             .put("id", id)

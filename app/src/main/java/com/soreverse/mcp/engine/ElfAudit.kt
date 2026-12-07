@@ -20,20 +20,12 @@ internal object ElfAudit {
 
     // ── shared byte readers (ElfParser.Reader is private) ──
 
-    private fun u16(data: ByteArray, off: Int, little: Boolean): Int {
-        if (off < 0 || off + 2 > data.size) return 0
-        return ByteBuffer.wrap(data, off, 2).order(order(little)).short.toInt() and 0xffff
-    }
 
     private fun u32(data: ByteArray, off: Int, little: Boolean): Long {
         if (off < 0 || off + 4 > data.size) return 0L
         return ByteBuffer.wrap(data, off, 4).order(order(little)).int.toLong() and 0xffffffffL
     }
 
-    private fun u64(data: ByteArray, off: Int, little: Boolean): Long {
-        if (off < 0 || off + 8 > data.size) return 0L
-        return ByteBuffer.wrap(data, off, 8).order(order(little)).long
-    }
 
     private fun order(little: Boolean) = if (little) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN
 

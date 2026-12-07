@@ -16,20 +16,7 @@ internal object NativeProfile {
         ).int.toLong() and 0xffffffffL
     }
 
-    private fun sectionBytes(data: ByteArray, section: SectionInfo): ByteArray? {
-        if (section.type == 8L || section.size <= 0) return null
-        val start = section.offset.toInt().coerceIn(0, data.size)
-        val end = minOf(data.size, start + section.size.toInt())
-        if (start >= end) return null
-        return data.copyOfRange(start, end)
-    }
 
-    private fun cstr(data: ByteArray, offset: Int): String {
-        if (offset < 0 || offset >= data.size) return ""
-        var end = offset
-        while (end < data.size && data[end] != 0.toByte()) end++
-        return String(data, offset, end - offset, Charsets.UTF_8)
-    }
 
     // ── android_ident_note ──
 

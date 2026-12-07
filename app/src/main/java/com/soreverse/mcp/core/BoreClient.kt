@@ -187,6 +187,9 @@ class BoreClient(
             isDaemon = true
             name = "bore-tunnel"
         }
+        // 连接总超时：TCP 能连上但服务器不回 Hello 时，不设这道闸会一直挂着
+        cancelConnectTimeout()
+        startConnectTimeoutChecker(runGeneration)
         tunnelThread?.start()
     }
 
@@ -269,9 +272,6 @@ class BoreClient(
         fireEvent("${now()} ⚠ 未知响应: ${respStr.take(80)}")
         return -1
     }
-
-    private fun escapeJson(s: String): String =
-        s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")
 
     private fun parseHelloResponse(json: String): Int {
         val keyIdx = json.indexOf("\"Hello\"")

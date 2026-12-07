@@ -2813,7 +2813,7 @@ private fun ElfMetaView(
             when {
                 ws.isBlank() -> AnalysisEmptyState(
                     title = if (zh) "未打开工作区" else "No workspace",
-                    hint = if (zh) "点顶部「选文件」按钮选择文件" else "Tap Open (top bar) to pick a file",
+                    hint = if (zh) "点左上角 ≡ 打开侧栏，点「选文件」" else "Open the ≡ rail (top-left) and tap Pick file",
                 )
                 loading -> AnalysisLoading()
                 rows.isEmpty() && error.isNotBlank() -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3364,7 +3364,7 @@ private fun FunctionsView(
             when {
                 ws.isBlank() -> AnalysisEmptyState(
                     title = if (zh) "未打开工作区" else "No workspace",
-                    hint = if (zh) "点顶部「选文件」按钮选择文件" else "Open the ≡ rail (top-left) to pick a file",
+                    hint = if (zh) "点左上角 ≡ 打开侧栏，点「选文件」" else "Open the ≡ rail (top-left) and tap Pick file",
                 )
                 tools.viewLoading == cacheKey && all.isEmpty() -> AnalysisLoading()
                 all.isEmpty() && !tools.viewCache.containsKey(cacheKey) -> {
@@ -3849,7 +3849,7 @@ private fun SearchView(
             when {
                 ws.isBlank() -> AnalysisEmptyState(
                     title = if (zh) "未打开工作区" else "No workspace",
-                    hint = if (zh) "点顶部「选文件」按钮选择文件" else "Open the ≡ rail (top-left) to pick a file",
+                    hint = if (zh) "点左上角 ≡ 打开侧栏，点「选文件」" else "Open the ≡ rail (top-left) and tap Pick file",
                 )
                 busy && rows.isEmpty() -> AnalysisLoading()
                 rows.isEmpty() && notice.isNotBlank() -> AnalysisEmptyState(
@@ -5658,7 +5658,7 @@ private fun CfgView(
             when {
                 ws.isBlank() -> AnalysisEmptyState(
                     title = if (zh) "未打开工作区" else "No workspace",
-                    hint = if (zh) "点顶部「选文件」按钮选择文件" else "Pick a file from the top bar",
+                    hint = if (zh) "点左上角 ≡ 打开侧栏，点「选文件」" else "Open the ≡ rail (top-left) and tap Pick file",
                 )
                 target.isBlank() -> AnalysisEmptyState(
                     title = if (zh) "请先在函数列表里选择一个函数" else "Pick a function first",
@@ -6273,7 +6273,7 @@ private fun ListScaffold(
             when {
                 ws.isBlank() -> AnalysisEmptyState(
                     title = if (zh) "未打开工作区" else "No workspace",
-                    hint = if (zh) "点顶部「选文件」按钮选择文件" else "Open the ≡ rail (top-left) to pick a file",
+                    hint = if (zh) "点左上角 ≡ 打开侧栏，点「选文件」" else "Open the ≡ rail (top-left) and tap Pick file",
                 )
                 tools.viewLoading == cacheKey && rows.isEmpty() -> AnalysisLoading()
                 rows.isEmpty() && !tools.viewCache.containsKey(cacheKey) -> AnalysisErrorBanner(
@@ -7345,7 +7345,7 @@ private fun RzViewScaffold(
             when {
                 ws.isBlank() -> AnalysisEmptyState(
                     title = if (zh) "未打开工作区" else "No workspace",
-                    hint = if (zh) "点顶部「选文件」按钮选择文件" else "Open the ≡ rail (top-left) to pick a file",
+                    hint = if (zh) "点左上角 ≡ 打开侧栏，点「选文件」" else "Open the ≡ rail (top-left) and tap Pick file",
                 )
                 loading -> AnalysisLoading()
                 error.isNotBlank() -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -13187,7 +13187,8 @@ private fun CallGraphGraphPane(
     var graphMode by remember { mutableStateOf("hot") }
     var depthText by remember { mutableStateOf("2") }
     var maxText by remember { mutableStateOf("120") }
-    var root by rememberSaveable { mutableStateOf("") }
+    // 根函数名按 ws 分桶：换文件后旧名字在新 SO 里不存在，会让「根展开」静默出空图
+    var root by rememberSaveable(ws) { mutableStateOf("") }
     var rebuild by remember { mutableStateOf(0) }
     var optionsOpen by remember { mutableStateOf(false) }
     var query by remember(ws) { mutableStateOf(findQ) }

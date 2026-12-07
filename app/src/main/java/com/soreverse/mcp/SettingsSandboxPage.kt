@@ -34,6 +34,7 @@ import com.soreverse.mcp.core.PermissionManager
 import com.soreverse.mcp.core.RootShell
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import com.soreverse.mcp.core.safeLaunch
@@ -174,7 +175,8 @@ internal fun SettingsSandboxPage(t: UiText) {
                                             if (alive) (if (zh) "进程存活 (pid=${out.split(' ').firstOrNull()})" else "alive (pid=${out.split(' ').firstOrNull()})")
                                             else (if (zh) "进程已退出/被杀" else "process exited/killed"),
                                     )
-                                    if (alive && !cancelWatch) Thread.sleep(interval * 1000L)
+                                    // delay 而不是 Thread.sleep：这里在 Dispatchers.IO 上，睡住会占用 IO 线程
+                                    if (alive && !cancelWatch) delay(interval * 1000L)
                                 }
                                 if (cancelWatch) lines.add(if (zh) "（已手动取消）" else "(cancelled)")
                                 lines.joinToString("\n")

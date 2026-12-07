@@ -3699,11 +3699,14 @@ private fun SearchView(
         if (typeIdx == 8) {
             if (busy) return
             busy = true
-            header = if (zh) "搜索中…" else "searching…"
+            header = if (zh) "搜索中…（函数 / 符号 / 字符串）" else "searching… (fn / sym / str)"
             scope.safeLaunch {
-                val merged = withContext(Dispatchers.IO) {
+                val (merged, truncated) = withContext(Dispatchers.IO) {
                     runCatchingCancellable {
                         val acc = ArrayList<AnalysisRow>()
+                        // 每个类型只取前 3000 条参与匹配；触顶时要告诉用户「可能不完整」，
+                        // 否则「搜不到」会被误解成「不存在」。
+                        var cut = false
                         for ((view, field) in listOf(
                             "functions" to "name",
                             "symbols" to "name",
@@ -3711,6 +3714,7 @@ private fun SearchView(
                         )) {
                             val json = rawListCall(context, ws, view, "", 3000)
                             val base = rowsOf(json?.toString(), view)
+                            if (base.size >= 3000) cut = true
                             val sel = exbinFilterRows(base, q, caseSensitive, useRegex, field, tools.sigCache)
                             val label = when (view) {
                                 "functions" -> if (zh) "函数" else "fn"
@@ -3727,12 +3731,16 @@ private fun SearchView(
                             }
                         }
                         // 同名符号/同一字符串会重复返回（symtab + dynsym 各一条），按 key 去重
-                        acc.distinctBy { it.key }
-                    }.getOrDefault(emptyList())
+                        acc.distinctBy { it.key } to cut
+                    }.getOrDefault(emptyList<AnalysisRow>() to false)
                 }
                 rows = merged
                 header = if (zh) "搜索结果 (\"$q\") — ${merged.size} 个" else "search results (\"$q\") — ${merged.size}"
-                if (merged.isEmpty()) notice = if (zh) "没有匹配结果" else "no matches"
+                notice = when {
+                    merged.isEmpty() -> if (zh) "没有匹配结果" else "no matches"
+                    truncated -> if (zh) "结果基于每个类型的前 3000 条（大文件可能不完整，可改用具体搜索类型）" else "scanned first 3000 rows per type; narrow the type for full coverage"
+                    else -> ""
+                }
                 busy = false
             }
             return
@@ -3755,7 +3763,11 @@ private fun SearchView(
             val sel = exbinFilterRows(base, q, caseSensitive, useRegex, src.second, tools.sigCache)
             rows = sel
             header = if (zh) "搜索结果 (\"$q\") — ${sel.size} 个" else "search results (\"$q\") — ${sel.size}"
-            if (sel.isEmpty()) notice = if (zh) "没有匹配结果" else "no matches"
+            notice = when {
+                sel.isEmpty() -> if (zh) "没有匹配结果" else "no matches"
+                base.size >= 3000 -> if (zh) "只扫描了前 3000 条（大文件可能不完整）" else "scanned only the first 3000 rows; results may be incomplete"
+                else -> ""
+            }
             busy = false
         }
     }

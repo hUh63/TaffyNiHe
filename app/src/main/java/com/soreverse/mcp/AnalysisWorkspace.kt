@@ -1311,7 +1311,11 @@ private fun ResultStream(tools: ToolPagesState, zh: Boolean) {
         Spacer(Modifier.size(4.dp))
         Box(Modifier.weight(1f).fillMaxWidth()) {
             if (current == null) {
-                Text(if (zh) "暂无结果，请执行分析工具" else "No results yet, run a tool", modifier = Modifier.align(Alignment.Center), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                // 统一空态（与其它视图一致）：原来是一行居中的纯文本
+                AnalysisEmptyState(
+                    title = if (zh) "暂无结果" else "No results yet",
+                    hint = if (zh) "执行分析工具后，输出会显示在这里" else "Run an analysis tool and its output shows here",
+                )
             } else if (viewMode == 2) {
                 LazyColumn(Modifier.fillMaxSize()) {
                     items(current.text.split("\n")) { line -> DisasmLine(line) }

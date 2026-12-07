@@ -169,7 +169,7 @@ internal fun SettingsApkSignPage(
                 settings.apkKeepV2V3WhenNoSign,
             ) { settings.apkKeepV2V3WhenNoSign = it; refresh++ }
         }
-    
+
             }
         }
     }
@@ -394,7 +394,7 @@ internal fun SettingsTempWorkspacePage(
                 PrimaryActionButton(if (t.zh) "清理全部临时工作区" else "Clean all temp workspaces", { showCleanConfirm = true }, modifier = Modifier.fillMaxWidth(), leading = Icons.Default.Delete)
             }
         }
-    
+
             }
         }
     }
@@ -519,7 +519,7 @@ internal fun SettingsWorkspacePage(
                 onClick = onOpenTemp,
             )
         }
-    
+
             }
         }
     }

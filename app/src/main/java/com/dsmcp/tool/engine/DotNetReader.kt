@@ -895,7 +895,7 @@ internal object DotNetReader {
             0x01 -> typeRefName(m, row)
             0x02 -> fullTypeName(m, row)
             0x1A -> m.stringAt(m.read(0x1A, row, "Name"))
-            0x1B -> "TypeSpec(blob)" 
+            0x1B -> "TypeSpec(blob)"
             else -> "table$table#$row"
         }
     }

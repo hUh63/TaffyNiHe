@@ -99,7 +99,7 @@ object McpClientTool {
                 }
 
                 "test" -> {
-                    val ep = McpClientStore.resolve(c, args.str("endpoint")) 
+                    val ep = McpClientStore.resolve(c, args.str("endpoint"))
                         ?: return err("ENDPOINT_NOT_FOUND", "未找到端点（先在 save 里存一个，或用 endpoint 指定 id/url）")
                     val started = System.currentTimeMillis()
                     val session = McpClientSession(ep)

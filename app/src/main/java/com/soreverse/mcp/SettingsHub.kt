@@ -217,7 +217,7 @@ internal fun SettingsHub(
                 // 合并强相关入口：工具调用统计 + 隧道稳定性 同属「运行时统计」，合并到同一页。
                 GlassGroup { Column(Modifier.padding(12.dp)) { ToolStatsSection(t, settings) } }
                 GlassGroup { Column(Modifier.padding(12.dp)) { TunnelStatsSection(t) } }
-            
+
                     }
                 }
             }
@@ -229,7 +229,7 @@ internal fun SettingsHub(
                     Column(
                         Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) { GlassGroup { Column(Modifier.padding(12.dp)) { TunnelStatsSection(t) } } 
+                    ) { GlassGroup { Column(Modifier.padding(12.dp)) { TunnelStatsSection(t) } }
                     }
                 }
             }
@@ -258,7 +258,7 @@ internal fun SettingsHub(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-            
+
                     }
                 }
             }
@@ -314,7 +314,7 @@ internal fun SettingsHub(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                
+
                         }
                     }
                 }

@@ -316,7 +316,7 @@ internal fun SettingsPermissionsPage(t: UiText, onBack: () -> Unit) {
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             )
         }
-    
+
             }
         }
     }

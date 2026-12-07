@@ -2553,7 +2553,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                         EditorCommands.grouped().forEach { (g, _) ->
                             val group = filtered.filter { it.group == g }
                             if (group.isEmpty()) return@forEach
-                            item { 
+                            item {
                                 Text(
                                     group.first().groupLabel(zh),
                                     style = MaterialTheme.typography.labelSmall,

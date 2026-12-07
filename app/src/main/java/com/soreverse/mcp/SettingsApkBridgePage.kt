@@ -166,7 +166,7 @@ internal fun SettingsApkBridgePage(
                     )
                 }
             }
-    
+
             // ── 选项 ──
             GlassGroup(title = if (zh) "选项" else "Options") {
                 ToggleRow(if (zh) "持续自动探测" else "Continuous auto-probe", apkAutoProbe) { apkAutoProbe = it; settings.apkMcpAutoProbe = it }
@@ -182,7 +182,7 @@ internal fun SettingsApkBridgePage(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp),
             )
-    
+
             // ── 探测全部 ──
             GlassGroup {
                 Row(Modifier.padding(14.dp)) {
@@ -205,7 +205,7 @@ internal fun SettingsApkBridgePage(
                     )
                 }
             }
-        
+
             }
         }
     }

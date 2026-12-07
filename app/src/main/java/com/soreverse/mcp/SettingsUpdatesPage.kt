@@ -399,7 +399,7 @@ internal fun SettingsUpdatesPage(
                 }
             }
         }
-    
+
             }
         }
     }

@@ -318,7 +318,7 @@ object CodeHighlighter {
                 i = end
                 continue
             }
-            // JSON 键: "key": 
+            // JSON 键: "key":
             if (json && ch == '"') {
                 var j = i + 1
                 while (j < n && line[j] != '"') j++

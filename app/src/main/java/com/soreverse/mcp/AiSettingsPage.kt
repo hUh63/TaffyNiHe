@@ -580,7 +580,7 @@ internal fun SettingsAiDeepPage(
                 settings.aiSystemPrompt = systemPrompt
             }, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp))
         }
-    
+
         GlassGroup(
             title = if (t.zh) "本地 AI 网关" else "Local AI gateway",
             footer = if (t.zh) "把这里配好的渠道暴露成 OpenAI 兼容的 /v1/chat/completions，电脑上的 ChatBox / Cherry Studio / Cline 直接当 OpenAI 用，key 不用再填一遍。只监听 127.0.0.1——要给电脑用请先 adb forward tcp:端口 tcp:端口，或开隧道。只支持 OpenAI 兼容渠道；anthropic/gemini 会明确拒绝而不是猜着转协议。"

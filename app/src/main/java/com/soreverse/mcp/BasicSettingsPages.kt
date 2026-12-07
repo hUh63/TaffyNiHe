@@ -269,7 +269,7 @@ internal fun SettingsKeepAlivePage(
                 }, Modifier.fillMaxWidth())
             }
         }
-    
+
             }
         }
     }
@@ -324,7 +324,7 @@ internal fun SettingsLimitsPage(
             GroupDivider()
             NumberSettingRow(if (t.zh) "请求上限" else "Request limit", maxRequestKb, { maxRequestKb = it }, { settings.maxRequestKb = it }, "KB")
         }
-    
+
             }
         }
     }
@@ -371,7 +371,7 @@ internal fun SettingsExportPage(
             GroupDivider()
             NumberSettingRow(if (t.zh) "构建产物列表上限" else "Max build outputs", maxBuildOutputs, { maxBuildOutputs = it }, { settings.maxBuildOutputs = it }, if (t.zh) "项" else "items")
         }
-    
+
             }
         }
     }
@@ -409,7 +409,7 @@ internal fun SettingsProbePage(
             )
             Text(t.externalProbeExample, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-    
+
             }
         }
     }

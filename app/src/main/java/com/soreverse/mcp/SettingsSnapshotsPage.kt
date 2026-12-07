@@ -161,7 +161,7 @@ internal fun SettingsSnapshotsPage(t: UiText, onBack: () -> Unit) {
             }
             OutlinedButton(onClick = { detail = "" }) { Text(if (zh) "收起差异" else "Hide diff", fontSize = AppText.body) }
         }
-    
+
             }
         }
     }

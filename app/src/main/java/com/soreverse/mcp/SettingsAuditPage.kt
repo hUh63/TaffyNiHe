@@ -173,7 +173,7 @@ internal fun SettingsAuditPage(
                 )
             }
         }
-    
+
             }
         }
     }

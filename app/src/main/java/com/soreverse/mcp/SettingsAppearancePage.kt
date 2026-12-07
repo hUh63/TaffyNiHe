@@ -195,7 +195,7 @@ internal fun SettingsAppearancePage(
             GroupDivider()
             ToggleRow(t.predictiveBack, predictiveBack, onPredictiveBack)
         }
-    
+
             }
         }
     }

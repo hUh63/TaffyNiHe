@@ -95,7 +95,7 @@ internal fun SettingsCreditsPage(t: UiText, onBack: () -> Unit) {
             CreditProject("native-lib-loader", if (t.zh) "依赖链中的原生库加载工具" else "Native library loading", "https://github.com/scijava/native-lib-loader"),
             CreditProject("MT 管理器 / MT Manager", if (t.zh) "APK 工作流参考与 APK MCP 能力来源" else "APK workflow reference and APK MCP provider", "https://mt2.cn/"),
         ))
-    
+
             }
         }
     }

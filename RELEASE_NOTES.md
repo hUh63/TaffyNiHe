@@ -65,6 +65,20 @@
 - `ArgSummaryTest`：敏感键打码、大小写、长值截断、换行压平、总长上限。
 - `AnalysisDescribeTest`：概览中英文字段、可选字段省略、`describeJson` 路由、`fieldLabelCh` 映射。
 
+### 最近调用可跨重启追溯
+
+- `toolstats.json` 现在连同最近 20 条调用一起落盘（工具名、耗时、参数摘要、错误），
+  进程重启后统计页仍能回答「昨天那次为什么失败」；聚合统计口径不变（`/health` 与
+  `taffy_meta_info(action=stats)` 的输出结构不动）。
+
+### 再清 300 行死代码
+
+- `AnalyzeController.kt` 删 4 个零引用入口（354 → 204 行）：
+  `launchSoScan` / `launchBasicAnalysis` / `launchBasicAnalysisFromApk` / `openSoAndAnalyze`。
+- `AnalyzeDataAdapter.kt` 删 5 个（336 → 188 行）：
+  `restoreDeepReport` / `analyzeApkForUi` / `copyUriToCacheFile` / `extractSoFromApkEntry` /
+  私有 `readApkBytes`（后三者的调用链只通向前两者）。删除前已核对这些符号在 UI 与单测里均零引用。
+
 ## 塔菲逆核 v1.8.14 —— 分析页拆分 / 搜索「全部」/ 最近调用记录 / 任务一键清理
 
 ### 分析页拆出 400 行纯逻辑，解除行数瓶颈

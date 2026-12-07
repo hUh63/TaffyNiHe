@@ -2,6 +2,14 @@ package com.soreverse.mcp
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -149,6 +157,47 @@ internal fun SettingsAuditPage(
                     }
                 }
             }
+            // 已禁用的工具直接列出来（原来只能从输入框里看逗号串，勾了什么全靠记）。
+            val disabledList = remember(disabledTools) {
+                disabledTools.split(',').map(String::trim).filter(String::isNotBlank)
+            }
+            var pickerOpen by remember { mutableStateOf(false) }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    if (disabledList.isEmpty()) (if (t.zh) "未禁用任何工具" else "No tools disabled")
+                    else (if (t.zh) "已禁用 ${disabledList.size} 个：${disabledList.joinToString(", ")}"
+                    else "${disabledList.size} disabled: ${disabledList.joinToString(", ")}"),
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                TextButton(
+                    onClick = { pickerOpen = true },
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) { Text(if (t.zh) "管理…" else "Manage…", fontSize = AppText.label) }
+            }
+            if (disabledList.isNotEmpty()) {
+                TextButton(
+                    onClick = { disabledTools = ""; settings.disabledTools = "" },
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 2.dp),
+                ) { Text(if (t.zh) "全部恢复" else "Re-enable all", fontSize = AppText.label) }
+            }
+            if (pickerOpen) {
+                DisabledToolsDialog(
+                    current = disabledList.toSet(),
+                    zh = t.zh,
+                    onDismiss = { pickerOpen = false },
+                    onApply = { picked ->
+                        disabledTools = picked.sorted().joinToString(",")
+                        settings.disabledTools = disabledTools
+                    },
+                )
+            }
             Text(if (t.zh) "从下拉菜单勾选或直接输入工具名称，逗号分隔。" else "Check tools in the dropdown or type names directly, comma-separated.", modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         GlassGroup {
@@ -177,4 +226,83 @@ internal fun SettingsAuditPage(
             }
         }
     }
+}
+
+/**
+ * 禁用工具的选择器：带搜索的多选列表。
+ *
+ * 之前只有「下拉菜单」一种入口——两百多个工具在一个长菜单里往下翻，找 `taffy_so_edit_hex`
+ * 这种名字很费劲；而且菜单里的勾选不显示总数，用户不知道自己到底禁了几个。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DisabledToolsDialog(
+    current: Set<String>,
+    zh: Boolean,
+    onDismiss: () -> Unit,
+    onApply: (Set<String>) -> Unit,
+) {
+    var query by remember { mutableStateOf("") }
+    var picked by remember { mutableStateOf(current) }
+    val all = remember { ToolCatalog.names }
+    val shown = remember(query, all) {
+        val q = query.trim()
+        if (q.isEmpty()) all.take(240) else all.filter { it.contains(q, ignoreCase = true) }.take(240)
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (zh) "禁用工具" else "Disable tools", fontSize = AppText.title) },
+        text = {
+            Column(Modifier.fillMaxWidth()) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    placeholder = { Text(if (zh) "搜索工具名" else "Search tool names", fontSize = AppText.label) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(AppShape.sm),
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (zh) "已选 ${picked.size} 个 · 共 ${all.size} 个工具" else "${picked.size} selected of ${all.size}",
+                    fontSize = AppText.label,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (shown.isEmpty()) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        if (zh) "没有匹配的工具名" else "No matching tool",
+                        fontSize = AppText.body,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                        items(shown, key = { it }) { name ->
+                            Row(
+                                Modifier.fillMaxWidth()
+                                    .clickable {
+                                        picked = if (name in picked) picked - name else picked + name
+                                    }
+                                    .padding(vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(checked = name in picked, onCheckedChange = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    name,
+                                    fontSize = AppText.body,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton({ onApply(picked); onDismiss() }) { Text(if (zh) "确定" else "OK") }
+        },
+        dismissButton = { TextButton(onDismiss) { Text(if (zh) "取消" else "Cancel") } },
+    )
 }

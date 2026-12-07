@@ -187,7 +187,12 @@ private fun SettingsStatusCard(settings: SettingsStore, t: UiText) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 // 这三条是纯信息，原来用 AssistChip(onClick = {}) 是「有水波纹、点了什么都不发生」的假按钮。
                 StatusPill(if (t.zh) "端口 ${settings.port}" else "Port ${settings.port}")
-                StatusPill(if (t.zh) "${ToolCatalog.ALL.size} 个工具" else "${ToolCatalog.ALL.size} tools")
+                // 口径：目录总数；禁用/精简会影响客户端实际看到的数量，所以要一并标出来
+                val disabledCount = settings.disabledTools.split(',').count { it.isNotBlank() }
+                StatusPill(
+                    if (t.zh) "${ToolCatalog.ALL.size} 个工具" + (if (disabledCount > 0) " · 禁用 $disabledCount" else "")
+                    else "${ToolCatalog.ALL.size} tools" + (if (disabledCount > 0) " · $disabledCount disabled" else ""),
+                )
                 StatusPill(
                     if (settings.authEnabled) (if (t.zh) "鉴权已开启" else "Auth on") else (if (t.zh) "鉴权关闭" else "Auth off"),
                     warning = !settings.authEnabled,

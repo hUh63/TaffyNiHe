@@ -3404,13 +3404,12 @@ private fun FunctionsView(
                         )
                     },
                     icon = Icons.Filled.Memory,
+                    zh = zh,
                     onPick = { row -> onSelect(row.title, row.text) },
-                    onLongPick = { row -> copyWithToast(context, "${row.text}\t${row.title}", zh) },
                 )
             }
         }
     }
-}
 
 // ───────────────────────── 搜索 ─────────────────────────
 
@@ -4450,7 +4449,7 @@ private fun FuncXRefView(
                     primaryLabel = if (zh) "重新分析" else "Re-analyze",
                     onPrimary = onRefresh,
                 )
-                else -> AnalysisCardList(curRows, analysisViewIcon("xrefs")) { row ->
+                else -> AnalysisCardList(curRows, analysisViewIcon("xrefs"), zh) { row ->
                     copyWithToast(context, row.va.ifBlank { row.title }, zh)
                 }
             }
@@ -6087,12 +6086,16 @@ private fun rowMatches(r: CfgTreeRow, blocks: List<CfgBlock>, insns: Map<Long, L
 private fun AnalysisCardList(
     rows: kotlin.collections.List<AnalysisRow>,
     icon: ImageVector,
-    /** 长按动作（可选）：列表里快速复制地址/名称，不必点进详情页。 */
-    onLongPick: ((AnalysisRow) -> Unit)? = null,
+    zh: Boolean,
     // onPick 必须保持最后一个参数：多处调用点用的是尾随 lambda，插到它后面会把 lambda 绑错。
     onPick: (AnalysisRow) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val context = androidx.compose.ui.platform.LocalContext.current
+    // 长按弹出统一动作菜单（复制名称 / 复制地址 / 两者都复制）：各列表共用一套，
+    // 原来只有部分列表能长按复制，且只能复制拼好的一串，用户想单独要地址还得手改。
+    var menuRow by remember { mutableStateOf<AnalysisRow?>(null) }
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
         Modifier.fillMaxSize(),
     ) {
@@ -6103,13 +6106,7 @@ private fun AnalysisCardList(
                     .padding(horizontal = 8.dp, vertical = 3.dp)
                     .clip(shape)
                     .background(cs.surfaceVariant)
-                    .then(
-                        if (onLongPick != null) {
-                            Modifier.combinedClickable(onClick = { onPick(row) }, onLongClick = { onLongPick(row) })
-                        } else {
-                            Modifier.clickable { onPick(row) }
-                        }
-                    )
+                    .combinedClickable(onClick = { onPick(row) }, onLongClick = { menuRow = row })
                     .padding(12.dp),
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -6175,6 +6172,52 @@ private fun AnalysisCardList(
                 }
             }
         }
+    }
+
+    menuRow?.let { r ->
+        AlertDialog(
+            onDismissRequest = { menuRow = null },
+            title = {
+                Text(
+                    r.title.ifBlank { r.text },
+                    fontSize = AppText.bodyStrong,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (r.meta.isNotBlank()) {
+                        Text(
+                            r.meta,
+                            fontSize = AppText.label,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.size(4.dp))
+                    }
+                    fun act(label: String, value: String) {
+                        if (value.isBlank()) return
+                        Box(Modifier.fillMaxWidth()) {
+                            TextButton(
+                                onClick = { menuRow = null; copyWithToast(context, value, zh) },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                            ) { Text(label, fontSize = AppText.body) }
+                        }
+                    }
+                    act(if (zh) "复制名称" else "Copy name", r.title.ifBlank { r.text })
+                    if (r.va.isNotBlank()) act(if (zh) "复制地址" else "Copy address", r.va)
+                    act(
+                        if (zh) "复制「地址 + 名称」" else "Copy address + name",
+                        listOf(r.va, r.title.ifBlank { r.text }).filter { it.isNotBlank() }.joinToString("\t"),
+                    )
+                }
+            },
+            confirmButton = { TextButton({ menuRow = null }) { Text(if (zh) "取消" else "Cancel") } },
+        )
+    }
+    }
     }
 }
 
@@ -6310,8 +6353,7 @@ private fun ListScaffold(
                 else -> AnalysisCardList(
                     rows = shown,
                     icon = analysisViewIcon(view),
-                    // 长按复制「地址 + 名称/内容」：符号、导入、字符串、重定位、依赖库列表共用这里
-                    onLongPick = { row -> copyWithToast(context, "${row.va}\t${row.title}".trim(), zh) },
+                    zh = zh,
                     onPick = onPick,
                 )
             }
@@ -9886,6 +9928,7 @@ private fun JniRegView(tools: ToolPagesState, zh: Boolean, context: android.cont
                         }
                     },
                     icon = Icons.Filled.DataObject,
+                    zh = zh,
                     onPick = { row -> copyWithToast(context, row.text, zh) },
                 )
             }
@@ -10841,7 +10884,11 @@ private fun ExportView(tools: ToolPagesState, zh: Boolean, context: android.cont
             }
         }
         if (files.isEmpty()) {
-            MonoLine(if (zh) "还没有导出文件。生成的 CSV/TSV/PNG 会出现在这里。" else "No exports yet.", cs.onSurfaceVariant, AppText.label)
+            EmptyState(
+                title = if (zh) "还没有导出文件" else "No exports yet",
+                hint = if (zh) "生成的 CSV / TSV / PNG / JSON 会出现在这里，可打开、分享或删除。" else "Generated CSV / TSV / PNG / JSON files show up here; open, share or delete them.",
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+            )
         }
     }
 }
@@ -11189,6 +11236,7 @@ private fun DataView(tools: ToolPagesState, zh: Boolean, context: android.conten
                     }
                 },
                 icon = Icons.Filled.Inventory2,
+                zh = zh,
                 onPick = { row -> copyWithToast(context, row.text, zh) },
             )
         }

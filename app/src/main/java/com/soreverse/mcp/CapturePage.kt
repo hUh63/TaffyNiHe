@@ -322,13 +322,18 @@ internal fun CapturePage(t: UiText) {
 
                 if (filteredEntries.isEmpty()) {
                     Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {
-                        InlineHint(
-                            if (captureEntries.isEmpty()) {
-                                if (zh) "暂无抓包记录\n启动代理并设置 WIFI 代理后，应用流量会实时出现在这里" else "No captures yet\nStart the proxy and set WIFI proxy"
-                            } else {
-                                if (zh) "当前过滤条件下无匹配记录" else "No match for current filter"
-                            },
-                        )
+                        if (captureEntries.isEmpty()) {
+                            // 「还没有任何记录」用统一空态（图形 + 标题 + 说明）；
+                            // 「过滤没命中」只是提示，不占整屏。
+                            EmptyState(
+                                title = if (zh) "暂无抓包记录" else "No captures yet",
+                                hint = if (zh) "启动代理并把设备的 WIFI 代理指向本机后，应用流量会实时出现在这里。"
+                                else "Start the proxy and point the device's Wi-Fi proxy here; traffic shows up live.",
+                                modifier = Modifier.fillMaxWidth().padding(top = 24.dp),
+                            )
+                        } else {
+                            InlineHint(if (zh) "当前过滤条件下无匹配记录" else "No match for current filter")
+                        }
                     }
                 } else {
                     LazyColumn(

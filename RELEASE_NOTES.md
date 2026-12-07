@@ -1,3 +1,70 @@
+## 塔菲逆核 v1.8.15 —— 三个真 bug、任务记忆、会话管理、全仓规范清理
+
+### 修掉三个「写了但没接线」的真 bug
+
+- **设置里禁用的工具从来没生效**：`disabledTools` 只在设置页读写，MCP 服务端从不过滤。
+  现在 `tools/list` 不再广告被禁工具、`callTool` 直接拒绝（`TOOL_DISABLED`），
+  工具缓存 key 也带上禁用清单（改了立刻失效，不用重启服务）。客户端缓存旧列表也绕不过。
+- **Bore 隧道的「连接总超时」从未启动**：`startConnectTimeoutChecker` 定义完整但没有任何调用点，
+  TCP 连上而服务器不回 Hello 时只能靠 10s 握手超时兜底。现在 connect 时启动（60s 总超时）、
+  握手成功/停止时取消，重复 connect 先取消上一轮。
+- **换文件后「根展开」静默出空图**：调用图的根函数名是 `rememberSaveable`（不按工作区分桶），
+  切到新 SO 后仍拿旧函数名去解析。现在按 workspaceId 分桶。
+
+### 任务：记住上次停在哪，一处可复制路径
+
+- `TaskRecord.lastView`：进分析页切视图时记录（只在变化时写盘，不频繁 IO），
+  「继续分析」直接回到上次的视图，不用每次从头点导航。
+- 任务卡新增「上次 函数/伪C/CFG…」标签（复用导航短名，中英一致）。
+- 任务卡新增「复制主文件路径」按钮——「继续」打不开时第一件事就是核对记录的路径。
+
+### AI 对话：会话重命名 / 置顶 / 删除
+
+- 每个会话行右侧 ⋯ 菜单：置顶（列表最前，不受时间影响）、重命名（对话框，80 字上限）、删除。
+- 会话模型新增 `pinned` 字段（落盘兼容旧文件，缺省 false）；列表排序 = 置顶优先 → 更新时间。
+
+### MCP 最近调用：看得到参数，也看得到错误全文
+
+- 记录里新增「参数摘要」：`键=值` 一行，值截断 60 字，`key/token/secret/password/auth/cookie`
+  等键一律打码（新增 `ArgSummary`，纯逻辑 + 6 条单测）。
+- 统计页最近调用点任意一行 → 详情对话框：时间、耗时、结果、完整参数、完整错误，并可一键复制成
+  可粘贴的排障文本。
+- 口径修正：列表实际是「新 → 旧」，标题原来写成「旧 → 新」；「工具 N」改为「调用过的工具」
+  （原来容易被读成工具总数）。
+
+### 搜索：地址直达、去重、上限说明
+
+- 搜索结果本身是地址时，点击直接进「地址查看器」（原来会当成函数名打开，必然为空）。
+- 关键词形如地址（`0x…` 或含 a-f 的 hex）时，结果区上方给一条「去地址查看器」直达按钮。
+- 「全部」搜索合并结果按 key 去重（symtab/dynsym 同名符号会重复）。
+- 口径：每个类型只扫描前 3000 条，触顶时明确提示「结果可能不完整，可改用具体类型」，
+  不让「搜不到」被误解成「不存在」。
+
+### 空态统一
+
+- `EmptyState` 支持自定义内容（`content` 槽）：AI 对话空态保留建议卡片、换成统一图形+标题+说明。
+- 任务页空态从手绘 📭 改成 `EmptyState`（带「去分析页选文件」主操作）。
+- 分析页「结果」空态从一行居中文字改成 `AnalysisEmptyState`。
+
+### 代码规范（低风险项全量清理）
+
+- 清理 **64 个文件、253 条未使用 import**（AnalyzeTab 31 条、MainActivity 45 条最多，
+  都是历史重构后遗留的）。
+- 删除 **12 个零引用私有函数**（ElfAudit.u16/u64、NativeProfile.cstr/sectionBytes、
+  ArchiveTools.formatName/readZipEntryCapped、ElfOverviewBuilder.recommendItem 等）
+  与 2 个死 API（`ApkMcpBridge.addStateListener/notifyStateListeners`、`McpHttpServer.sseHello`）。
+- 消除同名歧义：AnalysisWorkspace 的 `copyToClipboard(context, text, zh)` 与
+  GraphicKit 的 `copyToClipboard(context, text, label)` 同名不同义，前者改名 `copyWithToast`（65 处调用）。
+- 24 个文件剔除行尾空白、补齐文件末尾换行；统计页 import 按字母序整理。
+- 空态指引口径统一：中文从「点顶部『选文件』按钮」（实际在侧栏）改为「点左上角 ≡ 打开侧栏，点『选文件』」，
+  英文统一 "Open the ≡ rail (top-left) and tap Pick file"。
+- 沙箱看门狗轮询从 `Thread.sleep` 改 `delay`（不再占用 Dispatchers.IO 线程）。
+
+### 新增单测
+
+- `ArgSummaryTest`：敏感键打码、大小写、长值截断、换行压平、总长上限。
+- `AnalysisDescribeTest`：概览中英文字段、可选字段省略、`describeJson` 路由、`fieldLabelCh` 映射。
+
 ## 塔菲逆核 v1.8.14 —— 分析页拆分 / 搜索「全部」/ 最近调用记录 / 任务一键清理
 
 ### 分析页拆出 400 行纯逻辑，解除行数瓶颈

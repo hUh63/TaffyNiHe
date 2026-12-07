@@ -146,6 +146,30 @@ object ToolStats {
                 stats[name] = s
             }
             startedAt = obj.optLong("startedAt", System.currentTimeMillis())
+            // 恢复最近调用（上次会话的最后 20 条）：重启后仍能解释「昨天为什么失败」
+            val rec = obj.optJSONArray("recent")
+            if (rec != null) {
+                synchronized(this) {
+                    recentCalls.clear()
+                    for (i in 0 until rec.length()) {
+                        val c = rec.optJSONObject(i) ?: continue
+                        val nm = c.optString("name")
+                        if (nm.isBlank()) continue
+                        recentCalls.addLast(
+                            RecentCall(
+                                at = c.optLong("at"),
+                                name = nm,
+                                ok = c.optBoolean("ok"),
+                                micros = c.optLong("micros"),
+                                argKeys = "",
+                                args = c.optString("args"),
+                                error = c.optString("error"),
+                            ),
+                        )
+                    }
+                    while (recentCalls.size > RECENT_MAX) recentCalls.removeFirst()
+                }
+            }
         }.onFailure { AppLog.w("toolstats load failed: ${it.message}") }
     }
 
@@ -153,6 +177,21 @@ object ToolStats {
         val f = statsFile() ?: return
         runCatching {
             val snap = snapshot()
+            // 最近调用也落盘（最多 20 条）：只放内存的话，进程一重启「上次为什么失败」就没了。
+            // 参数摘要里的敏感键已在 record 时打码。
+            val recentArr = JSONArray()
+            recent().takeLast(20).forEach { c ->
+                recentArr.put(
+                    JSONObject()
+                        .put("at", c.at)
+                        .put("name", c.name)
+                        .put("ok", c.ok)
+                        .put("micros", c.micros)
+                        .put("args", c.args)
+                        .put("error", c.error),
+                )
+            }
+            snap.put("recent", recentArr)
             f.writeText(snap.toString())
         }.onFailure { AppLog.w("toolstats persist failed: ${it.message}") }
     }

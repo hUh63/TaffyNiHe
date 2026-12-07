@@ -82,7 +82,7 @@ internal fun AddrSectionsMenu(
 
     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
         when {
-            loading -> DropdownMenuItem(text = { Text("…", fontSize = AppText.label) }, onClick = {})
+            loading -> DropdownMenuItem(text = { Text("…", fontSize = AppText.label) }, onClick = {}, enabled = false)
             error.isNotBlank() -> DropdownMenuItem(
                 text = { Text(error, fontSize = AppText.label, color = MaterialTheme.colorScheme.onSurfaceVariant) },
                 onClick = { open = false },

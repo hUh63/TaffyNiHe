@@ -124,7 +124,8 @@ internal fun ToolStatsSection(t: UiText, settings: SettingsStore) {
         MetricPill(if (t.zh) "总调用" else "Calls", totalCalls.toString(), MaterialTheme.colorScheme.primary)
         MetricPill(if (t.zh) "成功" else "OK", totalOk.toString(), AppleColors.systemGreen)
         MetricPill(if (t.zh) "失败" else "Failed", totalFailed.toString(), AppleColors.systemRed)
-        MetricPill(if (t.zh) "工具" else "Tools", distinct.toString(), LocalAccentPalette.current.complement)
+        // 口径：这里是「有调用记录的工具数」，不是工具目录总数（目录数在 /health 的 totalCatalogCount）
+        MetricPill(if (t.zh) "调用过的工具" else "Used tools", distinct.toString(), LocalAccentPalette.current.complement)
     }
     Spacer(Modifier.height(8.dp))
     val toolsArr = snapshot.optJSONArray("tools")
@@ -156,7 +157,7 @@ internal fun ToolStatsSection(t: UiText, settings: SettingsStore) {
     if (recent.isNotEmpty()) {
         Spacer(Modifier.height(8.dp))
         Text(
-            if (t.zh) "最近调用（旧 → 新）" else "Recent calls (old → new)",
+            if (t.zh) "最近调用（新 → 旧）" else "Recent calls (newest first)",
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -203,6 +204,21 @@ internal fun ToolStatsSection(t: UiText, settings: SettingsStore) {
                 }
             },
             confirmButton = { TextButton({ callDetail = null }) { Text(if (t.zh) "关闭" else "Close") } },
+            dismissButton = {
+                TextButton({
+                    // 复制成一段可直接贴进 issue/聊天窗的文本（排障时最常用）
+                    val txt = buildString {
+                        append(c.name).append('\n')
+                        append("at=").append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(c.at))).append('\n')
+                        append("elapsed_ms=").append(c.micros / 1000).append('\n')
+                        append("ok=").append(c.ok).append('\n')
+                        if (c.args.isNotBlank()) append("args=").append(c.args).append('\n')
+                        if (c.error.isNotBlank()) append("error=").append(c.error).append('\n')
+                    }
+                    copyToClipboard(context, txt)
+                    Toast.makeText(context, if (t.zh) "已复制调用详情" else "Copied", Toast.LENGTH_SHORT).show()
+                }) { Text(if (t.zh) "复制" else "Copy") }
+            },
         )
     }
     Spacer(Modifier.height(8.dp))

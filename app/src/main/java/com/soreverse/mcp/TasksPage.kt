@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material3.Button
@@ -24,6 +25,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -37,6 +39,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -245,6 +248,7 @@ private fun TaskCard(
     onGoAnalyze: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val context = LocalContext.current
     val info = remember(task.mainPath) { taskFileInfo(task.mainPath, zh) }
     val display = remember(task.id, task.title, task.mainName) { taskDisplayName(task) }
     val kindIcon: ImageVector = when (task.kind) {
@@ -346,6 +350,27 @@ private fun TaskCard(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                         shape = RoundedCornerShape(AppShape.sm),
                     ) { Text(if (zh) "重新选文件" else "Re-pick", fontSize = AppText.body) }
+                }
+                // 复制主文件路径：排查「继续分析」打不开时，第一件事是确认记录的路径
+                if (task.mainPath.isNotBlank()) {
+                    IconButton(
+                        onClick = {
+                            copyToClipboard(context, task.mainPath)
+                            android.widget.Toast.makeText(
+                                context,
+                                if (zh) "已复制路径" else "Path copied",
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        },
+                        modifier = Modifier.size(32.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.ContentCopy,
+                            contentDescription = if (zh) "复制主文件路径" else "Copy file path",
+                            modifier = Modifier.size(16.dp),
+                            tint = cs.onSurfaceVariant,
+                        )
+                    }
                 }
                 Spacer(Modifier.weight(1f))
                 Button(

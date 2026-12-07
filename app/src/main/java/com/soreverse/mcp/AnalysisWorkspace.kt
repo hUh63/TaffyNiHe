@@ -312,7 +312,7 @@ internal fun AnalysisWorkspace(
 
     fun pickName(name: String) {
         treeSel = name
-        copyToClipboard(context, name, zh)
+        copyWithToast(context, name, zh)
     }
 
     /** 全局唯一的“当前函数”选中：反汇编 / 伪C / CFG 全部跟随它。 */
@@ -431,17 +431,17 @@ internal fun AnalysisWorkspace(
                         "symbols" -> SymbolsView(
                             tools = tools, zh = zh, context = context,
                             onRefresh = refreshAll,
-                        ) { row -> copyToClipboard(context, row.title, zh) }
+                        ) { row -> copyWithToast(context, row.title, zh) }
 
                         "imports" -> ImportsView(
                             tools = tools, zh = zh, context = context,
                             onRefresh = refreshAll,
-                        ) { row -> copyToClipboard(context, row.title, zh) }
+                        ) { row -> copyWithToast(context, row.title, zh) }
 
                         "sections" -> SectionsView(
                             tools = tools, zh = zh, context = context,
                             onRefresh = refreshAll,
-                        ) { row -> copyToClipboard(context, row.title, zh) }
+                        ) { row -> copyWithToast(context, row.title, zh) }
 
                         "demangle" -> DemangleView(zh = zh, context = context)
 
@@ -1977,7 +1977,8 @@ private fun AnalysisErrorBanner(message: String) {
     }
 }
 
-private fun copyToClipboard(context: android.content.Context, text: String, zh: Boolean) {
+/** 复制并 Toast 反馈。命名区别同包的 GraphicKit.copyToClipboard（那个静默、无提示）。 */
+private fun copyWithToast(context: android.content.Context, text: String, zh: Boolean) {
     if (text.isBlank()) return
     runCatching {
         val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -2392,12 +2393,12 @@ private fun CalcView(zh: Boolean, context: android.content.Context) {
             Spacer(Modifier.size(6.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 SmallAction(if (zh) "清空" else "Clear", icon = Icons.Filled.Delete) { inputs = emptyMap(); result = ""; error = "" }
-                SmallAction(if (zh) "复制结果" else "Copy", enabled = result.isNotBlank()) { copyToClipboard(context, result, zh) }
+                SmallAction(if (zh) "复制结果" else "Copy", enabled = result.isNotBlank()) { copyWithToast(context, result, zh) }
             }
             if (error.isNotBlank()) { Spacer(Modifier.size(4.dp)); AnalysisErrorBanner(error) }
             if (result.isNotBlank()) {
                 Spacer(Modifier.size(6.dp))
-                ToolResultBlock(if (zh) "结果" else "Result", result, zh = zh, onCopy = { copyToClipboard(context, result, zh) })
+                ToolResultBlock(if (zh) "结果" else "Result", result, zh = zh, onCopy = { copyWithToast(context, result, zh) })
             }
         }
     }
@@ -2436,7 +2437,7 @@ private fun IappView(zh: Boolean, context: android.content.Context) {
         hint = if (zh) "外层 AES-CBC 容器 + 内层成员源码" else "AES-CBC container + inner sources",
         actions = {
             SmallAction(if (zh) "提取参数" else "Extract", enabled = !loading) { run("extract") }
-            SmallAction(if (zh) "复制结果" else "Copy", enabled = result.isNotBlank()) { copyToClipboard(context, result, zh) }
+            SmallAction(if (zh) "复制结果" else "Copy", enabled = result.isNotBlank()) { copyWithToast(context, result, zh) }
         },
         content = {
             Column(
@@ -2466,7 +2467,7 @@ private fun IappView(zh: Boolean, context: android.content.Context) {
                     loading = loading,
                 ) { run("decrypt") }
                 if (error.isNotBlank()) AnalysisErrorBanner(error)
-                if (result.isNotBlank()) ToolResultBlock(if (zh) "结果" else "Result", result, zh = zh, onCopy = { copyToClipboard(context, result, zh) })
+                if (result.isNotBlank()) ToolResultBlock(if (zh) "结果" else "Result", result, zh = zh, onCopy = { copyWithToast(context, result, zh) })
             }
         },
     )
@@ -3016,7 +3017,7 @@ private fun AnalysisAppBar(
                 AnalysisMenuItem(if (zh) "重新生成控制流图" else "Rebuild CFG", Icons.Filled.Refresh) { menu = false; onRefresh() }
                 AnalysisMenuItem(if (zh) "导出 CFG JSON" else "Export CFG JSON", Icons.Filled.Save) {
                     menu = false
-                    if (tools.cfgJson.isNotBlank()) copyToClipboard(context, tools.cfgJson, zh)
+                    if (tools.cfgJson.isNotBlank()) copyWithToast(context, tools.cfgJson, zh)
                 }
                 // ── Explorer So 没有、塔菲自有的分析页（Exbin 没有的分析页不单列，只在此入口）──
                 AnalysisMenuHeader(if (zh) "塔菲工具" else "Taffy tools")
@@ -3400,7 +3401,7 @@ private fun FunctionsView(
                     },
                     icon = Icons.Filled.Memory,
                     onPick = { row -> onSelect(row.title, row.text) },
-                    onLongPick = { row -> copyToClipboard(context, "${row.text}\t${row.title}", zh) },
+                    onLongPick = { row -> copyWithToast(context, "${row.text}\t${row.title}", zh) },
                 )
             }
         }
@@ -4434,7 +4435,7 @@ private fun FuncXRefView(
                     onPrimary = onRefresh,
                 )
                 else -> AnalysisCardList(curRows, analysisViewIcon("xrefs")) { row ->
-                    copyToClipboard(context, row.va.ifBlank { row.title }, zh)
+                    copyWithToast(context, row.va.ifBlank { row.title }, zh)
                 }
             }
         }
@@ -4525,14 +4526,14 @@ private fun FuncDetailView(
                         onClick = {
                             menu = false
                             val txt = runCatching { JSONObject(tools.disasmJson).optJSONObject("textWindow")?.optString("text").orEmpty() }.getOrDefault("")
-                            if (txt.isNotBlank()) copyToClipboard(context, txt, zh)
+                            if (txt.isNotBlank()) copyWithToast(context, txt, zh)
                         },
                     )
                     DropdownMenuItem(
                         text = { Text(if (zh) "复制伪 C" else "Copy pseudo-C", fontSize = AppText.body) },
                         onClick = {
                             menu = false
-                            if (tools.decompileResult.isNotBlank()) copyToClipboard(context, tools.decompileResult, zh)
+                            if (tools.decompileResult.isNotBlank()) copyWithToast(context, tools.decompileResult, zh)
                         },
                     )
                     DropdownMenuItem(
@@ -4699,7 +4700,7 @@ private fun DisasmView(
                     sel.sorted().forEach { i ->
                         shown.getOrNull(i)?.let { t -> sb.append("${t.first}  ${t.second}  ${t.third}").append('\n') }
                     }
-                    copyToClipboard(context, sb.toString().trimEnd(), zh)
+                    copyWithToast(context, sb.toString().trimEnd(), zh)
                 }
             }
         }
@@ -4779,7 +4780,7 @@ private fun DisasmView(
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.width(96.dp).clickable { if (!selecting && a.isNotBlank()) copyToClipboard(context, a, zh) },
+                            modifier = Modifier.width(96.dp).clickable { if (!selecting && a.isNotBlank()) copyWithToast(context, a, zh) },
                         )
                         if (showBytes && hexBytes.isNotBlank()) AsmBytesCell(hexBytes, cs.onSurfaceVariant.copy(alpha = 0.7f))
                         Text(
@@ -5352,7 +5353,7 @@ private fun PseudoView(
                     )
                 }
                 TonalMiniButton(if (zh) "复制全部" else "Copy", Modifier.padding(start = 8.dp)) {
-                    copyToClipboard(context, pseudo, zh)
+                    copyWithToast(context, pseudo, zh)
                 }
                 TonalMiniButton(if (zh) "导出" else "Export", Modifier.padding(start = 8.dp)) {
                     scope.safeLaunch {
@@ -6294,7 +6295,7 @@ private fun ListScaffold(
                     rows = shown,
                     icon = analysisViewIcon(view),
                     // 长按复制「地址 + 名称/内容」：符号、导入、字符串、重定位、依赖库列表共用这里
-                    onLongPick = { row -> copyToClipboard(context, "${row.va}\t${row.title}".trim(), zh) },
+                    onLongPick = { row -> copyWithToast(context, "${row.va}\t${row.title}".trim(), zh) },
                     onPick = onPick,
                 )
             }
@@ -6707,7 +6708,7 @@ private fun DemangleView(zh: Boolean, context: android.content.Context) {
             SmallAction(
                 label = if (zh) "复制结果" else "Copy",
                 enabled = result.isNotBlank(),
-                onClick = { copyToClipboard(context, result, zh) },
+                onClick = { copyWithToast(context, result, zh) },
             )
         }
         Spacer(Modifier.size(8.dp))
@@ -6857,7 +6858,7 @@ private fun BaseConvertView(zh: Boolean, context: android.content.Context) {
                     (if (zh) "小端" else "LE") to ("0x" + leHex.uppercase()),
                     ("ASCII" to ascii),
                 ))
-                SmallAction(if (zh) "复制 HEX" else "Copy HEX") { copyToClipboard(context, "0x" + hex, zh) }
+                SmallAction(if (zh) "复制 HEX" else "Copy HEX") { copyWithToast(context, "0x" + hex, zh) }
             }
         }
     }
@@ -7117,7 +7118,7 @@ private fun AsmEditorView(tools: ToolPagesState, zh: Boolean, context: android.c
                     fontSize = AppText.label,
                     color = cs.onSurfaceVariant,
                 )
-                SmallAction(if (zh) "复制机器码" else "Copy bytes") { copyToClipboard(context, outHex, zh) }
+                SmallAction(if (zh) "复制机器码" else "Copy bytes") { copyWithToast(context, outHex, zh) }
             }
         } else if (status.isNotBlank()) {
             AnalysisErrorBanner(status)
@@ -7632,7 +7633,7 @@ private fun RelocsView(tools: ToolPagesState, zh: Boolean, context: android.cont
                 )
             }
         },
-        onPick = { row -> copyToClipboard(context, row.title, zh) },
+        onPick = { row -> copyWithToast(context, row.title, zh) },
     )
 
 @Composable
@@ -7853,13 +7854,13 @@ private fun XorDecryptView(zh: Boolean, context: android.content.Context) {
                             if (zh) "解密结果（hex dump）" else "Result (hex dump)",
                             hexDumpBytes(o),
                             zh = zh,
-                            onCopy = { copyToClipboard(context, o.joinToString(" ") { "%02x".format(it.toInt() and 0xff) }, zh) },
+                            onCopy = { copyWithToast(context, o.joinToString(" ") { "%02x".format(it.toInt() and 0xff) }, zh) },
                         )
                         ToolResultBlock(
                             "ASCII",
                             bytesToAscii(o).ifBlank { "—" },
                             zh = zh,
-                            onCopy = { copyToClipboard(context, bytesToAscii(o), zh) },
+                            onCopy = { copyWithToast(context, bytesToAscii(o), zh) },
                         )
                         KeyValueCard(zh, listOf(
                             (if (zh) "长度" else "length") to "${data.size} ${if (zh) "字节" else "bytes"}",
@@ -7935,7 +7936,7 @@ private fun ArmRegisterView(zh: Boolean, context: android.content.Context) {
                 sb.append(if (arch == "arm64") "AArch64\n" else "ARM (A32)\n")
                 general.forEach { sb.append("%-12s %-18s %s\n".format(it.name, it.alias, it.usage)) }
                 special.forEach { sb.append("%-12s %-18s %s\n".format(it.name, it.alias, it.usage)) }
-                copyToClipboard(context, sb.toString().trimEnd(), zh)
+                copyWithToast(context, sb.toString().trimEnd(), zh)
             }
         },
         content = {
@@ -8073,7 +8074,7 @@ private fun StringDecodeView(zh: Boolean, context: android.content.Context) {
         hint = if (zh) "Hex / Base64 / UTF-8 / ASCII / URL / Unicode 转义" else "Hex / Base64 / UTF-8 / ASCII / URL / \\u escapes",
         actions = {
             SmallAction(if (zh) "清空" else "Clear", icon = Icons.Filled.Delete, enabled = input.isNotBlank()) { input = "" }
-            SmallAction(if (zh) "复制输入" else "Copy input", enabled = trimmed.isNotBlank()) { copyToClipboard(context, trimmed, zh) }
+            SmallAction(if (zh) "复制输入" else "Copy input", enabled = trimmed.isNotBlank()) { copyWithToast(context, trimmed, zh) }
         },
         content = {
             Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -8091,13 +8092,13 @@ private fun StringDecodeView(zh: Boolean, context: android.content.Context) {
                             else "Paste any string; it auto-tries hex, base64, URL and \\u escapes, and also shows hex/base64/URL encodings.",
                     )
                 } else {
-                    if (hexText != null) ToolResultBlock("HEX → Text", hexText, zh = zh, onCopy = { copyToClipboard(context, hexText, zh) })
-                    if (b64Text != null) ToolResultBlock("Base64 → Text", b64Text, zh = zh, onCopy = { copyToClipboard(context, b64Text, zh) })
-                    if (urlText != null && urlText != trimmed) ToolResultBlock("URL → Text", urlText, zh = zh, onCopy = { copyToClipboard(context, urlText, zh) })
-                    if (uniText != null && uniText != trimmed) ToolResultBlock(if (zh) "Unicode 转义 → Text" else "\\u escape → Text", uniText, zh = zh, onCopy = { copyToClipboard(context, uniText, zh) })
-                    if (hexOfInput != null) ToolResultBlock("Text → HEX", hexOfInput, zh = zh, onCopy = { copyToClipboard(context, hexOfInput, zh) })
-                    if (b64OfInput != null) ToolResultBlock("Text → Base64", b64OfInput, zh = zh, onCopy = { copyToClipboard(context, b64OfInput, zh) })
-                    if (urlOfInput != null) ToolResultBlock("Text → URL", urlOfInput, zh = zh, onCopy = { copyToClipboard(context, urlOfInput, zh) })
+                    if (hexText != null) ToolResultBlock("HEX → Text", hexText, zh = zh, onCopy = { copyWithToast(context, hexText, zh) })
+                    if (b64Text != null) ToolResultBlock("Base64 → Text", b64Text, zh = zh, onCopy = { copyWithToast(context, b64Text, zh) })
+                    if (urlText != null && urlText != trimmed) ToolResultBlock("URL → Text", urlText, zh = zh, onCopy = { copyWithToast(context, urlText, zh) })
+                    if (uniText != null && uniText != trimmed) ToolResultBlock(if (zh) "Unicode 转义 → Text" else "\\u escape → Text", uniText, zh = zh, onCopy = { copyWithToast(context, uniText, zh) })
+                    if (hexOfInput != null) ToolResultBlock("Text → HEX", hexOfInput, zh = zh, onCopy = { copyWithToast(context, hexOfInput, zh) })
+                    if (b64OfInput != null) ToolResultBlock("Text → Base64", b64OfInput, zh = zh, onCopy = { copyWithToast(context, b64OfInput, zh) })
+                    if (urlOfInput != null) ToolResultBlock("Text → URL", urlOfInput, zh = zh, onCopy = { copyWithToast(context, urlOfInput, zh) })
                 }
             }
         },
@@ -8139,7 +8140,7 @@ private fun ByteDiffView(zh: Boolean, context: android.content.Context) {
                 diffs?.forEach { (i, x, y) ->
                     sb.append("%08x  A:%s  B:%s\n".format(i, x?.let { "%02x".format(it.toInt() and 0xff) } ?: "--", y?.let { "%02x".format(it.toInt() and 0xff) } ?: "--"))
                 }
-                copyToClipboard(context, sb.toString().trimEnd(), zh)
+                copyWithToast(context, sb.toString().trimEnd(), zh)
             }
         },
         content = {
@@ -8444,7 +8445,7 @@ private fun InsnExplainView(zh: Boolean, context: android.content.Context) {
                     sb.append("$raw\n  [$mnem] ${pair.first}\n")
                     pair.second.forEach { (r, d) -> sb.append("    $r: $d\n") }
                 }
-                copyToClipboard(context, sb.toString().trimEnd(), zh)
+                copyWithToast(context, sb.toString().trimEnd(), zh)
             }
             Text(
                 if (zh) "已收录 ${insnTable.size} 条" else "${insnTable.size} mnemonics",
@@ -8688,7 +8689,7 @@ private fun AsmToPseudoCView(zh: Boolean, context: android.content.Context) {
         hint = if (zh) "把多条汇编指令翻译成可读的伪 C 代码" else "Translate assembly into readable pseudo-C",
         actions = {
             SmallAction(if (zh) "清空" else "Clear", icon = Icons.Filled.Delete, enabled = input.isNotBlank()) { input = "" }
-            SmallAction(if (zh) "复制伪C" else "Copy C", enabled = pseudo.isNotBlank()) { copyToClipboard(context, pseudo, zh) }
+            SmallAction(if (zh) "复制伪C" else "Copy C", enabled = pseudo.isNotBlank()) { copyWithToast(context, pseudo, zh) }
             Text(
                 if (zh) "${lines.size} 条指令" else "${lines.size} insns",
                 style = MaterialTheme.typography.labelSmall,
@@ -8804,7 +8805,7 @@ private fun AsmToFlowChartView(zh: Boolean, context: android.content.Context) {
         hint = if (zh) "按基本块切分汇编，输出 ASCII 框图" else "Split asm into basic blocks → ASCII flowchart",
         actions = {
             SmallAction(if (zh) "清空" else "Clear", icon = Icons.Filled.Delete, enabled = input.isNotBlank()) { input = "" }
-            SmallAction(if (zh) "复制框图" else "Copy", enabled = flow.isNotBlank()) { copyToClipboard(context, flow, zh) }
+            SmallAction(if (zh) "复制框图" else "Copy", enabled = flow.isNotBlank()) { copyWithToast(context, flow, zh) }
             Text(
                 if (zh) "${lines.count { isBranch(it.mnem) }} 个分支" else "${lines.count { isBranch(it.mnem) }} branches",
                 style = MaterialTheme.typography.labelSmall,
@@ -9044,7 +9045,7 @@ private fun VtableView(tools: ToolPagesState, zh: Boolean, context: android.cont
                                     }
                                 }
                             }
-                            copyToClipboard(context, sb.toString().trimEnd(), zh)
+                            copyWithToast(context, sb.toString().trimEnd(), zh)
                         }
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 )
@@ -9083,7 +9084,7 @@ private fun VtableView(tools: ToolPagesState, zh: Boolean, context: android.cont
                             ToolResultBlock(
                                 if (zh) "生成的 vtable 头文件" else "Generated vtable header",
                                 generatedHeader, zh = zh,
-                                onCopy = { copyToClipboard(context, generatedHeader, zh) },
+                                onCopy = { copyWithToast(context, generatedHeader, zh) },
                             )
                         }
                     }
@@ -9318,7 +9319,7 @@ private fun RefBlock(
             refs.take(300).forEach { r ->
                 Column(Modifier.fillMaxWidth().clickable {
                     val p = r.optString(peerKey)
-                    if (p.isNotBlank()) copyToClipboard(context, p, zh)
+                    if (p.isNotBlank()) copyWithToast(context, p, zh)
                 }) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                         MonoLine(r.optString(peerKey), color, AppText.label)
@@ -9479,7 +9480,7 @@ private fun AddrViewerView(tools: ToolPagesState, zh: Boolean, context: android.
             SmallAction(if (zh) "复制" else "Copy", icon = Icons.Filled.ContentCopy, enabled = lines.isNotEmpty()) {
                 val sb = StringBuilder()
                 lines.forEach { o -> sb.append(if (mode == "code") "${o.optString("offset")}  ${o.optString("bytes")}  ${o.optString("disasm")}" else "${o.optString("offset")}  ${o.optString("bytes")}  ${o.optString("ascii")}").append('\n') }
-                copyToClipboard(context, sb.toString().trimEnd(), zh)
+                copyWithToast(context, sb.toString().trimEnd(), zh)
             }
             SmallAction(if (zh) "刷新" else "Refresh", icon = Icons.Filled.Refresh, onClick = onRefresh)
         }
@@ -9658,7 +9659,7 @@ private fun FuncSigView(tools: ToolPagesState, zh: Boolean, context: android.con
             SmallAction(if (zh) "复制全部" else "Copy all", icon = Icons.Filled.ContentCopy, enabled = sigs.isNotEmpty()) {
                 val sb = StringBuilder()
                 sigs.forEach { s -> sb.append(sigLine(s, zh)).append('\n') }
-                copyToClipboard(context, sb.toString().trimEnd(), zh)
+                copyWithToast(context, sb.toString().trimEnd(), zh)
             }
             SmallAction(if (zh) "刷新" else "Refresh", icon = Icons.Filled.Refresh, onClick = onRefresh)
         }
@@ -9819,7 +9820,7 @@ private fun JniRegView(tools: ToolPagesState, zh: Boolean, context: android.cont
             SmallAction(if (zh) "复制全部" else "Copy all", icon = Icons.Filled.ContentCopy, enabled = pairs.isNotEmpty()) {
                 val sb = StringBuilder()
                 pairs.forEach { p -> sb.append(p.optString("javaName")).append(' ').append(p.optString("signature")).append("  @").append(p.optString("sigAddr")).append('\n') }
-                copyToClipboard(context, sb.toString().trimEnd(), zh)
+                copyWithToast(context, sb.toString().trimEnd(), zh)
             }
             if (data != null) {
                 val onLoad = data!!.optBoolean("hasJniOnLoad", false)
@@ -9869,7 +9870,7 @@ private fun JniRegView(tools: ToolPagesState, zh: Boolean, context: android.cont
                         }
                     },
                     icon = Icons.Filled.DataObject,
-                    onPick = { row -> copyToClipboard(context, row.text, zh) },
+                    onPick = { row -> copyWithToast(context, row.text, zh) },
                 )
             }
         }
@@ -9924,7 +9925,7 @@ private fun HardeningView(tools: ToolPagesState, zh: Boolean, context: android.c
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             SmallAction(if (zh) "重新扫描" else "Rescan", loading = loading, onClick = onRefresh)
             SmallAction(if (zh) "复制报告" else "Copy report", enabled = ran) {
-                copyToClipboard(context, hardReport(findings, entropy, textCount, zh), zh)
+                copyWithToast(context, hardReport(findings, entropy, textCount, zh), zh)
             }
             if (entropy >= 0) {
                 val hi = entropy >= 7.0
@@ -10248,7 +10249,7 @@ private fun GlobalXRefView(
     fun openDetail(name: String) {
         if (name.isBlank()) return
         if (name.startsWith("sym.imp.") || name.startsWith("imp.")) {
-            copyToClipboard(context, name, zh)
+            copyWithToast(context, name, zh)
             return
         }
         tools.selectedFunctionName = name
@@ -10770,7 +10771,7 @@ private fun ExportView(tools: ToolPagesState, zh: Boolean, context: android.cont
             SmallAction(if (zh) "生成" else "Generate", icon = Icons.Filled.PlayArrow, loading = loading, onClick = { generate() })
             SmallAction("TSV", active = tabSep) { tabSep = true }
             SmallAction("CSV", active = !tabSep) { tabSep = false }
-            SmallAction(if (zh) "复制" else "Copy", icon = Icons.Filled.ContentCopy, enabled = text.isNotBlank()) { copyToClipboard(context, text, zh) }
+            SmallAction(if (zh) "复制" else "Copy", icon = Icons.Filled.ContentCopy, enabled = text.isNotBlank()) { copyWithToast(context, text, zh) }
             SmallAction(if (zh) "保存到文件" else "Save file", enabled = text.isNotBlank()) { saveToWorkspace() }
             SmallAction(if (zh) "刷新" else "Refresh", icon = Icons.Filled.Refresh, onClick = onRefresh)
             if (count > 0) Text(if (zh) "$count 行" else "$count rows", style = MaterialTheme.typography.labelSmall, fontSize = AppText.label, color = cs.onSurfaceVariant)
@@ -10796,7 +10797,7 @@ private fun ExportView(tools: ToolPagesState, zh: Boolean, context: android.cont
             )
             else -> ToolResultBlock(
                 if (zh) "${spec.zh} · ${if (tabSep) "TSV" else "CSV"} 预览" else "${spec.en} · ${if (tabSep) "TSV" else "CSV"} preview",
-                text.take(6000), zh = zh, onCopy = { copyToClipboard(context, text, zh) },
+                text.take(6000), zh = zh, onCopy = { copyWithToast(context, text, zh) },
             )
         }
         GroupDivider()
@@ -10807,7 +10808,7 @@ private fun ExportView(tools: ToolPagesState, zh: Boolean, context: android.cont
                 fontWeight = FontWeight.SemiBold, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f),
             )
             SmallAction(if (zh) "刷新" else "Refresh", icon = Icons.Filled.Refresh) { refreshFiles() }
-            SmallAction(if (zh) "复制目录" else "Copy dir") { copyToClipboard(context, exportsDir(context).absolutePath, zh) }
+            SmallAction(if (zh) "复制目录" else "Copy dir") { copyWithToast(context, exportsDir(context).absolutePath, zh) }
         }
         files.forEach { f ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -11004,7 +11005,7 @@ private fun UnpackView(tools: ToolPagesState, zh: Boolean, context: android.cont
                 SmallAction(if (zh) "单模块" else "Single", active = !dumpAll) { dumpAll = false; script = "" }
                 SmallAction(if (zh) "全部模块" else "All modules", active = dumpAll) { dumpAll = true; script = "" }
                 SmallAction(if (zh) "生成脚本" else "Generate", onClick = { gen() })
-                SmallAction(if (zh) "复制脚本" else "Copy", enabled = script.isNotBlank()) { copyToClipboard(context, script, zh) }
+                SmallAction(if (zh) "复制脚本" else "Copy", enabled = script.isNotBlank()) { copyWithToast(context, script, zh) }
             }
             OutlinedTextField(
                 value = pkg, onValueChange = { pkg = it }, singleLine = true,
@@ -11019,7 +11020,7 @@ private fun UnpackView(tools: ToolPagesState, zh: Boolean, context: android.cont
                     "frida -U -f ${pkg.ifBlank { "<包名>" }} -l dump.js --no-pause",
                     cs.primary, AppText.label,
                 )
-                ToolResultBlock(if (zh) "生成结果" else "Generated", script, zh = zh, onCopy = { copyToClipboard(context, script, zh) })
+                ToolResultBlock(if (zh) "生成结果" else "Generated", script, zh = zh, onCopy = { copyWithToast(context, script, zh) })
             } else {
                 SmallAction(if (zh) "生成脚本" else "Generate", onClick = { gen() })
             }
@@ -11043,12 +11044,12 @@ private fun UnpackView(tools: ToolPagesState, zh: Boolean, context: android.cont
             }
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SmallAction(if (zh) "复制流程" else "Copy steps") {
-                    copyToClipboard(context, fixSteps.joinToString("\n") { "${it.first}\n  ${it.second}" }, zh)
+                    copyWithToast(context, fixSteps.joinToString("\n") { "${it.first}\n  ${it.second}" }, zh)
                 }
                 SmallAction(if (zh) "复制脚本+流程" else "Copy all") {
                     val all = buildDumpScript(module.trim(), outPath.trim(), dumpAll) + "\n\n" +
                         fixSteps.joinToString("\n") { "${it.first}\n  ${it.second}" }
-                    copyToClipboard(context, all, zh)
+                    copyWithToast(context, all, zh)
                 }
             }
         }
@@ -11124,7 +11125,7 @@ private fun DataView(tools: ToolPagesState, zh: Boolean, context: android.conten
                 shown.forEach { e -> sb.append(e.optString("addr")).append('\t').append(e.optString("offset")).append('\t')
                     .append(e.optString("size")).append('\t').append(e.optString("type")).append('\t')
                     .append(e.optString("value")).append('\t').append(e.optString("target")).append('\n') }
-                copyToClipboard(context, sb.toString().trimEnd(), zh)
+                copyWithToast(context, sb.toString().trimEnd(), zh)
             }
             Text(if (zh) "${shown.size} / ${entries.size} 项" else "${shown.size} / ${entries.size}", style = MaterialTheme.typography.labelSmall, fontSize = AppText.label, color = cs.onSurfaceVariant)
             byType.take(4).forEach { (t, c) -> TypeBadge("$t $c", cs.primary) }
@@ -11172,7 +11173,7 @@ private fun DataView(tools: ToolPagesState, zh: Boolean, context: android.conten
                     }
                 },
                 icon = Icons.Filled.Inventory2,
-                onPick = { row -> copyToClipboard(context, row.text, zh) },
+                onPick = { row -> copyWithToast(context, row.text, zh) },
             )
         }
     }
@@ -11765,7 +11766,7 @@ private fun FuncInfoView(tools: ToolPagesState, zh: Boolean, context: android.co
                 sb.append(if (s != null) sigLine(s, zh) else locator).append('\n')
                 sb.append(if (zh) "调用者" else "callers").append(" (${callers.size}): ").append(callers.joinToString(", ") { it.optString("from") }).append('\n')
                 sb.append(if (zh) "被调用" else "callees").append(" (${callees.size}): ").append(callees.joinToString(", ") { it.optString("to") })
-                copyToClipboard(context, sb.toString(), zh)
+                copyWithToast(context, sb.toString(), zh)
             }
             SmallAction(if (zh) "刷新" else "Refresh", icon = Icons.Filled.Refresh, onClick = onRefresh)
         }
@@ -11913,7 +11914,7 @@ private fun CommentsView(tools: ToolPagesState, zh: Boolean, context: android.co
                 target = tools.selectedFunctionName.ifBlank { tools.selectedFunctionVa }
             }
             SmallAction(if (zh) "复制全部" else "Copy all", icon = Icons.Filled.ContentCopy, enabled = items.isNotEmpty()) {
-                copyToClipboard(context, items.joinToString("\n") { "${it.key}\t${it.text}" }, zh)
+                copyWithToast(context, items.joinToString("\n") { "${it.key}\t${it.text}" }, zh)
             }
             SmallAction(if (zh) "清空全部" else "Clear all", icon = Icons.Filled.Delete, enabled = items.isNotEmpty()) {
                 AnalysisComments.save(context, emptyList()); items = emptyList()
@@ -12179,7 +12180,7 @@ private fun EditCenterView(tools: ToolPagesState, zh: Boolean, context: android.
                             }
                         }
                     }
-                    if (symOut.isNotBlank()) ToolResultBlock(if (zh) "结果" else "Result", symOut, zh = zh, onCopy = { copyToClipboard(context, symOut, zh) })
+                    if (symOut.isNotBlank()) ToolResultBlock(if (zh) "结果" else "Result", symOut, zh = zh, onCopy = { copyWithToast(context, symOut, zh) })
                 }
                 "string" -> {
                     ToolMonoField(strAddr, { strAddr = it }, if (zh) "字符串地址 (0x…)" else "string addr", "0x1234", 46.dp)
@@ -12199,7 +12200,7 @@ private fun EditCenterView(tools: ToolPagesState, zh: Boolean, context: android.
                             }) { strOut = it }
                         }
                     }
-                    if (strOut.isNotBlank()) ToolResultBlock(if (zh) "结果" else "Result", strOut, zh = zh, onCopy = { copyToClipboard(context, strOut, zh) })
+                    if (strOut.isNotBlank()) ToolResultBlock(if (zh) "结果" else "Result", strOut, zh = zh, onCopy = { copyWithToast(context, strOut, zh) })
                 }
                 else -> {
                     ToolMonoField(insAddr, { insAddr = it }, if (zh) "指令地址 (0x…)" else "insn addr", "0x1234", 46.dp)
@@ -12226,7 +12227,7 @@ private fun EditCenterView(tools: ToolPagesState, zh: Boolean, context: android.
                             }
                         }
                     }
-                    if (insOut.isNotBlank()) ToolResultBlock(if (zh) "结果" else "Result", insOut, zh = zh, onCopy = { copyToClipboard(context, insOut, zh) })
+                    if (insOut.isNotBlank()) ToolResultBlock(if (zh) "结果" else "Result", insOut, zh = zh, onCopy = { copyWithToast(context, insOut, zh) })
                 }
             }
 
@@ -12319,7 +12320,7 @@ private fun GlobalPseudoCView(tools: ToolPagesState, zh: Boolean, context: andro
     Column(Modifier.fillMaxSize()) {
         FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             SmallAction(if (zh) "生成伪C" else "Generate", icon = Icons.Filled.PlayArrow, loading = loading, onClick = { gen() })
-            SmallAction(if (zh) "复制" else "Copy", icon = Icons.Filled.ContentCopy, enabled = text.isNotBlank()) { copyToClipboard(context, text, zh) }
+            SmallAction(if (zh) "复制" else "Copy", icon = Icons.Filled.ContentCopy, enabled = text.isNotBlank()) { copyWithToast(context, text, zh) }
             if (okCount > 0 || failCount > 0) {
                 TypeBadge(if (zh) "成功 $okCount" else "ok $okCount", cs.primary)
                 if (failCount > 0) TypeBadge(if (zh) "失败 $failCount" else "fail $failCount", cs.error)
@@ -12377,7 +12378,7 @@ private fun GlobalPseudoCView(tools: ToolPagesState, zh: Boolean, context: andro
                 primaryLabel = if (zh) "生成前 5 个" else "First 5", onPrimary = { gen() },
             )
             else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ToolResultBlock(if (zh) "合并伪 C" else "Merged pseudo-C", text, zh = zh, onCopy = { copyToClipboard(context, text, zh) })
+                ToolResultBlock(if (zh) "合并伪 C" else "Merged pseudo-C", text, zh = zh, onCopy = { copyWithToast(context, text, zh) })
                 Column(
                     Modifier.fillMaxWidth()
                         .clip(RoundedCornerShape(AppShape.md))
@@ -12472,9 +12473,9 @@ private fun StringDetailDialog(
             }
 
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SmallAction(if (zh) "复制字符串" else "Copy string", onClick = { copyToClipboard(context, fullText, zh) })
-                SmallAction(if (zh) "复制 hex" else "Copy hex", onClick = { copyToClipboard(context, hexBytes, zh) })
-                SmallAction(if (zh) "复制地址" else "Copy addr", enabled = row.va.isNotBlank(), onClick = { copyToClipboard(context, row.va, zh) })
+                SmallAction(if (zh) "复制字符串" else "Copy string", onClick = { copyWithToast(context, fullText, zh) })
+                SmallAction(if (zh) "复制 hex" else "Copy hex", onClick = { copyWithToast(context, hexBytes, zh) })
+                SmallAction(if (zh) "复制地址" else "Copy addr", enabled = row.va.isNotBlank(), onClick = { copyWithToast(context, row.va, zh) })
             }
         }
     }

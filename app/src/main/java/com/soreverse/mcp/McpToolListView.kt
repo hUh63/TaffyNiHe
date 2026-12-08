@@ -607,14 +607,21 @@ internal fun McpToolListView(zh: Boolean, category: String?, onClose: () -> Unit
     var picked by remember(category) { mutableStateOf(category) }
     // 点击一行 → 打开工具详情（参数表），不再是"点一下只复制个名字"
     var detail by remember { mutableStateOf<ToolHandler?>(null) }
+    // 「只看已禁用」：配合设置页的禁用管理，禁完之后能立刻在清单里核对
+    var disabledOnly by remember { mutableStateOf(false) }
+    val settings = remember(context) { com.soreverse.mcp.core.SettingsStore(context) }
+    val disabledSet = remember(settings.disabledTools) {
+        settings.disabledTools.split(',').map(String::trim).filter(String::isNotBlank).toSet()
+    }
 
-    val base = remember(picked) {
+    val base = remember(picked, disabledOnly, disabledSet) {
         val all = ToolCatalog.ALL
-        if (picked == null) all
+        val byCat = if (picked == null) all
         else {
             val allowed = categoryMap[picked]
             if (allowed == null) all else all.filter { it.meta.category in allowed }
         }
+        if (disabledOnly) byCat.filter { it.meta.name in disabledSet } else byCat
     }
     val entries = remember(base, zh) { base.map { toolEntryOf(it, zh) } }
     val shown = filterToolEntries(entries, query)
@@ -633,7 +640,12 @@ internal fun McpToolListView(zh: Boolean, category: String?, onClose: () -> Unit
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
             title = title,
-            subtitle = if (zh) "共 ${shown.size} 个工具" else "${shown.size} tools",
+            subtitle = when {
+                disabledOnly -> if (zh) "已禁用 ${shown.size} 个" else "${shown.size} disabled"
+                disabledSet.isNotEmpty() ->
+                    if (zh) "共 ${shown.size} 个工具 · 禁用 ${disabledSet.size}" else "${shown.size} tools (${disabledSet.size} disabled)"
+                else -> if (zh) "共 ${shown.size} 个工具" else "${shown.size} tools"
+            },
             showBack = true,
             onBack = onClose,
         )
@@ -649,6 +661,23 @@ internal fun McpToolListView(zh: Boolean, category: String?, onClose: () -> Unit
             onSelect = { picked = it },
             modifier = Modifier.padding(horizontal = metrics.pagePad),
         )
+        if (disabledSet.isNotEmpty()) {
+            Row(
+                Modifier.padding(horizontal = metrics.pagePad, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = disabledOnly,
+                    onClick = { disabledOnly = !disabledOnly },
+                    label = {
+                        Text(
+                            if (zh) "只看已禁用 ${disabledSet.size}" else "Disabled only (${disabledSet.size})",
+                            fontSize = AppText.label,
+                        )
+                    },
+                )
+            }
+        }
         Spacer(Modifier.height(6.dp))
         ToolEntryList(
             entries = shown,

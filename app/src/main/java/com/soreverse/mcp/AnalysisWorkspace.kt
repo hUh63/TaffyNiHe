@@ -10811,6 +10811,9 @@ private fun ExportView(tools: ToolPagesState, zh: Boolean, context: android.cont
     var error by remember { mutableStateOf("") }
     var saved by remember { mutableStateOf("") }
     var files by remember { mutableStateOf<List<java.io.File>>(emptyList()) }
+    // 导出多了以后按文件名过滤 + 一键清空（原来只能一个个删）
+    var fileQuery by remember { mutableStateOf("") }
+    var confirmClearExports by remember { mutableStateOf(false) }
     fun refreshFiles() {
         files = (exportsDir(context).listFiles() ?: emptyArray()).sortedByDescending { it.lastModified() }.take(30).toList()
     }
@@ -10913,8 +10916,23 @@ private fun ExportView(tools: ToolPagesState, zh: Boolean, context: android.cont
             )
             SmallAction(if (zh) "刷新" else "Refresh", icon = Icons.Filled.Refresh) { refreshFiles() }
             SmallAction(if (zh) "复制目录" else "Copy dir") { copyWithToast(context, exportsDir(context).absolutePath, zh) }
+            if (files.isNotEmpty()) {
+                SmallAction(if (zh) "清空" else "Clear", icon = Icons.Filled.Delete) { confirmClearExports = true }
+            }
         }
-        files.forEach { f ->
+        if (files.isNotEmpty()) {
+            OutlinedTextField(
+                value = fileQuery,
+                onValueChange = { fileQuery = it },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                shape = RoundedCornerShape(AppShape.sm),
+                textStyle = MaterialTheme.typography.bodySmall.copy(fontSize = AppText.body),
+                placeholder = { Text(if (zh) "按文件名过滤" else "Filter by file name", fontSize = AppText.label) },
+            )
+        }
+        val visibleFiles = if (fileQuery.isBlank()) files else files.filter { it.name.contains(fileQuery, true) }
+        visibleFiles.forEach { f ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     f.name,
@@ -10933,6 +10951,27 @@ private fun ExportView(tools: ToolPagesState, zh: Boolean, context: android.cont
                 title = if (zh) "还没有导出文件" else "No exports yet",
                 hint = if (zh) "生成的 CSV / TSV / PNG / JSON 会出现在这里，可打开、分享或删除。" else "Generated CSV / TSV / PNG / JSON files show up here; open, share or delete them.",
                 modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+            )
+        } else if (visibleFiles.isEmpty()) {
+            EmptyState(
+                title = if (zh) "没有匹配的导出文件" else "No matching exports",
+                hint = if (zh) "换个关键词，或清空过滤条件。" else "Try another keyword, or clear the filter.",
+                primaryLabel = if (zh) "清除过滤" else "Clear filter",
+                onPrimary = { fileQuery = "" },
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            )
+        }
+        if (confirmClearExports) {
+            ConfirmDialog(
+                title = if (zh) "清空导出目录？" else "Clear exports?",
+                message = if (zh) "将删除 ${files.size} 个导出文件（不影响工作区原文件）。" else "Deletes ${files.size} export files (workspace files untouched).",
+                confirmText = if (zh) "清空" else "Clear",
+                onConfirm = {
+                    files.forEach { runCatching { it.delete() } }
+                    confirmClearExports = false
+                    refreshFiles()
+                },
+                onDismiss = { confirmClearExports = false },
             )
         }
     }

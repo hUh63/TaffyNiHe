@@ -2,6 +2,8 @@ package com.soreverse.mcp
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,10 +51,26 @@ internal fun DeepChatMessageItem(
     label: String = "SOMCP",
     errorTitle: String = if (zh) "本次分析未完成" else "Analysis incomplete",
 ) {
+    // 长按自己的提问可复制：经常要把问题原样再问一次/贴到别处
+    val hostContext = androidx.compose.ui.platform.LocalContext.current
+    val copyLongPress: (() -> Unit)? = message.text.takeIf { it.isNotBlank() }?.let { txt ->
+        {
+            copyToClipboard(hostContext, txt)
+            android.widget.Toast.makeText(
+                hostContext,
+                if (zh) "已复制" else "Copied",
+                android.widget.Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
     if (message.role == DeepChatRole.USER) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Surface(
-                modifier = Modifier.widthIn(max = 320.dp),
+                modifier = Modifier.widthIn(max = 320.dp).then(
+                    if (copyLongPress != null) {
+                        Modifier.pointerInput(message.id) { detectTapGestures(onLongPress = { copyLongPress() }) }
+                    } else Modifier,
+                ),
                 shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
             ) {

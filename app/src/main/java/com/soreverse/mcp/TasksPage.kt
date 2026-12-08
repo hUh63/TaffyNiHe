@@ -13,6 +13,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.FilterChip
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -72,8 +77,17 @@ internal fun TasksPage(
     onBack: (() -> Unit)? = null,
 ) {
     val zh = t.zh
-    val active = state.tasks.filter { it.status == "active" }
-    val done = state.tasks.filter { it.status != "active" }
+    // 任务多了以后按「类型 + 关键词」收窄：文件名很长，翻列表找一条很费劲
+    var query by rememberSaveable { mutableStateOf("") }
+    var kindFilter by rememberSaveable { mutableStateOf("") }  // ""=全部, "apk", "so"
+    fun matches(task: TaskRecord): Boolean {
+        if (kindFilter.isNotEmpty() && task.kind != kindFilter) return false
+        if (query.isBlank()) return true
+        val name = taskDisplayName(task)
+        return name.contains(query, true) || task.mainName.contains(query, true)
+    }
+    val active = state.tasks.filter { it.status == "active" && matches(it) }
+    val done = state.tasks.filter { it.status != "active" && matches(it) }
     var pendingClear by remember { mutableStateOf<TaskRecord?>(null) }
     var confirmClearFinished by remember { mutableStateOf(false) }
     // 多选删除：历史里往往有一批不再需要的记录，「清理历史」只能清已完成的，
@@ -133,13 +147,60 @@ internal fun TasksPage(
                 }
             },
         )
+        if (state.tasks.isNotEmpty()) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f).heightIn(min = 44.dp),
+                    shape = RoundedCornerShape(AppShape.sm),
+                    textStyle = MaterialTheme.typography.bodySmall.copy(fontSize = AppText.body),
+                    leadingIcon = {
+                        Icon(
+                            Icons.Filled.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    placeholder = {
+                        Text(
+                            if (zh) "搜索任务名 / 文件名" else "Search name / file",
+                            fontSize = AppText.label,
+                            maxLines = 1,
+                        )
+                    },
+                )
+                listOf("" to (if (zh) "全部" else "All"), "apk" to "APK", "so" to "SO").forEach { (key, label) ->
+                    FilterChip(
+                        selected = kindFilter == key,
+                        onClick = { kindFilter = key },
+                        label = { Text(label, fontSize = AppText.label) },
+                    )
+                }
+            }
+        }
         LazyColumn(
             Modifier.fillMaxWidth().weight(1f),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
         if (active.isEmpty() && done.isEmpty()) {
-            item { EmptyTasks(zh, onGoAnalyze) }
+            item {
+                if (state.tasks.isEmpty()) EmptyTasks(zh, onGoAnalyze)
+                else EmptyState(
+                    title = if (zh) "没有匹配的任务" else "No matching tasks",
+                    hint = if (zh) "换个关键词或类型筛选（当前：${if (query.isBlank()) "无关键词" else query} · ${kindFilter.ifBlank { "全部类型" }}）"
+                    else "Try another keyword or type (now: ${query.ifBlank { "no keyword" }} · ${kindFilter.ifBlank { "all types" }})",
+                    primaryLabel = if (zh) "清除筛选" else "Clear filter",
+                    onPrimary = { query = ""; kindFilter = "" },
+                )
+            }
         }
         if (active.isNotEmpty()) {
             item { SectionLabel(if (zh) "当前任务" else "Active", active.size) }

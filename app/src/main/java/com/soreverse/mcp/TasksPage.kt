@@ -1,6 +1,9 @@
 package com.soreverse.mcp
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -73,6 +76,11 @@ internal fun TasksPage(
     val done = state.tasks.filter { it.status != "active" }
     var pendingClear by remember { mutableStateOf<TaskRecord?>(null) }
     var confirmClearFinished by remember { mutableStateOf(false) }
+    // 多选删除：历史里往往有一批不再需要的记录，「清理历史」只能清已完成的，
+    // 想删几个进行中的旧任务只能一个个点。
+    var selecting by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var confirmBatchDelete by remember { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
 
     // 顶栏统一走 ScreenHeader（56dp TopAppBar + titleMedium）：原来是页面内的 22sp 大标题，
@@ -84,18 +92,43 @@ internal fun TasksPage(
             showBack = onBack != null,
             onBack = onBack,
             trailing = {
-                CountPill(
-                    text = if (zh) "进行中 ${active.size} · 历史 ${done.size}"
-                    else "${active.size} active · ${done.size} history",
-                )
-                // 历史越攒越多，一条条点删除很烦：给一次性清理（只删记录，不动原文件、不动进行中）
-                if (done.isNotEmpty()) {
-                    androidx.compose.material3.IconButton(onClick = { confirmClearFinished = true }) {
-                        Icon(
-                            Icons.Filled.Delete,
-                            contentDescription = if (zh) "清理历史任务" else "Clear finished tasks",
-                            modifier = Modifier.size(20.dp),
+                if (selecting) {
+                    CountPill(text = if (zh) "已选 ${selectedIds.size}" else "${selectedIds.size} selected")
+                    androidx.compose.material3.TextButton(
+                        onClick = { if (selectedIds.isNotEmpty()) confirmBatchDelete = true },
+                        enabled = selectedIds.isNotEmpty(),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            if (zh) "删除" else "Delete",
+                            fontSize = AppText.label,
+                            color = if (selectedIds.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                         )
+                    }
+                    androidx.compose.material3.TextButton(
+                        onClick = { selecting = false; selectedIds = emptySet() },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    ) { Text(if (zh) "完成" else "Done", fontSize = AppText.label) }
+                } else {
+                    CountPill(
+                        text = if (zh) "进行中 ${active.size} · 历史 ${done.size}"
+                        else "${active.size} active · ${done.size} history",
+                    )
+                    if (state.tasks.isNotEmpty()) {
+                        androidx.compose.material3.TextButton(
+                            onClick = { selecting = true },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        ) { Text(if (zh) "选择" else "Select", fontSize = AppText.label) }
+                    }
+                    // 历史越攒越多，一条条点删除很烦：给一次性清理（只删记录，不动原文件、不动进行中）
+                    if (done.isNotEmpty()) {
+                        androidx.compose.material3.IconButton(onClick = { confirmClearFinished = true }) {
+                            Icon(
+                                Icons.Filled.Delete,
+                                contentDescription = if (zh) "清理历史任务" else "Clear finished tasks",
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 }
             },
@@ -116,6 +149,11 @@ internal fun TasksPage(
                     onContinue = { onContinueTask(task.id) },
                     onClear = { pendingClear = task },
                     onGoAnalyze = onGoAnalyze,
+                    selecting = selecting,
+                    selected = task.id in selectedIds,
+                    onToggleSelect = {
+                        selectedIds = if (task.id in selectedIds) selectedIds - task.id else selectedIds + task.id
+                    },
                 )
             }
         }
@@ -127,6 +165,11 @@ internal fun TasksPage(
                     onContinue = { onContinueTask(task.id) },
                     onClear = { pendingClear = task },
                     onGoAnalyze = onGoAnalyze,
+                    selecting = selecting,
+                    selected = task.id in selectedIds,
+                    onToggleSelect = {
+                        selectedIds = if (task.id in selectedIds) selectedIds - task.id else selectedIds + task.id
+                    },
                 )
             }
         }
@@ -149,6 +192,26 @@ internal fun TasksPage(
                 ).show()
             },
             onDismiss = { confirmClearFinished = false },
+        )
+    }
+
+    if (confirmBatchDelete) {
+        ConfirmDialog(
+            title = if (zh) "删除 ${selectedIds.size} 条任务记录？" else "Delete ${selectedIds.size} task records?",
+            message = if (zh) "只删记录，不动原文件；此操作不可恢复。" else "Records only; files stay untouched. This cannot be undone.",
+            confirmText = if (zh) "删除" else "Delete",
+            onConfirm = {
+                val n = state.deleteTasks(selectedIds)
+                confirmBatchDelete = false
+                selecting = false
+                selectedIds = emptySet()
+                android.widget.Toast.makeText(
+                    context,
+                    if (zh) "已删除 $n 条记录" else "Deleted $n records",
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            },
+            onDismiss = { confirmBatchDelete = false },
         )
     }
 
@@ -246,6 +309,10 @@ private fun TaskCard(
     onContinue: () -> Unit,
     onClear: () -> Unit,
     onGoAnalyze: () -> Unit,
+    /** 多选模式：整卡点击切换选中，底部按钮全部禁用避免误触。 */
+    selecting: Boolean = false,
+    selected: Boolean = false,
+    onToggleSelect: () -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -273,9 +340,22 @@ private fun TaskCard(
         // Exbin 的卡片没有描边：靠 surfaceVariant 比背景亮一档来分层，
         // 再叠 1dp outlineVariant 会变成「带框的浅色块」，一张页面出现七八个就很吵。
         color = cs.surfaceVariant,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().then(
+            if (selecting) Modifier.clickable { onToggleSelect() } else Modifier,
+        ),
     ) {
         Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 11.dp, bottom = 8.dp)) {
+            if (selecting) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = selected, onCheckedChange = { onToggleSelect() })
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (zh) "选择此任务" else "Select this task",
+                        fontSize = AppText.label,
+                        color = cs.onSurfaceVariant,
+                    )
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 // 类型图标块
                 Box(
@@ -341,12 +421,14 @@ private fun TaskCard(
             ) {
                 TextButton(
                     onClick = onClear,
+                    enabled = !selecting,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     shape = RoundedCornerShape(AppShape.sm),
                 ) { Text(if (zh) "清除" else "Clear", fontSize = AppText.body) }
                 if (!info.resumable) {
                     OutlinedButton(
                         onClick = onGoAnalyze,
+                        enabled = !selecting,
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                         shape = RoundedCornerShape(AppShape.sm),
                     ) { Text(if (zh) "重新选文件" else "Re-pick", fontSize = AppText.body) }
@@ -354,6 +436,7 @@ private fun TaskCard(
                 // 复制主文件路径：排查「继续分析」打不开时，第一件事是确认记录的路径
                 if (task.mainPath.isNotBlank()) {
                     IconButton(
+                        enabled = !selecting,
                         onClick = {
                             copyToClipboard(context, task.mainPath)
                             android.widget.Toast.makeText(
@@ -375,7 +458,7 @@ private fun TaskCard(
                 Spacer(Modifier.weight(1f))
                 Button(
                     onClick = onContinue,
-                    enabled = info.resumable && !resuming,
+                    enabled = info.resumable && !resuming && !selecting,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                     shape = RoundedCornerShape(AppShape.sm),
                 ) {

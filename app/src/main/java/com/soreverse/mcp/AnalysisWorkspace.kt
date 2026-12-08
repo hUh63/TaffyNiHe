@@ -3410,6 +3410,7 @@ private fun FunctionsView(
             }
         }
     }
+}
 
 // ───────────────────────── 搜索 ─────────────────────────
 
@@ -6197,7 +6198,9 @@ private fun AnalysisCardList(
                         )
                         Spacer(Modifier.size(4.dp))
                     }
-                    fun act(label: String, value: String) {
+                    // 局部 @Composable：内部要用 Box/TextButton，普通局部函数调不了 composable
+                    @Composable
+                    fun Act(label: String, value: String) {
                         if (value.isBlank()) return
                         Box(Modifier.fillMaxWidth()) {
                             TextButton(
@@ -6206,9 +6209,9 @@ private fun AnalysisCardList(
                             ) { Text(label, fontSize = AppText.body) }
                         }
                     }
-                    act(if (zh) "复制名称" else "Copy name", r.title.ifBlank { r.text })
-                    if (r.va.isNotBlank()) act(if (zh) "复制地址" else "Copy address", r.va)
-                    act(
+                    Act(if (zh) "复制名称" else "Copy name", r.title.ifBlank { r.text })
+                    if (r.va.isNotBlank()) Act(if (zh) "复制地址" else "Copy address", r.va)
+                    Act(
                         if (zh) "复制「地址 + 名称」" else "Copy address + name",
                         listOf(r.va, r.title.ifBlank { r.text }).filter { it.isNotBlank() }.joinToString("\t"),
                     )
@@ -6216,7 +6219,6 @@ private fun AnalysisCardList(
             },
             confirmButton = { TextButton({ menuRow = null }) { Text(if (zh) "取消" else "Cancel") } },
         )
-    }
     }
     }
 }

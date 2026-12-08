@@ -857,11 +857,15 @@ private fun RecentStrip(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(2.dp))
+                // 「上次看到哪个视图 · 多久前」：继续任务时心里有数
+                val lastView = analysisNavItems.firstOrNull { it.key == task.lastView }
+                    ?.let { if (zh) it.short else it.en }
                 Text(
-                    agoText(task.updatedAt, zh),
+                    listOfNotNull(lastView, agoText(task.updatedAt, zh).ifBlank { null }).joinToString(" · "),
                     fontSize = AppText.label,
                     color = cs.onSurfaceVariant,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }

@@ -60,6 +60,8 @@ internal val analysisNavItems = listOf(
     AnalysisNavItem("base", "进制", "Base", Icons.Filled.Calculate),
     AnalysisNavItem("asm", "汇编器", "Asm+", Icons.Filled.SwapHoriz),
     AnalysisNavItem("results", "结果", "Out", Icons.Filled.Terminal),
+    // 地址查看器原先只在顶栏 ⋮ 菜单里，加到「更多视图」后侧栏也能直接进
+    AnalysisNavItem("addrview", "地址", "Addr", Icons.Filled.MyLocation),
     AnalysisNavItem("tools", "工具", "Tools", Icons.Filled.Build),
     AnalysisNavItem("xor", "XOR", "XOR", Icons.Filled.LockOpen),
     AnalysisNavItem("regs", "寄存器", "Reg", Icons.Filled.Memory),

@@ -327,14 +327,25 @@ private fun EntryTrailingIcon(icon: ImageVector?) {
 
 /** 列表项：36dp 圆角图标 + 标题 + 中英说明 + meta，整行可点。 */
 @Composable
-private fun ToolRowCard(e: ToolListEntry, onPick: ((ToolListEntry) -> Unit)?) {
+private fun ToolRowCard(e: ToolListEntry, zh: Boolean, onPick: ((ToolListEntry) -> Unit)?) {
     val pick = onPick
     var rowClick: (() -> Unit)? = null
     if (pick != null) rowClick = { pick(e) }
+    // 禁用状态直接标在行上：否则用户以为工具还在用，排查「为什么客户端调不到」会绕远路。
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val settings = remember(context) { com.soreverse.mcp.core.SettingsStore(context) }
+    val disabled = remember(e.id, settings.disabledTools) {
+        settings.disabledTools.split(',').any { it.trim() == e.id }
+    }
+    val metaText = when {
+        !disabled -> e.meta
+        e.meta.isNullOrBlank() -> if (zh) "已禁用" else "disabled"
+        else -> (if (zh) "已禁用 · " else "disabled · ") + e.meta
+    }
     CardRow(
         title = e.title,
         subtitle = e.subtitle,
-        meta = e.meta,
+        meta = metaText,
         icon = entryIcon(e),
         iconTint = mcpCategoryTint(e.category),
         trailing = { EntryTrailingIcon(e.trailingIcon) },
@@ -367,7 +378,7 @@ internal fun ToolEntryList(
     val searching = query.isNotBlank()
     LazyColumn(modifier = modifier.fillMaxWidth(), contentPadding = contentPadding) {
         if (searching) {
-            items(entries, key = { it.id }) { e -> ToolRowCard(e, onPick) }
+            items(entries, key = { it.id }) { e -> ToolRowCard(e, zh, onPick) }
             item(key = "search-tail") { Spacer(Modifier.height(12.dp)) }
         } else {
             if (pinned.isNotEmpty()) {
@@ -378,7 +389,7 @@ internal fun ToolEntryList(
                 if (list.isNotEmpty()) {
                     item(key = "hdr-$cat") { CategoryHeader(cat, list.size, zh) }
                     items(list, key = { it.id }) { e ->
-                        ToolRowCard(e, onPick)
+                        ToolRowCard(e, zh, onPick)
                         GroupDivider()
                     }
                 }

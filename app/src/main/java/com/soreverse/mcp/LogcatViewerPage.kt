@@ -725,14 +725,24 @@ internal fun LogcatViewerPage(t: UiText) {
 
     // ── 保存 .log ──
     fun saveLogFile() {
-        runCatching {
-            val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
-            val f = File(context.filesDir, "logcat_saved_$stamp.log")
-            val text = if (appLogMode) appLogLines.joinToString("\n") else synchronized(logs) { logs.joinToString("\n") { it.raw } }
-            // 落盘前过一遍脱敏：日志里常带 MCP access token / AI key / 带凭据的 URL
-            f.writeText(com.soreverse.mcp.core.StreamingRedaction.redact(text))
-            Toast.makeText(context, (if (zh) "已保存: " else "Saved: ") + f.absolutePath, Toast.LENGTH_LONG).show()
-        }.onFailure { e -> Toast.makeText(context, "保存失败: ${e.message}", Toast.LENGTH_SHORT).show() }
+        // 日志动辄几万行：先拼串、脱敏、落盘全放 IO 线程，主线程只弹 Toast。
+        scope.safeLaunch(Dispatchers.IO) {
+            val result = runCatching {
+                val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+                val f = File(context.filesDir, "logcat_saved_$stamp.log")
+                val text = if (appLogMode) appLogLines.joinToString("\n") else synchronized(logs) { logs.joinToString("\n") { it.raw } }
+                // 落盘前过一遍脱敏：日志里常带 MCP access token / AI key / 带凭据的 URL
+                f.writeText(com.soreverse.mcp.core.StreamingRedaction.redact(text))
+                f
+            }
+            withContext(Dispatchers.Main) {
+                result.onSuccess { f ->
+                    Toast.makeText(context, (if (zh) "已保存: " else "Saved: ") + f.absolutePath, Toast.LENGTH_LONG).show()
+                }.onFailure { e ->
+                    Toast.makeText(context, "保存失败: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     // Shizuku 授权结果监听（start/stop 定义之后，避免局部函数前向引用）：

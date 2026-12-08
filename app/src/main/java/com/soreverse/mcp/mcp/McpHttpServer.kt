@@ -1618,6 +1618,8 @@ $historyRows
         // 统一工具模式：只暴露 taffy_unified 一个工具（描述内嵌全部可用工具清单），
         // 用于客户端工具数量受限（如只支持少量工具）时绕过限制。默认关闭。
         if (settingsRef.unifiedToolMode) {
+            // 统一模式下如果连 taffy_unified 本身都被禁用，那就不该广告任何工具
+            if (isToolDisabled(settingsRef, UNIFIED_TOOL)) return JSONArray()
             return JSONArray().put(unifiedToolDescriptor())
         }
         // 全量返回：内置工具（leanTools 控制精简）+ 全部桥接合并工具。
@@ -1628,8 +1630,9 @@ $historyRows
     /** 统一工具描述：tool 参数填目标工具名（内置 taffy_* 或桥接 MCP{n}_*），arguments 为目标工具参数。 */
     private fun unifiedToolDescriptor(): JSONObject {
         val allNames = mutableListOf<String>()
-        ToolCatalog.ALL.forEach { allNames.add(it.meta.name) }
-        allNames.addAll(apkBridge.mergedTools().map { it.name })
+        // 描述里列出的可用清单同样要排除被禁用的工具，否则客户端会照着清单去调、然后被拒。
+        ToolCatalog.ALL.forEach { if (!isToolDisabled(settingsRef, it.meta.name)) allNames.add(it.meta.name) }
+        allNames.addAll(apkBridge.mergedTools().map { it.name }.filterNot { isToolDisabled(settingsRef, it) })
         val desc = "统一工具模式：所有工具均通过本工具调用（客户端仅需注册一个工具）。" +
             "tool 参数填目标工具名（内置 taffy_* 或桥接 MCP{n}_* 前缀工具），arguments 填目标工具的参数对象。可用工具清单：\n" +
             allNames.joinToString("\n")

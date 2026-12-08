@@ -131,6 +131,23 @@ internal class WorkspaceState(private val context: Context) {
     }
 
     /**
+     * 批量删除任务记录（多选删除），一次 persist，返回实际删除条数。
+     * 只删记录，不动原文件；当前任务若在被删集合里，指针一并清空。
+     */
+    fun deleteTasks(ids: Set<String>): Int {
+        if (ids.isEmpty()) return 0
+        val keep = tasks.filterNot { it.id in ids }
+        val removed = tasks.size - keep.size
+        if (removed > 0) {
+            tasks = keep
+            val cur = currentTaskId
+            if (cur != null && cur in ids) currentTaskId = null
+            persist()
+        }
+        return removed
+    }
+
+    /**
      * 清理已完成/历史任务，返回删除条数。
      *
      * 进行中（status == "active"）的任务保留；只删记录，不动原文件。

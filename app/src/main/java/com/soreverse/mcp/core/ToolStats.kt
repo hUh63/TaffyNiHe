@@ -176,27 +176,18 @@ object ToolStats {
     private fun persistToDisk() {
         val f = statsFile() ?: return
         runCatching {
-            val snap = snapshot()
             // 最近调用也落盘（最多 20 条）：只放内存的话，进程一重启「上次为什么失败」就没了。
-            // 参数摘要里的敏感键已在 record 时打码。
-            val recentArr = JSONArray()
-            recent().takeLast(20).forEach { c ->
-                recentArr.put(
-                    JSONObject()
-                        .put("at", c.at)
-                        .put("name", c.name)
-                        .put("ok", c.ok)
-                        .put("micros", c.micros)
-                        .put("args", c.args)
-                        .put("error", c.error),
-                )
-            }
-            snap.put("recent", recentArr)
-            f.writeText(snap.toString())
+            f.writeText(snapshot(includeRecent = true).toString())
         }.onFailure { AppLog.w("toolstats persist failed: ${it.message}") }
     }
 
-    fun snapshot(): JSONObject {
+    /**
+     * 聚合统计快照。
+     *
+     * @param includeRecent 是否附带「最近调用」数组（最多 20 条，新→旧）。默认不带：
+     *   `/health` 等高频端点不需要这部分；落盘与 `taffy_meta_info(action=stats)` 才带。
+     */
+    fun snapshot(includeRecent: Boolean = false): JSONObject {
         val now = System.currentTimeMillis()
         val arr = JSONArray()
         var totalCalls = 0L
@@ -218,7 +209,7 @@ object ToolStats {
             totalOk += snapshot.ok
             totalFailed += snapshot.failed
         }
-        return JSONObject()
+        val out = JSONObject()
             .put("collecting", enabled)
             .put("persistEnabled", persistEnabled)
             .put("uptimeMillis", now - startedAt)
@@ -227,6 +218,23 @@ object ToolStats {
             .put("totalFailed", totalFailed)
             .put("distinctTools", stats.size)
             .put("tools", arr)
+        if (includeRecent) {
+            val recentArr = JSONArray()
+            // 与 UI 一致：新 → 旧（recent() 本身是旧 → 新）
+            recent().asReversed().take(20).forEach { c ->
+                recentArr.put(
+                    JSONObject()
+                        .put("at", c.at)
+                        .put("tool", c.name)
+                        .put("ok", c.ok)
+                        .put("elapsedMs", c.micros / 1000)
+                        .put("args", c.args)
+                        .put("error", c.error),
+                )
+            }
+            out.put("recent", recentArr)
+        }
+        return out
     }
 
     /**

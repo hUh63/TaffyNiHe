@@ -455,6 +455,9 @@ internal fun ChatPage(
                                         style = MaterialTheme.typography.bodyMedium,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
+                                        // 标出当前会话：列表里同名/近似标题不少，点错就换对话了
+                                        color = if (s.id == ChatMemory.sessionId.value) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurface,
                                     )
                                     Text(
                                         "${formatChatTime(s.updatedAt)} · ${s.messages.size} 条",

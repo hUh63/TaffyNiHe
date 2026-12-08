@@ -3625,6 +3625,11 @@ private fun SearchView(
     var undoStack by remember { mutableStateOf<List<Pair<String, List<AnalysisRow>>>>(emptyList()) }
     var notice by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    // 最近搜索关键词（跨会话，最多 8 个）：逆向时经常反复搜同一批函数名/字符串
+    val historyPrefs = remember {
+        context.getSharedPreferences("taffy_search", android.content.Context.MODE_PRIVATE)
+    }
+    var searchHistory by remember { mutableStateOf(loadSearchHistory(historyPrefs)) }
 
     /** 用 rzCommand 做全文搜索（代码·指令 = rizin /a；立即数 = rizin /v），
      *  只从输出里提取地址，命中多少报多少，绝不伪造结果。 */
@@ -3662,6 +3667,7 @@ private fun SearchView(
         val q = formQuery.trim()
         undoStack = undoStack + (lastQuery to rows)
         lastQuery = q
+        if (!inResults) searchHistory = pushSearchHistory(historyPrefs, q)
         notice = ""
         if (q.isBlank()) {
             rows = emptyList(); header = ""
@@ -3923,6 +3929,26 @@ private fun SearchView(
                             )
                         },
                     )
+                    if (!dialogInResults && searchHistory.isNotEmpty()) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            searchHistory.take(6).forEach { h ->
+                                AssistChip(
+                                    onClick = { formQuery = h },
+                                    label = {
+                                        Text(
+                                            h,
+                                            fontSize = AppText.label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    },
+                                )
+                            }
+                        }
+                    }
                     if (!dialogInResults) {
                         Text(if (zh) "搜索类型" else "Type", fontSize = AppText.bodyStrong, color = cs.onSurfaceVariant)
                         val types = if (zh) exbinSearchTypesZh else exbinSearchTypesEn
@@ -3949,6 +3975,23 @@ private fun SearchView(
 }
 
 // ───────────────────────── 反汇编 ─────────────────────────
+
+/** 读取搜索历史（跨会话，最多 8 条，最新在前）。 */
+private fun loadSearchHistory(p: android.content.SharedPreferences): List<String> =
+    p.getString("recent", "").orEmpty()
+        .split('\n')
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .take(8)
+
+/** 记一条搜索历史（去重置顶，最多 8 条）。 */
+private fun pushSearchHistory(p: android.content.SharedPreferences, query: String): List<String> {
+    val q = query.trim()
+    if (q.isEmpty()) return loadSearchHistory(p)
+    val next = (listOf(q) + loadSearchHistory(p).filterNot { it == q }).take(8)
+    p.edit().putString("recent", next.joinToString("\n")).apply()
+    return next
+}
 
 /**
  * 判断一个字符串是否是「地址」而不是名字。

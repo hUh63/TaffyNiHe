@@ -989,7 +989,8 @@ $historyRows
             engine = native,
             binaryEngine = runCatching { EngineProvider.getBinaryEngine(context) }.getOrNull(),
             healthHook = { health() },
-            statsHook = { ToolStats.snapshot() },
+            // 带 recent：客户端排查「我调了但失败了」时，聚合统计之外还能看到最近 20 条
+            statsHook = { ToolStats.snapshot(includeRecent = true) },
             resetStatsHook = { ToolStats.reset() },
             toolsCountHook = { toolsCount() },
             helpHook = { help() },

@@ -259,7 +259,14 @@ internal fun TasksPage(
                     task = task, zh = zh, resuming = resumingTaskId == task.id,
                     onContinue = { onContinueTask(task.id) },
                     onClear = { pendingClear = task },
-                    onToggleStatus = { state.completeTask(task.id) },
+                    onToggleStatus = {
+                        state.completeTask(task.id)
+                        android.widget.Toast.makeText(
+                            context,
+                            if (zh) "已标记完成" else "Marked done",
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    },
                     onGoAnalyze = onGoAnalyze,
                     selecting = selecting,
                     selected = task.id in selectedIds,
@@ -276,7 +283,14 @@ internal fun TasksPage(
                     task = task, zh = zh, resuming = resumingTaskId == task.id,
                     onContinue = { onContinueTask(task.id) },
                     onClear = { pendingClear = task },
-                    onToggleStatus = { state.reopenTask(task.id) },
+                    onToggleStatus = {
+                        state.reopenTask(task.id)
+                        android.widget.Toast.makeText(
+                            context,
+                            if (zh) "已重新打开" else "Reopened",
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    },
                     onGoAnalyze = onGoAnalyze,
                     selecting = selecting,
                     selected = task.id in selectedIds,

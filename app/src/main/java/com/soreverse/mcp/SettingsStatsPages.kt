@@ -19,6 +19,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -150,18 +151,37 @@ internal fun ToolStatsSection(t: UiText, settings: SettingsStore) {
         }
     }
     val recent = remember(snapshot) {
-        runCatching { com.soreverse.mcp.core.ToolStats.recent().asReversed().take(12) }.getOrDefault(emptyList())
+        runCatching { com.soreverse.mcp.core.ToolStats.recent().asReversed().take(20) }.getOrDefault(emptyList())
     }
     // 点任一行展开：完整参数（敏感键已打码）与完整错误——聚合统计回答不了「我那次为什么失败」。
     var callDetail by remember { mutableStateOf<com.soreverse.mcp.core.ToolStats.RecentCall?>(null) }
+    // 只看失败：排障时最常做的就是找红叉，滚着找很费劲
+    var onlyFailed by remember { mutableStateOf(false) }
     if (recent.isNotEmpty()) {
         Spacer(Modifier.height(8.dp))
-        Text(
-            if (t.zh) "最近调用（新 → 旧）" else "Recent calls (newest first)",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        recent.forEach { c ->
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                if (t.zh) "最近调用（新 → 旧）" else "Recent calls (newest first)",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            val failCount = recent.count { !it.ok }
+            if (failCount > 0) {
+                FilterChip(
+                    selected = onlyFailed,
+                    onClick = { onlyFailed = !onlyFailed },
+                    label = {
+                        Text(
+                            if (t.zh) "只看失败 $failCount" else "Failures ($failCount)",
+                            fontSize = AppText.label,
+                        )
+                    },
+                )
+            }
+        }
+        val recentShown = if (onlyFailed) recent.filter { !it.ok } else recent
+        recentShown.forEach { c ->
             val line = buildString {
                 append(if (c.ok) "✓ " else "✗ ")
                 append(c.name)

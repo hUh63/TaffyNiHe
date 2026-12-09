@@ -690,7 +690,7 @@ internal fun McpToolListView(zh: Boolean, category: String?, onClose: () -> Unit
         if (disabledOnly) byCat.filter { it.meta.name in disabledSet } else byCat
     }
     val entries = remember(base, zh) { base.map { toolEntryOf(it, zh) } }
-    val shown = filterToolEntries(entries, query)
+    val shown = remember(entries, query) { filterToolEntries(entries, query) }
     // 「常用」只在未按分类筛选时出现（按分类看时再把同类工具重复一遍是噪音）
     val pinned = remember(entries, picked) {
         if (picked != null) emptyList()
@@ -745,16 +745,25 @@ internal fun McpToolListView(zh: Boolean, category: String?, onClose: () -> Unit
             }
         }
         Spacer(Modifier.height(6.dp))
-        ToolEntryList(
-            entries = shown,
-            query = query,
-            zh = zh,
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(start = metrics.pagePad, end = metrics.pagePad, bottom = 24.dp),
-            pinned = pinned,
-            onPick = { e -> detail = ToolCatalog.byName[e.id] },
-            disabledIds = disabledSet,
-        )
+        if (shown.isEmpty() && disabledOnly && disabledSet.isEmpty()) {
+            // 空原因是「本来就没有禁用工具」，此时提示「换关键词」会误导
+            EmptyState(
+                title = if (zh) "还没有禁用的工具" else "No disabled tools",
+                hint = if (zh) "在工具详情里点「禁用」后，这里能集中核对。" else "Disable a tool from its detail sheet to see it here.",
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = metrics.pagePad),
+            )
+        } else {
+            ToolEntryList(
+                entries = shown,
+                query = query,
+                zh = zh,
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(start = metrics.pagePad, end = metrics.pagePad, bottom = 24.dp),
+                pinned = pinned,
+                onPick = { e -> detail = ToolCatalog.byName[e.id] },
+                disabledIds = disabledSet,
+            )
+        }
     }
 
     detail?.let { h ->

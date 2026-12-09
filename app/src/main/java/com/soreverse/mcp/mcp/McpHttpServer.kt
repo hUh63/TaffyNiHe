@@ -29,6 +29,7 @@ import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.plugins.compression.Compression
 import io.ktor.server.plugins.compression.deflate
+import io.ktor.server.plugins.compression.excludeContentType
 import io.ktor.server.plugins.compression.gzip
 import io.ktor.server.request.header
 import io.ktor.server.request.receiveChannel

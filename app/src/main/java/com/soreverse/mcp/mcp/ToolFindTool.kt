@@ -81,7 +81,22 @@ object ToolFindTool {
                 if (q.isBlank()) return@filter true
                 val hay = "${m.name} ${m.zh} ${m.en} ${m.category}"
                 if (regex != null) regex.containsMatchIn(hay) else hay.contains(q, ignoreCase = true)
-            }
+            }.sortedWith(
+                // 命中排序：名字精确 > 名字前缀 > 名字包含 > 仅描述命中。
+                // 不排序的话，搜 "cfg" 会把描述里顺带提到 cfg 的工具排在真名前面。
+                compareBy(
+                    { h ->
+                        val n = h.meta.name
+                        when {
+                            n.equals(q, true) || n.equals("taffy_$q", true) -> 0
+                            n.startsWith("taffy_$q", true) -> 1
+                            n.contains(q, true) -> 2
+                            else -> 3
+                        }
+                    },
+                    { it.meta.name },
+                ),
+            )
 
             val items = JSONArray()
             matched.take(limit).forEach { h ->
@@ -99,6 +114,7 @@ object ToolFindTool {
 
             val out = JSONObject()
                 .put("query", q)
+                .put("totalCatalogCount", all.size)
                 .put("matched", matched.size)
                 .put("returned", items.length())
                 .put("tools", items)

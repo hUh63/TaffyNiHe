@@ -9,6 +9,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,6 +42,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -96,11 +99,15 @@ internal fun CommandHubScreen(
     settings: SettingsStore,
     onNavigate: (MainTab, String?) -> Unit,
     onNavigateSettings: (SettingsDest) -> Unit,
-    /** 首页「最近」只展示最近几条；点一下直接从任务恢复（失败会弹窗说清楚），删除仍在任务页。 */
+    /**
+     * 首页「最近」只铺最近 6 条；点击直接从任务恢复（失败会弹窗说清楚）。
+     * 长按可复制主文件路径或删除记录 —— 不必为此跳一次任务页。
+     */
     recentTasks: List<TaskRecord> = emptyList(),
     /** 正在恢复的任务 id：卡片显示「打开中」并禁用点击，避免连点排队打开多个工作区。 */
     resumingTaskId: String? = null,
     onContinueTask: (String) -> Unit = {},
+    onDeleteTask: (String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -253,6 +260,7 @@ internal fun CommandHubScreen(
                     zh = zh,
                     busyTaskId = resumingTaskId,
                     onContinue = onContinueTask,
+                    onDelete = onDeleteTask,
                 )
             }
 
@@ -805,10 +813,10 @@ private fun ActionTile(
 }
 
 /**
- * 「最近」横滑卡片：只做入口，点击进任务页。
+ * 「最近」横滑卡片：**点击直接继续**（重新打开主文件、重建共享工作区），长按给「复制路径 / 删除记录」。
  *
- * 不在首页直接「继续」：继续要重新打开主文件、重建共享工作区，失败时（文件被移走 / URI 授权过期）
- * 需要给出可读原因和「重新选文件」入口 —— 那套交互在任务页里，首页照搬只会做出半截功能。
+ * 恢复失败（文件被移走 / URI 授权过期）时首页只弹一句可读原因并引导去任务页，
+ * 那页有完整的「重新选文件」入口 —— 首页不复制半截交互。
  */
 @Composable
 private fun RecentStrip(
@@ -816,57 +824,105 @@ private fun RecentStrip(
     zh: Boolean,
     busyTaskId: String?,
     onContinue: (String) -> Unit,
+    onDelete: (String) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    // 长按菜单：复制路径 / 删除记录。首页不为此另开详情页，两个动作就够用。
+    var menuFor by remember { mutableStateOf<String?>(null) }
+    // 只铺最近 6 条：任务多起来后把全部卡片都组合进横向 Row，首屏会变成很长的滚动条，
+    // 而「全部任务」就在右上角，剩下的记录去任务页看更合适。
+    val shown = tasks.take(6)
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        tasks.forEach { task ->
+        shown.forEach { task ->
             val icon = when (task.kind) {
                 "apk" -> Icons.Filled.Inventory2
                 "so" -> Icons.Filled.Memory
                 else -> Icons.Filled.FolderOpen
             }
-            Column(
-                Modifier
-                    .width(168.dp)
-                    .clip(RoundedCornerShape(AppShape.md))
-                    .background(cs.surfaceVariant)
-                    .border(1.dp, cs.outlineVariant, RoundedCornerShape(AppShape.md))
-                    .clickable(enabled = busyTaskId == null) { onContinue(task.id) }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(icon, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.size(6.dp))
+            Box {
+                Column(
+                    Modifier
+                        .width(168.dp)
+                        .clip(RoundedCornerShape(AppShape.md))
+                        .background(cs.surfaceVariant)
+                        .combinedClickable(
+                            enabled = busyTaskId == null,
+                            onClick = { onContinue(task.id) },
+                            onLongClick = { menuFor = task.id },
+                        )
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(icon, contentDescription = null, tint = cs.onSurfaceVariant, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text(
+                            if (busyTaskId == task.id) (if (zh) "打开中…" else "opening…")
+                            else if (task.status == "active") (if (zh) "进行中" else "active") else (if (zh) "已完成" else "done"),
+                            fontSize = AppText.label,
+                            color = if (busyTaskId == task.id) cs.primary else if (task.status == "active") cs.primary else cs.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(Modifier.height(6.dp))
                     Text(
-                        if (busyTaskId == task.id) (if (zh) "打开中…" else "opening…")
-                        else if (task.status == "active") (if (zh) "进行中" else "active") else (if (zh) "已完成" else "done"),
+                        task.title.ifBlank { task.mainName },
+                        fontSize = AppText.body,
+                        fontWeight = FontWeight.Medium,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    // 「上次看到哪个视图 · 多久前」：继续任务时心里有数
+                    val lastView = analysisNavItems.firstOrNull { it.key == task.lastView }
+                        ?.let { if (zh) it.short else it.en }
+                    Text(
+                        listOfNotNull(lastView, agoText(task.updatedAt, zh).ifBlank { null }).joinToString(" · "),
                         fontSize = AppText.label,
-                        color = if (busyTaskId == task.id) cs.primary else if (task.status == "active") cs.primary else cs.onSurfaceVariant,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    task.title.ifBlank { task.mainName },
-                    fontSize = AppText.body,
-                    fontWeight = FontWeight.Medium,
-                    color = cs.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(2.dp))
-                // 「上次看到哪个视图 · 多久前」：继续任务时心里有数
-                val lastView = analysisNavItems.firstOrNull { it.key == task.lastView }
-                    ?.let { if (zh) it.short else it.en }
-                Text(
-                    listOfNotNull(lastView, agoText(task.updatedAt, zh).ifBlank { null }).joinToString(" · "),
-                    fontSize = AppText.label,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                DropdownMenu(
+                    expanded = menuFor == task.id,
+                    onDismissRequest = { menuFor = null },
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(if (zh) "复制主文件路径" else "Copy file path", fontSize = AppText.body) },
+                        onClick = {
+                            menuFor = null
+                            if (task.mainPath.isBlank()) {
+                                Toast.makeText(
+                                    context,
+                                    if (zh) "该任务没有记录路径" else "No path recorded",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            } else {
+                                clipboard.setText(AnnotatedString(task.mainPath))
+                                Toast.makeText(context, if (zh) "已复制路径" else "Path copied", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (zh) "删除任务记录" else "Delete record",
+                                fontSize = AppText.body,
+                                color = cs.error,
+                            )
+                        },
+                        onClick = {
+                            menuFor = null
+                            onDelete(task.id)
+                            Toast.makeText(context, if (zh) "已删除记录" else "Record deleted", Toast.LENGTH_SHORT).show()
+                        },
+                    )
+                }
             }
         }
     }

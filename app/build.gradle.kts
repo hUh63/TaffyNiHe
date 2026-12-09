@@ -268,6 +268,9 @@ dependencies {
 
     implementation("io.ktor:ktor-server-core-jvm:3.6.0")
     implementation("io.ktor:ktor-server-cio-jvm:3.6.0")
+    // tools/list 单次响应 150~250KB（160+ 工具 schema），gzip 后通常 <20KB：
+    // MCP 客户端多数支持 Content-Encoding，压缩是纯收益的传输降载
+    implementation("io.ktor:ktor-server-compression-jvm:3.6.0")
     implementation("com.squareup.okhttp3:okhttp:5.5.0")
     // ===== 代码编辑器：sora-editor（Xed-Editor 同款内核，LGPL-2.1）=====
     // 渲染层从 WebView+CodeMirror6 换回 sora：原生 TextView 级手感（放大镜、双击选词、括号匹配、

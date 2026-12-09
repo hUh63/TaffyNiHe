@@ -73,19 +73,26 @@ internal class WorkspaceState(private val context: Context) {
     fun currentTask(): TaskRecord? = tasks.firstOrNull { it.id == currentTaskId }
 
     private fun loadTasks() {
+        var savedCurrent: String? = null
         tasks = runCatching {
             val root = JSONObject(storeFile.readTextCapped(ReadLimits.META_JSON_BYTES))
+            savedCurrent = root.optString("currentTaskId").takeIf { it.isNotBlank() }
             val arr = root.optJSONArray("tasks") ?: JSONArray()
             (0 until arr.length()).mapNotNull { i -> arr.optJSONObject(i)?.let { TaskRecord.fromJson(it) } }
         }.getOrDefault(emptyList()).sortedByDescending { it.updatedAt }
-        currentTaskId = tasks.firstOrNull { it.status == "active" }?.id
+        // 上次停在哪条任务就回到哪条。原来一律取「第一个 active」：多任务并行时重启后
+        // 当前任务会被悄悄换成别的文件，点「继续分析」打开的就不是用户以为的那份。
+        currentTaskId = savedCurrent?.takeIf { id -> tasks.any { it.id == id } }
+            ?: tasks.firstOrNull { it.status == "active" }?.id
     }
 
     private fun persist() {
         runCatching {
             val arr = JSONArray()
             tasks.forEach { arr.put(it.toJson()) }
-            storeFile.writeText(JSONObject().put("tasks", arr).toString())
+            storeFile.writeText(
+                JSONObject().put("tasks", arr).put("currentTaskId", currentTaskId ?: "").toString(),
+            )
         }
     }
 
@@ -119,8 +126,43 @@ internal class WorkspaceState(private val context: Context) {
 
     /** 标记任务完成。 */
     fun completeTask(id: String) {
-        tasks = tasks.map { if (it.id == id) it.copy(status = "completed", updatedAt = System.currentTimeMillis()) else it }
+        setTasksStatus(setOf(id), "completed")
+    }
+
+    /**
+     * 重新打开（进行中）一条已完成任务。
+     *
+     * 「完成」此前只有状态字段、没有任何入口，任务一旦被标完成就再也回不到进行中；
+     * 重新打开时同时把它设为当前任务，避免用户还要再去点一次「继续」。
+     */
+    fun reopenTask(id: String) {
+        setTasksStatus(setOf(id), "active")
+        if (tasks.any { it.id == id }) currentTaskId = id
         persist()
+    }
+
+    /**
+     * 批量设置任务状态（"active" | "completed"），一次 persist，返回**实际变更**条数。
+     * 状态本来就一致的任务不计入，避免「已选 3 条 → 提示已处理 3 条」这种虚报。
+     */
+    fun setTasksStatus(ids: Set<String>, status: String): Int {
+        if (ids.isEmpty()) return 0
+        val now = System.currentTimeMillis()
+        var changed = 0
+        tasks = tasks.map {
+            if (it.id in ids && it.status != status) {
+                changed++
+                it.copy(status = status, updatedAt = now)
+            } else it
+        }
+        if (changed > 0) {
+            // 重开后把第一条成功变更的任务设为当前任务（原来 currentTaskId 可能指向别的或为 null）
+            if (status == "active") {
+                currentTaskId = tasks.firstOrNull { it.id in ids && it.status == "active" }?.id ?: currentTaskId
+            }
+            persist()
+        }
+        return changed
     }
 
     /** 清除（删除）任务。 */

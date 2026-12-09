@@ -1108,6 +1108,9 @@ object ToolCatalog {
         systemControl,
         appConfig,
         metaInfo,
+        // 工具发现：160+ 工具记不住名字、或 leanTools 折叠后，用「先找后调」替代把整份
+        // tools/list 塞进上下文（新工具形态，不改变任何既有工具的名字与行为）
+        ToolFindTool.find,
         JadxTool.decompile,
         StaticTools.baksmali,
         StaticTools.apkDecode,

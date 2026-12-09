@@ -8,6 +8,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Memory
@@ -102,27 +104,26 @@ internal fun TasksPage(
     Column(Modifier.fillMaxSize()) {
         ScreenHeader(
             title = if (zh) "任务" else "Tasks",
-            subtitle = if (zh) "围绕同一个文件的分析记录，随时接着做" else "Analysis records you can resume anytime",
+            subtitle = when {
+                query.isBlank() && kindFilter.isEmpty() ->
+                    if (zh) "围绕同一个文件的分析记录，随时接着做" else "Analysis records you can resume anytime"
+                // 有筛选时必须说清「筛出几条 / 一共几条」，否则只看到 2 条容易以为记录丢了
+                else -> if (zh) "筛选出 ${active.size + done.size} 条 / 共 ${state.tasks.size} 条"
+                else "${active.size + done.size} of ${state.tasks.size} tasks"
+            },
             showBack = onBack != null,
             onBack = onBack,
             trailing = {
                 if (selecting) {
                     CountPill(text = if (zh) "已选 ${selectedIds.size}" else "${selectedIds.size} selected")
-                    androidx.compose.material3.TextButton(
-                        onClick = { if (selectedIds.isNotEmpty()) confirmBatchDelete = true },
-                        enabled = selectedIds.isNotEmpty(),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            if (zh) "删除" else "Delete",
-                            fontSize = AppText.label,
-                            color = if (selectedIds.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                    // 批量动作放在列表上方的操作条里：三个动作 + 计数挤进 56dp 顶栏会把标题压没
+                    IconButton(onClick = { selecting = false; selectedIds = emptySet() }) {
+                        Icon(
+                            Icons.Filled.Close,
+                            contentDescription = if (zh) "退出选择" else "Exit selection",
+                            modifier = Modifier.size(20.dp),
                         )
                     }
-                    androidx.compose.material3.TextButton(
-                        onClick = { selecting = false; selectedIds = emptySet() },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    ) { Text(if (zh) "完成" else "Done", fontSize = AppText.label) }
                 } else {
                     CountPill(
                         text = if (zh) "进行中 ${active.size} · 历史 ${done.size}"
@@ -185,6 +186,55 @@ internal fun TasksPage(
                 }
             }
         }
+        if (selecting) {
+            val selActive = state.tasks.count { it.id in selectedIds && it.status == "active" }
+            val selDone = selectedIds.size - selActive
+            fun batchToast(n: Int, verbZh: String, verbEn: String) {
+                android.widget.Toast.makeText(
+                    context,
+                    if (n > 0) {
+                        if (zh) "已$verbZh $n 条" else "$verbEn $n"
+                    } else {
+                        if (zh) "没有需要变更的任务" else "Nothing to change"
+                    },
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    if (zh) "批量操作" else "Batch",
+                    fontSize = AppText.label,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.weight(1f))
+                androidx.compose.material3.TextButton(
+                    onClick = { batchToast(state.setTasksStatus(selectedIds, "completed"), "标记完成", "Marked done") },
+                    enabled = selActive > 0,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) { Text(if (zh) "标记完成" else "Mark done", fontSize = AppText.label) }
+                androidx.compose.material3.TextButton(
+                    onClick = { batchToast(state.setTasksStatus(selectedIds, "active"), "重新打开", "Reopened") },
+                    enabled = selDone > 0,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) { Text(if (zh) "重新打开" else "Reopen", fontSize = AppText.label) }
+                androidx.compose.material3.TextButton(
+                    onClick = { if (selectedIds.isNotEmpty()) confirmBatchDelete = true },
+                    enabled = selectedIds.isNotEmpty(),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        if (zh) "删除" else "Delete",
+                        fontSize = AppText.label,
+                        color = if (selectedIds.isEmpty()) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        }
         LazyColumn(
             Modifier.fillMaxWidth().weight(1f),
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 16.dp),
@@ -209,6 +259,7 @@ internal fun TasksPage(
                     task = task, zh = zh, resuming = resumingTaskId == task.id,
                     onContinue = { onContinueTask(task.id) },
                     onClear = { pendingClear = task },
+                    onToggleStatus = { state.completeTask(task.id) },
                     onGoAnalyze = onGoAnalyze,
                     selecting = selecting,
                     selected = task.id in selectedIds,
@@ -225,6 +276,7 @@ internal fun TasksPage(
                     task = task, zh = zh, resuming = resumingTaskId == task.id,
                     onContinue = { onContinueTask(task.id) },
                     onClear = { pendingClear = task },
+                    onToggleStatus = { state.reopenTask(task.id) },
                     onGoAnalyze = onGoAnalyze,
                     selecting = selecting,
                     selected = task.id in selectedIds,
@@ -369,6 +421,8 @@ private fun TaskCard(
     resuming: Boolean,
     onContinue: () -> Unit,
     onClear: () -> Unit,
+    /** 进行中 → 标记完成；已完成 → 重新打开。 */
+    onToggleStatus: () -> Unit,
     onGoAnalyze: () -> Unit,
     /** 多选模式：整卡点击切换选中，底部按钮全部禁用避免误触。 */
     selecting: Boolean = false,
@@ -477,46 +531,62 @@ private fun TaskCard(
             )
             Row(
                 Modifier.fillMaxWidth().padding(top = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(
-                    onClick = onClear,
-                    enabled = !selecting,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    shape = RoundedCornerShape(AppShape.sm),
-                ) { Text(if (zh) "清除" else "Clear", fontSize = AppText.body) }
-                if (!info.resumable) {
-                    OutlinedButton(
-                        onClick = onGoAnalyze,
+                // 左组动作会随「文件是否可恢复」增减，窄屏上容易把右侧主按钮挤出屏幕，
+                // 所以左组用 FlowRow，放不下就换行而不是截断。
+                FlowRow(
+                    Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    TextButton(
+                        onClick = onClear,
                         enabled = !selecting,
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         shape = RoundedCornerShape(AppShape.sm),
-                    ) { Text(if (zh) "重新选文件" else "Re-pick", fontSize = AppText.body) }
-                }
-                // 复制主文件路径：排查「继续分析」打不开时，第一件事是确认记录的路径
-                if (task.mainPath.isNotBlank()) {
-                    IconButton(
+                    ) { Text(if (zh) "清除" else "Clear", fontSize = AppText.body) }
+                    TextButton(
+                        onClick = onToggleStatus,
                         enabled = !selecting,
-                        onClick = {
-                            copyToClipboard(context, task.mainPath)
-                            android.widget.Toast.makeText(
-                                context,
-                                if (zh) "已复制路径" else "Path copied",
-                                android.widget.Toast.LENGTH_SHORT,
-                            ).show()
-                        },
-                        modifier = Modifier.size(32.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        shape = RoundedCornerShape(AppShape.sm),
                     ) {
-                        Icon(
-                            Icons.Default.ContentCopy,
-                            contentDescription = if (zh) "复制主文件路径" else "Copy file path",
-                            modifier = Modifier.size(16.dp),
-                            tint = cs.onSurfaceVariant,
+                        Text(
+                            if (isActive) (if (zh) "标记完成" else "Mark done") else (if (zh) "重新打开" else "Reopen"),
+                            fontSize = AppText.body,
                         )
                     }
+                    if (!info.resumable) {
+                        OutlinedButton(
+                            onClick = onGoAnalyze,
+                            enabled = !selecting,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(AppShape.sm),
+                        ) { Text(if (zh) "重新选文件" else "Re-pick", fontSize = AppText.body) }
+                    }
+                    // 复制主文件路径：排查「继续分析」打不开时，第一件事是确认记录的路径
+                    if (task.mainPath.isNotBlank()) {
+                        IconButton(
+                            enabled = !selecting,
+                            onClick = {
+                                copyToClipboard(context, task.mainPath)
+                                android.widget.Toast.makeText(
+                                    context,
+                                    if (zh) "已复制路径" else "Path copied",
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.ContentCopy,
+                                contentDescription = if (zh) "复制主文件路径" else "Copy file path",
+                                modifier = Modifier.size(16.dp),
+                                tint = cs.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
-                Spacer(Modifier.weight(1f))
                 Button(
                     onClick = onContinue,
                     enabled = info.resumable && !resuming && !selecting,

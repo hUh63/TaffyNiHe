@@ -688,6 +688,7 @@ internal fun SoReverseApp(
                                         .take(6),
                                     resumingTaskId = resumingTaskId,
                                     onContinueTask = continueTask,
+                                    onDeleteTask = { id -> workspaceState.deleteTask(id) },
                                 )
                                 MainTab.Chat -> {
                                     ChatPage(

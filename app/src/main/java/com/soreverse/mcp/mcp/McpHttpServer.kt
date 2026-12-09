@@ -23,9 +23,13 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.call
+import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.EmbeddedServer
 import io.ktor.server.engine.embeddedServer
+import io.ktor.server.plugins.compression.Compression
+import io.ktor.server.plugins.compression.deflate
+import io.ktor.server.plugins.compression.gzip
 import io.ktor.server.request.header
 import io.ktor.server.request.receiveChannel
 import io.ktor.server.request.receiveText
@@ -184,6 +188,14 @@ class McpHttpServer(private val context: Context, private val port: Int, private
         if (!scopeJob.isActive) scopeJob = SupervisorJob()
         NativeEngine.select(settingsRef.nativeBackend)
         engine = embeddedServer(CIO, host = host, port = port) {
+            // 响应压缩：tools/list（160+ 工具 schema）单次 150~250KB，gzip 后通常 <20KB，
+            // 对走局域网/远程的客户端是直接的带宽与首字节耗时收益。
+            // SSE 必须排除：压缩会缓冲小片段，客户端会看到「连上了但一直没消息」。
+            install(Compression) {
+                gzip { priority = 1.0 }
+                deflate { priority = 0.5 }
+                excludeContentType(ContentType.Text.EventStream)
+            }
             routing {
                 // v2.1.0: CORS preflight OPTIONS handler
                 options("/mcp") {

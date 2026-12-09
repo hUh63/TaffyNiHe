@@ -3937,6 +3937,17 @@ private fun SearchView(
                             searchHistory.take(6).forEach { h ->
                                 AssistChip(
                                     onClick = { formQuery = h },
+                                    // 长按删掉这条：搜错一次就永久占一格历史，没人愿意为它专门开设置
+                                    modifier = Modifier.pointerInput(h) {
+                                        detectTapGestures(onLongPress = {
+                                            searchHistory = removeSearchHistory(historyPrefs, h)
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                if (zh) "已删除历史：$h" else "Removed: $h",
+                                                android.widget.Toast.LENGTH_SHORT,
+                                            ).show()
+                                        })
+                                    },
                                     label = {
                                         Text(
                                             h,
@@ -3947,6 +3958,18 @@ private fun SearchView(
                                     },
                                 )
                             }
+                            AssistChip(
+                                onClick = {
+                                    searchHistory = clearSearchHistory(historyPrefs)
+                                },
+                                label = {
+                                    Text(
+                                        if (zh) "清空历史" else "Clear",
+                                        fontSize = AppText.label,
+                                        color = cs.onSurfaceVariant,
+                                    )
+                                },
+                            )
                         }
                     }
                     if (!dialogInResults) {
@@ -3991,6 +4014,19 @@ private fun pushSearchHistory(p: android.content.SharedPreferences, query: Strin
     val next = (listOf(q) + loadSearchHistory(p).filterNot { it == q }).take(8)
     p.edit().putString("recent", next.joinToString("\n")).apply()
     return next
+}
+
+/** 删掉一条搜索历史，返回剩余列表。 */
+private fun removeSearchHistory(p: android.content.SharedPreferences, query: String): List<String> {
+    val next = loadSearchHistory(p).filterNot { it == query }
+    p.edit().putString("recent", next.joinToString("\n")).apply()
+    return next
+}
+
+/** 清空搜索历史。 */
+private fun clearSearchHistory(p: android.content.SharedPreferences): List<String> {
+    p.edit().remove("recent").apply()
+    return emptyList()
 }
 
 /**
@@ -10908,9 +10944,22 @@ private fun ExportView(tools: ToolPagesState, zh: Boolean, context: android.cont
             )
         }
         GroupDivider()
+        // 类型过滤：CSV / JSON / PNG 混在一个列表里，导出多了以后按扩展名收窄比搜文件名快
+        var typeFilter by remember { mutableStateOf<String?>(null) }
+        val extCounts = remember(files) {
+            files.map { it.extension.lowercase() }.filter { it.isNotBlank() }
+                .groupingBy { it }.eachCount().toList().sortedBy { it.first }
+        }
+        val byType = if (typeFilter == null) files else files.filter { it.extension.equals(typeFilter, true) }
+        val visibleFiles = if (fileQuery.isBlank()) byType else byType.filter { it.name.contains(fileQuery, true) }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                if (zh) "导出文件 · ${files.size}" else "Exports · ${files.size}",
+                if (visibleFiles.size == files.size) {
+                    if (zh) "导出文件 · ${files.size}" else "Exports · ${files.size}"
+                } else {
+                    // 过滤时给「显示 / 共」，否则看到 2 个会以为其他导出被删了
+                    if (zh) "导出文件 · ${visibleFiles.size} / ${files.size}" else "Exports · ${visibleFiles.size} / ${files.size}"
+                },
                 style = MaterialTheme.typography.labelSmall, fontSize = AppText.label,
                 fontWeight = FontWeight.SemiBold, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f),
             )
@@ -10931,7 +10980,25 @@ private fun ExportView(tools: ToolPagesState, zh: Boolean, context: android.cont
                 placeholder = { Text(if (zh) "按文件名过滤" else "Filter by file name", fontSize = AppText.label) },
             )
         }
-        val visibleFiles = if (fileQuery.isBlank()) files else files.filter { it.name.contains(fileQuery, true) }
+        if (extCounts.size > 1) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                FilterChip(
+                    selected = typeFilter == null,
+                    onClick = { typeFilter = null },
+                    label = { Text(if (zh) "全部 ${files.size}" else "All ${files.size}", fontSize = AppText.label) },
+                )
+                extCounts.forEach { (ext, n) ->
+                    FilterChip(
+                        selected = typeFilter.equals(ext, true),
+                        onClick = { typeFilter = if (typeFilter.equals(ext, true)) null else ext },
+                        label = { Text("${ext.uppercase()} $n", fontSize = AppText.label) },
+                    )
+                }
+            }
+        }
         visibleFiles.forEach { f ->
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -10957,7 +11024,7 @@ private fun ExportView(tools: ToolPagesState, zh: Boolean, context: android.cont
                 title = if (zh) "没有匹配的导出文件" else "No matching exports",
                 hint = if (zh) "换个关键词，或清空过滤条件。" else "Try another keyword, or clear the filter.",
                 primaryLabel = if (zh) "清除过滤" else "Clear filter",
-                onPrimary = { fileQuery = "" },
+                onPrimary = { fileQuery = ""; typeFilter = null },
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )
         }

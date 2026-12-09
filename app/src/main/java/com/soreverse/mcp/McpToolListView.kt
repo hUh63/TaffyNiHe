@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -26,6 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.ContentCopy
@@ -46,6 +46,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -225,6 +226,18 @@ internal fun ToolSearchField(
                 modifier = Modifier.size(18.dp),
             )
         },
+        trailingIcon = {
+            if (value.isNotEmpty()) {
+                IconButton(onClick = { onValueChange("") }, modifier = Modifier.size(30.dp)) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = "清除 / clear",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        },
         textStyle = MaterialTheme.typography.bodySmall,
     )
 }
@@ -244,7 +257,7 @@ private val PINNED_TOOL_IDS = listOf(
 /**
  * 常用工具横滑行。
  *
- * 167 个工具按分类铺开时，新用户第一屏看到的是 alphabet/分类顺序，而不是「我该先点哪个」。
+ * 一百多个工具按分类铺开时，新用户第一屏看到的是 alphabet/分类顺序，而不是「我该先点哪个」。
  * 这里把最高频的 8 个做成一行 chip（横滑，不占纵向空间），点击直接打开工具详情。
  */
 @Composable
@@ -327,16 +340,17 @@ private fun EntryTrailingIcon(icon: ImageVector?) {
 
 /** 列表项：36dp 圆角图标 + 标题 + 中英说明 + meta，整行可点。 */
 @Composable
-private fun ToolRowCard(e: ToolListEntry, zh: Boolean, onPick: ((ToolListEntry) -> Unit)?) {
+private fun ToolRowCard(
+    e: ToolListEntry,
+    zh: Boolean,
+    onPick: ((ToolListEntry) -> Unit)?,
+    /** 禁用态由列表统一算好传下来：逐行 new SettingsStore 会在首屏产生上百次 prefs 读。 */
+    disabled: Boolean = false,
+) {
     val pick = onPick
     var rowClick: (() -> Unit)? = null
     if (pick != null) rowClick = { pick(e) }
     // 禁用状态直接标在行上：否则用户以为工具还在用，排查「为什么客户端调不到」会绕远路。
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val settings = remember(context) { com.soreverse.mcp.core.SettingsStore(context) }
-    val disabled = remember(e.id, settings.disabledTools) {
-        settings.disabledTools.split(',').any { it.trim() == e.id }
-    }
     val metaText = when {
         !disabled -> e.meta
         e.meta.isNullOrBlank() -> if (zh) "已禁用" else "disabled"
@@ -366,7 +380,14 @@ internal fun ToolEntryList(
     contentPadding: PaddingValues = PaddingValues(0.dp),
     pinned: List<ToolListEntry> = emptyList(),
     onPick: ((ToolListEntry) -> Unit)? = null,
+    disabledIds: Set<String>? = null,
 ) {
+    // 外部没给就自己读一次设置（分析页复用的弹层走这条路径）——整列表只构造一个 SettingsStore
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val fallbackSettings = remember(ctx) { com.soreverse.mcp.core.SettingsStore(ctx) }
+    val offSet = disabledIds ?: remember(fallbackSettings.disabledTools) {
+        fallbackSettings.disabledTools.split(',').map(String::trim).filter(String::isNotBlank).toSet()
+    }
     if (entries.isEmpty()) {
         EmptyState(
             title = if (zh) "没有匹配的工具" else "No matching tools",
@@ -378,7 +399,7 @@ internal fun ToolEntryList(
     val searching = query.isNotBlank()
     LazyColumn(modifier = modifier.fillMaxWidth(), contentPadding = contentPadding) {
         if (searching) {
-            items(entries, key = { it.id }) { e -> ToolRowCard(e, zh, onPick) }
+            items(entries, key = { it.id }) { e -> ToolRowCard(e, zh, onPick, e.id in offSet) }
             item(key = "search-tail") { Spacer(Modifier.height(12.dp)) }
         } else {
             if (pinned.isNotEmpty()) {
@@ -389,7 +410,7 @@ internal fun ToolEntryList(
                 if (list.isNotEmpty()) {
                     item(key = "hdr-$cat") { CategoryHeader(cat, list.size, zh) }
                     items(list, key = { it.id }) { e ->
-                        ToolRowCard(e, zh, onPick)
+                        ToolRowCard(e, zh, onPick, e.id in offSet)
                         GroupDivider()
                     }
                 }
@@ -440,17 +461,18 @@ private fun CategoryFilterRow(
     onSelect: (String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    FlowRow(
+    LazyRow(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        FilterChip(
-            selected = selected == null,
-            onClick = { onSelect(null) },
-            label = { Text(if (zh) "全部" else "All", fontSize = AppText.label) },
-        )
-        categoryMap.keys.forEach { key ->
+        item(key = "all") {
+            FilterChip(
+                selected = selected == null,
+                onClick = { onSelect(null) },
+                label = { Text(if (zh) "全部" else "All", fontSize = AppText.label) },
+            )
+        }
+        items(categoryMap.keys.toList(), key = { it }) { key ->
             FilterChip(
                 selected = selected == key,
                 onClick = { onSelect(if (selected == key) null else key) },
@@ -524,7 +546,13 @@ private fun ParamTable(schema: JSONObject, zh: Boolean) {
 
 /** 工具详情弹层：完整描述 + 参数表 + 复制工具名。 */
 @Composable
-private fun ToolDetailDialog(handler: ToolHandler, zh: Boolean, onDismiss: () -> Unit) {
+private fun ToolDetailDialog(
+    handler: ToolHandler,
+    zh: Boolean,
+    disabled: Boolean,
+    onToggleDisabled: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
     val meta = handler.meta
@@ -564,6 +592,27 @@ private fun ToolDetailDialog(handler: ToolHandler, zh: Boolean, onDismiss: () ->
                 if (meta.en.isNotBlank()) {
                     Text(meta.en, style = MaterialTheme.typography.bodySmall, fontSize = AppText.label, color = cs.onSurfaceVariant)
                 }
+                // 状态 + 影响说明：禁用后工具不会出现在客户端工具列表里，这一句解释能省掉一轮排查
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Surface(
+                        shape = RoundedCornerShape(AppShape.pill),
+                        color = if (disabled) cs.errorContainer else cs.primaryContainer,
+                    ) {
+                        Text(
+                            if (disabled) (if (zh) "已禁用" else "disabled") else (if (zh) "可用" else "enabled"),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            fontSize = AppText.label,
+                            color = if (disabled) cs.onErrorContainer else cs.onPrimaryContainer,
+                        )
+                    }
+                    if (disabled) {
+                        Text(
+                            if (zh) "客户端工具列表中不可见" else "hidden from clients",
+                            fontSize = AppText.label,
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                }
                 GroupDivider()
                 Text(
                     if (zh) "参数" else "Parameters",
@@ -585,7 +634,15 @@ private fun ToolDetailDialog(handler: ToolHandler, zh: Boolean, onDismiss: () ->
             }) { Text(if (zh) "复制工具名" else "Copy name") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(if (zh) "关闭" else "Close") }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onToggleDisabled) {
+                    Text(
+                        if (disabled) (if (zh) "启用" else "Enable") else (if (zh) "禁用" else "Disable"),
+                        color = if (disabled) cs.primary else cs.error,
+                    )
+                }
+                TextButton(onClick = onDismiss) { Text(if (zh) "关闭" else "Close") }
+            }
         },
     )
 }
@@ -610,8 +667,17 @@ internal fun McpToolListView(zh: Boolean, category: String?, onClose: () -> Unit
     // 「只看已禁用」：配合设置页的禁用管理，禁完之后能立刻在清单里核对
     var disabledOnly by remember { mutableStateOf(false) }
     val settings = remember(context) { com.soreverse.mcp.core.SettingsStore(context) }
-    val disabledSet = remember(settings.disabledTools) {
+    // 详情弹窗里可以直接切换禁用，改完要立刻反映到列表/统计，所以读设置时带一个版本号
+    var disabledRev by remember { mutableStateOf(0) }
+    val disabledSet = remember(disabledRev, settings.disabledTools) {
         settings.disabledTools.split(',').map(String::trim).filter(String::isNotBlank).toSet()
+    }
+    fun setDisabled(name: String, off: Boolean) {
+        val next = disabledSet.toMutableSet()
+        if (off) next.add(name) else next.remove(name)
+        // 与服务端判定口径一致：逗号分隔、逐项 trim（空集合写空串）
+        settings.disabledTools = next.joinToString(",")
+        disabledRev++
     }
 
     val base = remember(picked, disabledOnly, disabledSet) {
@@ -687,8 +753,16 @@ internal fun McpToolListView(zh: Boolean, category: String?, onClose: () -> Unit
             contentPadding = PaddingValues(start = metrics.pagePad, end = metrics.pagePad, bottom = 24.dp),
             pinned = pinned,
             onPick = { e -> detail = ToolCatalog.byName[e.id] },
+            disabledIds = disabledSet,
         )
     }
 
-    detail?.let { h -> ToolDetailDialog(h, zh) { detail = null } }
+    detail?.let { h ->
+        ToolDetailDialog(
+            handler = h,
+            zh = zh,
+            disabled = h.meta.name in disabledSet,
+            onToggleDisabled = { setDisabled(h.meta.name, h.meta.name !in disabledSet) },
+        ) { detail = null }
+    }
 }

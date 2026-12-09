@@ -624,7 +624,7 @@ object ArchiveTools {
 
             // 改动前登记统一快照(供 taffy_edit_snapshot diff/rollback)
             com.soreverse.mcp.core.WorkspacePolicy.appContext()?.let { c ->
-                runCatching { EditSnapshotService.snapshot(c, "taffy_archive_edit", file.absolutePath) }
+                runCatching { EditSnapshotService.snapshot(c, "taffy_archive_add", file.absolutePath) }
             }
             com.soreverse.mcp.core.ZipRepack.replaceAtomically(tmpFile, file)
             ok(JSONObject()
@@ -698,7 +698,7 @@ object ArchiveTools {
 
             // 改动前登记统一快照(供 taffy_edit_snapshot diff/rollback)
             com.soreverse.mcp.core.WorkspacePolicy.appContext()?.let { c ->
-                runCatching { EditSnapshotService.snapshot(c, "taffy_archive_edit", file.absolutePath) }
+                runCatching { EditSnapshotService.snapshot(c, "taffy_archive_delete", file.absolutePath) }
             }
             com.soreverse.mcp.core.ZipRepack.replaceAtomically(tmpFile, file)
             ok(JSONObject().put("path", path).put("deleted", deleted).put("kept", kept))
@@ -759,7 +759,7 @@ object ArchiveTools {
 
             // 改动前登记统一快照(供 taffy_edit_snapshot diff/rollback)
             com.soreverse.mcp.core.WorkspacePolicy.appContext()?.let { c ->
-                runCatching { EditSnapshotService.snapshot(c, "taffy_archive_edit", file.absolutePath) }
+                runCatching { EditSnapshotService.snapshot(c, "taffy_archive_rename", file.absolutePath) }
             }
             com.soreverse.mcp.core.ZipRepack.replaceAtomically(tmpFile, file)
             ok(JSONObject().put("path", path).put("oldName", oldName).put("newName", newName))

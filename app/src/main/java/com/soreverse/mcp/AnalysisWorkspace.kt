@@ -3934,42 +3934,48 @@ private fun SearchView(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
+                            // 历史 chip 用自绘 Surface：AssistChip 的点击与 pointerInput 长按会抢事件，
+                            // 自绘 combinedClickable 才能稳定做到「点击填入 / 长按删除」两件事。
                             searchHistory.take(6).forEach { h ->
-                                AssistChip(
-                                    onClick = { formQuery = h },
-                                    // 长按删掉这条：搜错一次就永久占一格历史，没人愿意为它专门开设置
-                                    modifier = Modifier.pointerInput(h) {
-                                        detectTapGestures(onLongPress = {
+                                Surface(
+                                    shape = RoundedCornerShape(AppShape.pill),
+                                    color = cs.surfaceContainerHigh,
+                                    modifier = Modifier.combinedClickable(
+                                        onClick = { formQuery = h },
+                                        onLongClick = {
                                             searchHistory = removeSearchHistory(historyPrefs, h)
                                             android.widget.Toast.makeText(
                                                 context,
                                                 if (zh) "已删除历史：$h" else "Removed: $h",
                                                 android.widget.Toast.LENGTH_SHORT,
                                             ).show()
-                                        })
-                                    },
-                                    label = {
-                                        Text(
-                                            h,
-                                            fontSize = AppText.label,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    },
+                                        },
+                                    ),
+                                ) {
+                                    Text(
+                                        h,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        fontSize = AppText.label,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(AppShape.pill),
+                                color = cs.surfaceVariant,
+                                modifier = Modifier.combinedClickable(
+                                    onClick = { searchHistory = clearSearchHistory(historyPrefs) },
+                                    onLongClick = null,
+                                ),
+                            ) {
+                                Text(
+                                    if (zh) "清空历史" else "Clear",
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                    fontSize = AppText.label,
+                                    color = cs.onSurfaceVariant,
                                 )
                             }
-                            AssistChip(
-                                onClick = {
-                                    searchHistory = clearSearchHistory(historyPrefs)
-                                },
-                                label = {
-                                    Text(
-                                        if (zh) "清空历史" else "Clear",
-                                        fontSize = AppText.label,
-                                        color = cs.onSurfaceVariant,
-                                    )
-                                },
-                            )
                         }
                     }
                     if (!dialogInResults) {

@@ -783,8 +783,16 @@ $historyRows
                     .put("builtInToolsAlwaysAdvertised", advertisesFullCatalog())
                     .put("returnedCount", advertised.length())
                     .put("totalCatalogCount", ToolCatalog.ALL.size)
+                    .put("leanTools", settingsRef.leanTools)
+                    // lean 模式折叠掉的工具数必须说出来，否则客户端会以为能力缺失；
+                    // taffy_tool_find 是这些工具的检索入口（永远出现在列表里）
+                    .apply {
+                        if (settingsRef.leanTools) {
+                            put("hiddenByLean", ToolCatalog.ALL.count { it.meta.generic })
+                        }
+                    }
                     .put("toolUsageGuide", toolUsageGuide())
-                    .put("hint", "IMPORTANT: taffy_so_open + analyze_* + edit_* + taffy_build_so are the built-in SO reverse engineering tools. Bridged APK tools are for APK-layer tasks only. Always route SO tasks to built-in tools."))
+                    .put("hint", "IMPORTANT: taffy_so_open + analyze_* + edit_* + taffy_build_so are the built-in SO reverse engineering tools. Bridged APK tools are for APK-layer tasks only. Always route SO tasks to built-in tools. Unknown tool? Call taffy_tool_find with a keyword."))
             }
             "tools/call" -> callTool(params)
             else -> return jsonRpcError(id ?: JSONObject.NULL, -32601, "Method not found")
@@ -892,10 +900,14 @@ $historyRows
         }
     }
 
-    private fun isToolDisabled(settings: SettingsStore, name: String): Boolean {
+    private fun isToolDisabled(settings: SettingsStore, name: String): Boolean =
+        name in parseDisabledTools(settings)
+
+    /** 解析一次 disabledTools；空串返回空集合（与服务端判定口径完全一致）。 */
+    private fun parseDisabledTools(settings: SettingsStore): Set<String> {
         val raw = settings.disabledTools
-        if (raw.isBlank()) return false
-        return raw.split(',').any { it.trim() == name }
+        if (raw.isBlank()) return emptySet()
+        return raw.split(',').map(String::trim).filter(String::isNotBlank).toSet()
     }
 
     private fun toolsCount(): JSONObject {
@@ -1304,12 +1316,15 @@ $historyRows
         val key = "$includeCategory|$lean|${settings.apkMcpMergeTools}|${settings.apkMcpAutoProbe}|$mergedHash|${settings.disabledTools}"
         toolsCacheValue?.takeIf { toolsCacheKey == key }?.let { return it }
         val out = JSONArray()
+        // 禁用集合只算一次：原来每个工具都 split 一遍 disabledTools（143 次字符串切分/分配），
+        // 缓存未命中的首个 tools/list 请求会把这段白开销乘上工具总数。
+        val disabled = parseDisabledTools(settings)
         ToolCatalog.ALL.forEach { handler ->
             // leanTools=true hides generic (non-RE) utilities from tools/list to cut
             // token noise; they stay callable by name and return when leanTools=false.
             if (lean && handler.meta.generic) return@forEach
             // 设置里禁用的工具不出现在 tools/list
-            if (isToolDisabled(settings, handler.meta.name)) return@forEach
+            if (handler.meta.name in disabled) return@forEach
             out.put(ToolCatalog.toolDescriptor(handler, includeCategory, leanDesc = lean))
         }
         if (settings.apkMcpMergeTools) {
@@ -1319,7 +1334,7 @@ $historyRows
                 else if (settings.apkMcpAutoProbe) apkBridge.probe().let { apkBridge.mergedTools() }
                 else emptyList()
             toolsToShow.forEach { td ->
-                if (isToolDisabled(settings, td.name)) return@forEach
+                if (td.name in disabled) return@forEach
                 val schema = td.inputSchema ?: JSONObject().put("type", "object").put("properties", JSONObject())
                 val obj = JSONObject()
                     .put("name", td.name)

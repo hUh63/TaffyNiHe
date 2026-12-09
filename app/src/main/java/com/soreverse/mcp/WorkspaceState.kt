@@ -159,6 +159,13 @@ internal class WorkspaceState(private val context: Context) {
             // 重开后把第一条成功变更的任务设为当前任务（原来 currentTaskId 可能指向别的或为 null）
             if (status == "active") {
                 currentTaskId = tasks.firstOrNull { it.id in ids && it.status == "active" }?.id ?: currentTaskId
+            } else {
+                // 当前任务被标成完成：指针落到剩下的进行中任务，没有就清空。
+                // 否则 currentTask() 会继续返回一条「已完成」任务，界面上出现「当前任务是历史」的错位。
+                val cur = currentTaskId
+                if (cur != null && cur in ids) {
+                    currentTaskId = tasks.firstOrNull { it.status == "active" }?.id
+                }
             }
             persist()
         }
@@ -224,9 +231,8 @@ internal class WorkspaceState(private val context: Context) {
 
     /** 继续未完成任务：切回该任务并设为当前。 */
     fun continueTask(id: String) {
-        val task = tasks.firstOrNull { it.id == id } ?: return
-        currentTaskId = id
-        tasks = tasks.map { if (it.id == id) it.copy(status = "active", updatedAt = System.currentTimeMillis()) else it }
-        persist()
+        if (tasks.none { it.id == id }) return
+        // 与「重新打开」同一条实现：都是「把任务置为进行中并设为当前」
+        reopenTask(id)
     }
 }

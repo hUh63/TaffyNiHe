@@ -58,13 +58,15 @@ object ToolFindTool {
                 "heavy" bool "true=只看重型工具，false=只看轻量工具，不传=全部"
                 "limit" int "最多返回条数，默认 20，范围 1..100"
                 "includeCategories" bool "true 时附带分类清单与各分类工具数（默认 false）"
+                "schema" bool "true 时每条附带完整 inputSchema（渐进披露：先 find 拿 schema 再调用；此时 limit 上限 10）"
             })
         }
 
         override fun handle(ctx: ToolContext, args: JSONObject): JSONObject {
             val q = args.str("query").trim()
             val cat = args.str("category").trim()
-            val limit = args.intValue("limit", 20).coerceIn(1, 100)
+            val includeSchema = args.bool("schema", false)
+            val limit = args.intValue("limit", 20).coerceIn(1, if (includeSchema) 10 else 100)
             val heavyFilter: Boolean? = if (args.has("heavy")) args.bool("heavy", false) else null
             val includeCategories = args.bool("includeCategories", false)
 
@@ -101,15 +103,17 @@ object ToolFindTool {
             val items = JSONArray()
             matched.take(limit).forEach { h ->
                 val m = h.meta
-                items.put(
-                    JSONObject()
-                        .put("name", m.name)
-                        .put("category", m.category)
-                        .put("class", clsName(h))
-                        .put("heavy", m.heavy)
-                        .put("required", JSONArray(requiredArgs(h)))
-                        .put("summary", brief(m.zh.ifBlank { m.en })),
-                )
+                val item = JSONObject()
+                    .put("name", m.name)
+                    .put("category", m.category)
+                    .put("class", clsName(h))
+                    .put("heavy", m.heavy)
+                    .put("required", JSONArray(requiredArgs(h)))
+                    .put("summary", brief(m.zh.ifBlank { m.en }))
+                if (includeSchema) {
+                    item.put("inputSchema", runCatching { m.schemaBuilder(SchemaBuilder) }.getOrNull() ?: JSONObject())
+                }
+                items.put(item)
             }
 
             val out = JSONObject()

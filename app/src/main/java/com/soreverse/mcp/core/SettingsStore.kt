@@ -431,6 +431,17 @@ class SettingsStore(context: Context) {
         get() = prefs.getBoolean("leanTools", true)
         set(value) = prefs.edit().putBoolean("leanTools", value).apply()
 
+    /**
+     * 只向客户端广告这些分类的工具（逗号分隔，空 = 全部）。
+     *
+     * 隐藏 ≠ 禁用：被隐藏的工具仍可按名调用（callToolPayload 走 byName 全量目录），
+     * 也能用 taffy_tool_find 检索到。用于把 tools/list 从 ~120 个收窄到几类，
+     * 省客户端上下文。
+     */
+    var toolAdvertiseCategories: String
+        get() = prefs.getString("toolAdvertiseCategories", "") ?: ""
+        set(value) = prefs.edit().putString("toolAdvertiseCategories", value.trim()).apply()
+
     var logMaxLines: Int
         get() = prefs.getInt("logMaxLines", 180)
         set(value) = prefs.edit().putInt("logMaxLines", value.coerceIn(50, 2000)).apply()
@@ -982,6 +993,7 @@ class SettingsStore(context: Context) {
                 .put("defaultDisasmBytes", defaultDisasmBytes)
                 .put("includeCategoryInSchema", includeCategoryInSchema)
                 .put("leanTools", leanTools)
+                .put("toolAdvertiseCategories", toolAdvertiseCategories)
                 .put("logMaxLines", logMaxLines)
                 .put("collectToolStats", collectToolStats)
                 .put("toolStatsPersist", toolStatsPersist)
@@ -1125,6 +1137,7 @@ class SettingsStore(context: Context) {
         applyInt(engine, "defaultDisasmBytes") { defaultDisasmBytes = it }
         applyBool(engine, "includeCategoryInSchema") { includeCategoryInSchema = it }
         applyBool(engine, "leanTools") { leanTools = it }
+        applyStr(engine, "toolAdvertiseCategories") { toolAdvertiseCategories = it }
         applyInt(engine, "logMaxLines") { logMaxLines = it }
         applyBool(engine, "collectToolStats") { collectToolStats = it }
         applyBool(engine, "toolStatsPersist") { toolStatsPersist = it }
@@ -1184,7 +1197,7 @@ class SettingsStore(context: Context) {
             "motionMode", "showAdvancedHome", "highContrast", "textScale", "predictiveBackEnabled",
             "port", "bindHost", "authEnabled", "accessToken", "floatingEnabled",
             "wakeLockEnabled", "bootAutoStart", "defaultLimit", "stringLimit", "disasmLimit",
-            "disasmMaxBytes", "emulationEnabled", "leanTools", "adaptiveLeanTools", "logLevel",
+            "disasmMaxBytes", "emulationEnabled", "leanTools", "adaptiveLeanTools", "toolAdvertiseCategories", "logLevel",
             "tunnelMode", "tunnelAutoStart", "tunnelTargetPort", "tunnelNamedToken", "tunnelProtocol",
             "apkMcpUrl", "apkMcpToken", "apkMcpAutoProbe", "apkMcpMergeTools", "disabledTools",
             "maxConcurrentTools", "requestTimeoutMs", "toolResultMaxChars", "toolCallRateLimitPerMin",
@@ -1219,6 +1232,7 @@ class SettingsStore(context: Context) {
                 "disasmMaxBytes" -> { disasmMaxBytes = patch.optInt(key); touch(key) }
                 "emulationEnabled" -> { emulationEnabled = patch.optBoolean(key); touch(key) }
                 "leanTools" -> { leanTools = patch.optBoolean(key); touch(key) }
+                "toolAdvertiseCategories" -> { toolAdvertiseCategories = patch.optString(key); touch(key) }
                 "adaptiveLeanTools" -> { adaptiveLeanTools = patch.optBoolean(key); touch(key) }
                 "logLevel" -> { logLevel = patch.optString(key); touch(key) }
                 "tunnelMode" -> { tunnelMode = patch.optString(key); touch(key) }

@@ -1,5 +1,6 @@
 package com.soreverse.mcp.engine
 
+
 import com.soreverse.mcp.core.HexCodec
 import com.soreverse.mcp.core.SettingsStore
 import com.soreverse.mcp.core.err
@@ -9,6 +10,11 @@ import com.soreverse.mcp.nativecore.NativeEngine
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.min
+
+// 逐行反汇编清洗是热路径（一次可能几万行）：正则必须编译一次复用，
+// 原来在 map/filterNot 的 lambda 里 new Regex，等于行数 × 2 次编译。
+private val DISASM_ADDR_LINE_RE = Regex("""^(0x[0-9a-fA-F]+:)\s+(.*\S)\s*$""")
+private val DISASM_RAW_TAIL_RE = Regex("""^[0-9a-fA-F]{4,}\s+[0-9a-fA-F]{2}(\s+[0-9a-fA-F]{2}){3,}.*""")
 
 internal fun EngineRuntime.list(workspaceId: String, editSessionId: String, view: String, prefix: String, limit: Int, pathHint: String = "", cursor: String = ""): JSONObject = guarded {
         val resolvedWorkspaceId = resolveWorkspaceId(workspaceId, pathHint)
@@ -751,10 +757,10 @@ internal fun EngineRuntime.cleanDisasmLines(text: String, limit: Int): List<Stri
         // 形如 "0x16c8: ff 83 02 d1    sub sp, sp, #0xa0" —— 保留地址与机器码
         // （此前把机器码整段丢弃，导致汇编视图 addr/bytes 两列全空、指令被挤到最右侧），
         // 仅把地址后多余空白收敛为单空格，保留机器码与指令之间的多空格分隔。
-        val mixed = Regex("""^(0x[0-9a-fA-F]+:)\s+(.*\S)\s*$""").find(line)
+        val mixed = DISASM_ADDR_LINE_RE.find(line)
         if (mixed != null) "${mixed.groupValues[1]} ${mixed.groupValues[2]}" else line
     }
-        .filterNot { it.matches(Regex("""^[0-9a-fA-F]{4,}\s+[0-9a-fA-F]{2}(\s+[0-9a-fA-F]{2}){3,}.*""")) }
+        .filterNot { it.matches(DISASM_RAW_TAIL_RE) }
         .take(limit)
 }
 

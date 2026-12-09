@@ -137,12 +137,16 @@ object LogcatTools {
                 }
                 val output = StringBuilder()
                 val keyword = args.str("keyword")
+                // 正则只编译一次：原实现在逐行 filter 里 new Regex，几万行日志就是几万次编译，
+                // 而且写错正则时会被静默当成「全部不匹配」，用户只看到空结果。
+                val regexCompiled = if (regex.isBlank()) null else runCatching {
+                    Regex(regex, RegexOption.IGNORE_CASE)
+                }.getOrElse {
+                    return err("INVALID_ARGUMENT", "regex 无效: $regex（${it.message}）", "regex", regex)
+                }
                 val lineFilter: (String) -> Boolean = { l ->
-                    val kwOk = keyword.isBlank() || l.contains(keyword, ignoreCase = true)
-                    val reOk = regex.isBlank() || runCatching {
-                        Regex(regex, RegexOption.IGNORE_CASE).containsMatchIn(l)
-                    }.getOrDefault(false)
-                    kwOk && reOk
+                    (keyword.isBlank() || l.contains(keyword, ignoreCase = true)) &&
+                        (regexCompiled == null || regexCompiled.containsMatchIn(l))
                 }
                 val filtered = allLines.filter(lineFilter)
                 val result = when (action) {

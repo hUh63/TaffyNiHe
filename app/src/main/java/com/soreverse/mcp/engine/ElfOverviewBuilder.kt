@@ -13,6 +13,16 @@ import kotlin.math.roundToInt
  * reverse difficulty, entropy, needed libs).
  */
 object ElfOverviewBuilder {
+
+    // 循环内复用：这些正则在 any/count 的 lambda 里逐元素构造，字符串上千条就是上千次编译
+    private val RE_ANTI_DEBUG_SYM = Regex("ptrace|inotify_add_watch|__android_log_is_debuggable", RegexOption.IGNORE_CASE)
+    private val RE_ANTI_DEBUG_STR = Regex("/proc/self/status|TracerPid|/proc/self/maps|/proc/%d/wchan|frida|xposed|substrate", RegexOption.IGNORE_CASE)
+    private val RE_ROOT_DETECT = Regex("/system/app/Superuser|com\\.topjohnwu\\.magisk|su$|/su\\b|daemonsu|Magisk|SuperSU", RegexOption.IGNORE_CASE)
+    private val RE_EMULATOR = Regex("goldfish|generic_x86|vbox86|nox|bluestacks|genymotion|android_x86|qemu\\.sf", RegexOption.IGNORE_CASE)
+    private val RE_SSL_PINNING_SYM = Regex("ssl_verify|SSL_CTX_set_verify|X509_verify_cert|certificate_verify", RegexOption.IGNORE_CASE)
+    private val RE_SSL_PINNING_STR = Regex("pinning|CertificatePinner|ssl_error|TrustManager", RegexOption.IGNORE_CASE)
+    private val RE_B64_LIKE = Regex("^[A-Za-z0-9+/=]{16,}$")
+    private val RE_OLLVM = Regex("\\.cold\\.|__clang_call_terminate|bcf\\.", RegexOption.IGNORE_CASE)
     private const val PF_X = 0x1L
     private const val PF_W = 0x2L
     private const val PF_R = 0x4L
@@ -109,19 +119,19 @@ object ElfOverviewBuilder {
         val hasCanary = allSymbols.any { it.name.contains("__stack_chk_fail") }
         val hasFortify = allSymbols.any { it.name.endsWith("_chk") }
         val hasCfi = allSymbols.any { it.name.contains("__cfi_check") || it.name.contains("__cfi_slowpath") }
-        val hasAntiDebugSym = allSymbols.any { nameMatches(it.name, Regex("ptrace|inotify_add_watch|__android_log_is_debuggable", RegexOption.IGNORE_CASE)) }
-        val hasAntiDebugStr = strings.any { nameMatches(it, Regex("/proc/self/status|TracerPid|/proc/self/maps|/proc/%d/wchan|frida|xposed|substrate", RegexOption.IGNORE_CASE)) }
-        val hasRootDetect = strings.any { nameMatches(it, Regex("/system/app/Superuser|com\\.topjohnwu\\.magisk|su$|/su\\b|daemonsu|Magisk|SuperSU", RegexOption.IGNORE_CASE)) }
-        val hasEmulatorDetect = strings.any { nameMatches(it, Regex("goldfish|generic_x86|vbox86|nox|bluestacks|genymotion|android_x86|qemu\\.sf", RegexOption.IGNORE_CASE)) }
-        val hasSslPinning = allSymbols.any { nameMatches(it.name, Regex("ssl_verify|SSL_CTX_set_verify|X509_verify_cert|certificate_verify", RegexOption.IGNORE_CASE)) } ||
-            strings.any { nameMatches(it, Regex("pinning|CertificatePinner|ssl_error|TrustManager", RegexOption.IGNORE_CASE)) }
+        val hasAntiDebugSym = allSymbols.any { nameMatches(it.name, RE_ANTI_DEBUG_SYM) }
+        val hasAntiDebugStr = strings.any { nameMatches(it, RE_ANTI_DEBUG_STR) }
+        val hasRootDetect = strings.any { nameMatches(it, RE_ROOT_DETECT) }
+        val hasEmulatorDetect = strings.any { nameMatches(it, RE_EMULATOR) }
+        val hasSslPinning = allSymbols.any { nameMatches(it.name, RE_SSL_PINNING_SYM) } ||
+            strings.any { nameMatches(it, RE_SSL_PINNING_STR) }
         val hasDynLoad = allSymbols.any { it.name in setOf("dlopen", "dlsym", "dlclose", "android_dlopen_ext") }
         val hasDynRegister = allSymbols.any { it.name == "JNI_OnLoad" } || exported.any { it.name == "JNI_OnLoad" }
-        val hasStrEncrypt = strings.count { it.length > 10 && it.matches(Regex("^[A-Za-z0-9+/=]{16,}$")) } > 10
+        val hasStrEncrypt = strings.count { it.length > 10 && it.matches(RE_B64_LIKE) } > 10
         val entropyHead = calcEntropy(bytes, 0, min(bytes.size, 65536))
         val entropyGlobal = calcGlobalSampleEntropy(bytes)
         val entropyBuckets = calcEntropyBuckets(bytes, 64)
-        val hasOllvm = namedFunctions.count { nameMatches(it.name, Regex("\\.cold\\.|__clang_call_terminate|bcf\\.", RegexOption.IGNORE_CASE)) } > 5 || entropyGlobal > 7.2
+        val hasOllvm = namedFunctions.count { nameMatches(it.name, RE_OLLVM) } > 5 || entropyGlobal > 7.2
         val hasInitArray = elf.sections.any { it.name == ".init_array" }
         val isStripped = elf.symbols.isEmpty() || elf.sections.none { it.name == ".symtab" }
         val totallyStripped = elf.symbols.isEmpty() && elf.dynSymbols.isEmpty()

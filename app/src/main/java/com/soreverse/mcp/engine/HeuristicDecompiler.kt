@@ -18,6 +18,16 @@ import org.json.JSONObject
  */
 internal object HeuristicDecompiler {
 
+    // 循环内复用：逐条指令/字符串 new Regex 会把编译成本乘上元素数量
+    private val RE_WS = Regex("\\s+")
+    private val RE_FLOAT_REG = Regex("\\b[sdqvh]\\d{1,2}\\b", RegexOption.IGNORE_CASE)
+    private val RE_MEM_BASE = Regex("\\[\\s*([a-z]\\d{1,2})", RegexOption.IGNORE_CASE)
+    private val RE_ANY_REG = Regex("\\b([a-z]\\d{1,2})\\b", RegexOption.IGNORE_CASE)
+    private val RE_SD_REG = Regex("\\b([sd])\\d{1,2}\\b", RegexOption.IGNORE_CASE)
+    private val RE_MEM_OFFSET = Regex("\\[\\s*([a-z]\\d{1,2})\\s*,\\s*#?(-?0x[0-9a-f]+|-?\\d+)", RegexOption.IGNORE_CASE)
+    private val RE_WXRSDQ = Regex("\\b([wxrsdq]\\d{1,2})\\b", RegexOption.IGNORE_CASE)
+    private val RE_NON_WORD = Regex("[^A-Za-z0-9_]")
+
     data class Insn(
         val addr: Long,
         val mnem: String,
@@ -43,7 +53,7 @@ internal object HeuristicDecompiler {
             val o = json.optJSONObject(i) ?: continue
             val disasm = o.optString("disasm").ifBlank { o.optString("opcode") }
             if (disasm.isBlank()) continue
-            val parts = disasm.trim().split(Regex("\\s+"), limit = 2)
+            val parts = disasm.trim().split(RE_WS, limit = 2)
             val mnem = parts[0].lowercase().trimEnd(',')
             if (mnem.isBlank()) continue
             val jump = o.opt("jump")?.let { if (it == JSONObject.NULL) null else num(it) }?.takeIf { it != 0L }
@@ -162,16 +172,16 @@ internal object HeuristicDecompiler {
             val m = i.mnem
             // 1) 浮点指令中的寄存器
             if (m in FLOAT_OPS) {
-                Regex("\\b[sdqvh]\\d{1,2}\\b", RegexOption.IGNORE_CASE).findAll(o).forEach {
+                RE_FLOAT_REG.findAll(o).forEach {
                     bump(it.groupValues[0], if (it.groupValues[0][0].lowercaseChar() == 'd') "double" else "float")
                 }
             }
             // 2) 内存基址 → 指针
-            Regex("\\[\\s*([a-z]\\d{1,2})", RegexOption.IGNORE_CASE).findAll(o).forEach {
+            RE_MEM_BASE.findAll(o).forEach {
                 bump(it.groupValues[1], "void*")
             }
             // 3) 访存宽度
-            Regex("\\b([a-z]\\d{1,2})\\b", RegexOption.IGNORE_CASE).findAll(o).forEach {
+            RE_ANY_REG.findAll(o).forEach {
                 val r = it.groupValues[1]
                 when (m) {
                     "ldrb", "strb", "ldurb", "sturb" -> bump(r, "u8")
@@ -185,7 +195,7 @@ internal object HeuristicDecompiler {
             }
             // 4) 浮点加载（ldr s0, ... / ldr d0, ...）
             if (m in setOf("ldr", "str", "ldur", "stur")) {
-                Regex("\\b([sd])\\d{1,2}\\b", RegexOption.IGNORE_CASE).findAll(o).forEach {
+                RE_SD_REG.findAll(o).forEach {
                     bump(it.groupValues[0], if (it.groupValues[0][0].lowercaseChar() == 'd') "double" else "float")
                 }
             }
@@ -197,7 +207,7 @@ internal object HeuristicDecompiler {
     private fun inferStructFields(insns: List<Insn>): Map<String, Set<Long>> {
         val out = HashMap<String, MutableSet<Long>>()
         insns.forEach { i ->
-            Regex("\\[\\s*([a-z]\\d{1,2})\\s*,\\s*#?(-?0x[0-9a-f]+|-?\\d+)", RegexOption.IGNORE_CASE).findAll(i.ops).forEach { m ->
+            RE_MEM_OFFSET.findAll(i.ops).forEach { m ->
                 val reg = m.groupValues[1].lowercase()
                 val off = runCatching {
                     val s = m.groupValues[2]
@@ -255,7 +265,7 @@ internal object HeuristicDecompiler {
         val headEnd = maxOf(6, insns.size / 3).coerceAtMost(insns.size)
         val headRead = LinkedHashSet<String>()
         insns.take(headEnd).forEach { i ->
-            Regex("\\b([wxrsdq]\\d{1,2})\\b", RegexOption.IGNORE_CASE).findAll(i.ops).forEach { headRead.add(it.groupValues[1].lowercase()) }
+            RE_WXRSDQ.findAll(i.ops).forEach { headRead.add(it.groupValues[1].lowercase()) }
         }
         val intArgs = headRead.filter { r ->
             val n = regIndex(r)
@@ -432,7 +442,7 @@ internal object HeuristicDecompiler {
                     } else emit("goto label_%x;".format(t))
                 }
                 m == "bl" || m == "blr" -> {
-                    val target = if (o.startsWith("0x")) "sub_" + o.removePrefix("0x") else o.replace(Regex("[^A-Za-z0-9_]"), "_")
+                    val target = if (o.startsWith("0x")) "sub_" + o.removePrefix("0x") else o.replace(RE_NON_WORD, "_")
                     val args = argRegs.mapIndexed { idx, _ -> "a$idx" }.joinToString(", ")
                     emit("$target($args);  /* call */")
                 }

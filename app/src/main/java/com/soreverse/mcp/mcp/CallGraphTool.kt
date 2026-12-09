@@ -102,11 +102,12 @@ object CallGraphTool {
                         "未找到匹配方法: $entryRaw（可只给类名，或 类->方法名）", "method", entryRaw)
 
                 val calleeFn: (String) -> List<String> = { s ->
-                    val m = bySig[s]
-                    if (m == null || m.implementation == null) emptyList()
+                    // 先取到局部变量再判空：abstract/native 方法没有实现体，`!!` 会直接抛 NPE
+                    val impl = bySig[s]?.implementation
+                    if (impl == null) emptyList()
                     else {
                         val out = LinkedHashSet<String>()
-                        for (insn in m.implementation!!.instructions) {
+                        for (insn in impl.instructions) {
                             if (insn is ReferenceInstruction) {
                                 val r = insn.reference
                                 if (r is MethodReference) out.add(sig(r))

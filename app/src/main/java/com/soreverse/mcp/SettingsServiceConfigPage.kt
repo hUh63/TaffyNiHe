@@ -66,6 +66,21 @@ internal fun SettingsServiceConfigPage(
     var authEnabled by remember { mutableStateOf(settings.authEnabled) }
     var accessToken by remember { mutableStateOf(settings.accessToken) }
     var refreshKey by remember { mutableStateOf(0) }
+    // 工具广告范围（只影响 tools/list，不影响可调用性）
+    var leanNow by remember { mutableStateOf(settings.leanTools) }
+    var advCats by remember { mutableStateOf(settings.toolAdvertiseCategories) }
+    val selectedCats = remember(advCats) {
+        advCats.split(',').map(String::trim).filter(String::isNotBlank).toSet()
+    }
+    val advertisedCount = remember(selectedCats, leanNow, settings.disabledTools) {
+        val off = settings.disabledTools.split(',').map(String::trim).filter(String::isNotBlank).toSet()
+        com.soreverse.mcp.mcp.ToolCatalog.ALL.count { h ->
+            (selectedCats.isEmpty() || h.meta.category in selectedCats) &&
+                !(leanNow && h.meta.generic) &&
+                h.meta.name !in off
+        }
+    }
+    val catalogCount = remember { com.soreverse.mcp.mcp.ToolCatalog.ALL.size }
     val pickTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) {
             runCatching {
@@ -304,6 +319,56 @@ internal fun SettingsServiceConfigPage(
                     android.widget.Toast.LENGTH_SHORT,
                 ).show()
             }
+        }
+        GlassGroup(
+            title = if (t.zh) "工具广告范围" else "Advertised tools",
+            footer = if (t.zh)
+                "只影响 tools/list 里的数量，不删能力：隐藏的工具仍可按名调用，也能用 taffy_tool_find 检索。改动立即生效。"
+            else
+                "Only affects tools/list. Hidden tools stay callable by name and discoverable via taffy_tool_find. Applies immediately.",
+        ) {
+            ToggleRow(
+                if (t.zh) "精简广告（隐藏通用小工具）" else "Lean ads (hide generic utilities)",
+                leanNow,
+            ) { on ->
+                leanNow = on
+                settings.leanTools = on
+            }
+            GroupDivider()
+            Text(
+                if (t.zh) "按分类收窄（可多选；不选 = 全部）" else "Narrow by category (multi-select; none = all)",
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.labelMedium,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 14.dp),
+            ) {
+                ToolChip(
+                    label = if (t.zh) "全部" else "All",
+                    selected = advCats.isBlank(),
+                ) {
+                    advCats = ""
+                    settings.toolAdvertiseCategories = ""
+                }
+                com.soreverse.mcp.mcp.ToolCatalog.categoryDescriptions(t.zh).forEach { (cat, label) ->
+                    val on = cat in selectedCats
+                    ToolChip(label = label, selected = on) {
+                        val next = selectedCats.toMutableSet()
+                        if (on) next.remove(cat) else next.add(cat)
+                        advCats = next.joinToString(",")
+                        settings.toolAdvertiseCategories = advCats
+                    }
+                }
+            }
+            Text(
+                if (t.zh) "当前广告 $advertisedCount / $catalogCount 个工具"
+                else "$advertisedCount of $catalogCount tools advertised",
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
             }

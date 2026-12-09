@@ -621,6 +621,16 @@ private fun ToolDetailDialog(
                     fontSize = AppText.label,
                 )
                 ParamTable(schema, zh)
+                // 一键拿走完整 schema：接第三方客户端/写脚本时最常用，省去手抄参数
+                TextButton(
+                    onClick = {
+                        runCatching {
+                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("taffy-schema", schema.toString(2)))
+                            Toast.makeText(context, if (zh) "已复制 schema" else "Schema copied", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                ) { Text(if (zh) "复制 JSON Schema" else "Copy schema", fontSize = AppText.label) }
             }
         },
         confirmButton = {

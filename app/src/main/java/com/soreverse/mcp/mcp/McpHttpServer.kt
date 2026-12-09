@@ -218,7 +218,7 @@ class McpHttpServer(private val context: Context, private val port: Int, private
                         call.respondText(authError().toString(), ContentType.Application.Json, status = HttpStatusCode.Unauthorized)
                         return@get
                     }
-                    call.respondText(serverDiscovery().toString(), ContentType.Application.Json)
+                    call.respondText(serverDiscoveryText, ContentType.Application.Json)
                 }
                 get("/.well-known/mcp") {
                     if (call.rejectUntrustedOrigin()) return@get
@@ -226,7 +226,7 @@ class McpHttpServer(private val context: Context, private val port: Int, private
                         call.respondText(authError().toString(), ContentType.Application.Json, status = HttpStatusCode.Unauthorized)
                         return@get
                     }
-                    call.respondText(serverDiscovery().toString(), ContentType.Application.Json)
+                    call.respondText(serverDiscoveryText, ContentType.Application.Json)
                 }
                 get("/health") {
                     if (call.rejectUntrustedOrigin()) return@get
@@ -551,6 +551,9 @@ class McpHttpServer(private val context: Context, private val port: Int, private
             .toString()
     }
 
+    // 同样全静态：GET / 与 /.well-known/mcp 每次都 toString 一遍没必要
+    private val serverDiscoveryText: String by lazy { serverDiscovery().toString() }
+
     private fun serverDiscovery(): JSONObject = JSONObject()
         .put("ok", true)
         .put("name", "Taffy")
@@ -750,7 +753,7 @@ $historyRows
                 .put("_meta", JSONObject()
                     .put("builtInToolsAlwaysAdvertised", advertisesFullCatalog())
                     .put("fullToolCount", ToolCatalog.ALL.size)
-                    .put("toolUsageGuide", toolUsageGuide())
+                    .put("toolUsageGuide", toolUsageGuideJson)
                     .put("hint", "tools/list advertises the complete built-in catalog. IMPORTANT: Always route SO tasks to built-in tools (taffy_so_open + analyze_* + edit_*), NOT bridged APK tools.")
                     .put("io.modelcontextprotocol/serverInfo", JSONObject().put("name", "TaffyNiHe").put("version", BuildConfig.VERSION_NAME)))
                 .put("resultType", "complete")
@@ -790,8 +793,15 @@ $historyRows
                         if (settingsRef.leanTools) {
                             put("hiddenByLean", ToolCatalog.ALL.count { it.meta.generic })
                         }
+                        // 分类收窄同样要说清楚：否则客户端会以为那些工具不存在
+                        val cats = settingsRef.toolAdvertiseCategories
+                        if (cats.isNotBlank()) {
+                            val set = cats.split(',').map(String::trim).filter(String::isNotBlank).toSet()
+                            put("advertiseCategories", JSONArray(set.toList()))
+                            put("hiddenByCategory", ToolCatalog.ALL.count { it.meta.category !in set })
+                        }
                     }
-                    .put("toolUsageGuide", toolUsageGuide())
+                    .put("toolUsageGuide", toolUsageGuideJson)
                     .put("hint", "IMPORTANT: taffy_so_open + analyze_* + edit_* + taffy_build_so are the built-in SO reverse engineering tools. Bridged APK tools are for APK-layer tasks only. Always route SO tasks to built-in tools. Unknown tool? Call taffy_tool_find with a keyword."))
             }
             "tools/call" -> callTool(params)
@@ -819,6 +829,10 @@ $historyRows
     // Sentinel meaning "this request was a notification; emit no JSON-RPC
     // response". Compared by identity (===). Never serialized to a client.
     private val NoResponse: JSONObject = JSONObject().put("__noResponse", true)
+
+    // 内容全静态，但每个 tools/list 请求都重建一遍（十几条长文案的 JSON 拼装）；
+    // 缓存成一个对象共享使用（只读，不会被下游修改）
+    private val toolUsageGuideJson: JSONObject by lazy { toolUsageGuide() }
 
     private fun toolUsageGuide(): JSONObject = JSONObject()
         .put("so_analysis", "For SO/native library reverse engineering, use built-in tools: taffy_so_open -> analyze_* / edit_* -> taffy_build_so. Do NOT use bridged APK tools for SO tasks.")
@@ -1084,7 +1098,10 @@ $historyRows
 
     private fun wrapToolResult(payload: JSONObject): JSONObject {
         val settings = settingsRef
-        val payloadText = payload.toString().replace("\\/", "/")
+        // `JSONObject.toString()` 不转义 `/`，只有极少数字符串里出现字面 `\/`；
+        // 先判再说：几 MB 的日志/反汇编结果没必要为一次无命中 replace 再复制一遍。
+        val rawText = payload.toString()
+        val payloadText = if (rawText.contains("\\/")) rawText.replace("\\/", "/") else rawText
         val cap = settings.toolResultMaxChars
         val rendered = if (cap > 0 && payloadText.length > cap) {
             // 大工具输出「落盘 + 预览 + 路径」（借鉴太墟的做法）：
@@ -1286,7 +1303,10 @@ $historyRows
     /** tools/list 是否真的在广告完整内置目录（既无 lean 过滤也无策略禁用）。 */
     private fun advertisesFullCatalog(): Boolean {
         val settings = settingsRef
-        return !settings.leanTools && settings.disabledTools.isBlank()
+        // 三个收窄开关任一开启，广告的就不是「全量目录」，不能对外声称 full catalog
+        return !settings.leanTools &&
+            settings.disabledTools.isBlank() &&
+            settings.toolAdvertiseCategories.isBlank()
     }
 
     private fun authError(): JSONObject =
@@ -1312,14 +1332,18 @@ $historyRows
         val includeCategory = settings.includeCategoryInSchema
         val lean = settings.leanTools
         val mergedHash = apkBridge.mergedTools().map { it.name }.hashCode()
+        val advCats = settings.toolAdvertiseCategories
         // 禁用的工具有变化时缓存必须失效，否则客户端继续看到旧列表
-        val key = "$includeCategory|$lean|${settings.apkMcpMergeTools}|${settings.apkMcpAutoProbe}|$mergedHash|${settings.disabledTools}"
+        val key = "$includeCategory|$lean|${settings.apkMcpMergeTools}|${settings.apkMcpAutoProbe}|$mergedHash|${settings.disabledTools}|$advCats"
         toolsCacheValue?.takeIf { toolsCacheKey == key }?.let { return it }
         val out = JSONArray()
         // 禁用集合只算一次：原来每个工具都 split 一遍 disabledTools（143 次字符串切分/分配），
         // 缓存未命中的首个 tools/list 请求会把这段白开销乘上工具总数。
         val disabled = parseDisabledTools(settings)
+        val advCatSet = advCats.split(',').map(String::trim).filter(String::isNotBlank).toSet()
         ToolCatalog.ALL.forEach { handler ->
+            // 分类收窄：只影响「广告」，调用与检索不受影响
+            if (advCatSet.isNotEmpty() && handler.meta.category !in advCatSet) return@forEach
             // leanTools=true hides generic (non-RE) utilities from tools/list to cut
             // token noise; they stay callable by name and return when leanTools=false.
             if (lean && handler.meta.generic) return@forEach
@@ -1655,16 +1679,26 @@ $historyRows
         return tools()
     }
 
+    @Volatile private var unifiedCacheKey: String? = null
+    @Volatile private var unifiedCacheValue: JSONObject? = null
+
     /** 统一工具描述：tool 参数填目标工具名（内置 taffy_* 或桥接 MCP{n}_*），arguments 为目标工具参数。 */
+
     private fun unifiedToolDescriptor(): JSONObject {
+        val settings = settingsRef
+        val disabled = parseDisabledTools(settings)
+        val mergedNames = apkBridge.mergedTools().map { it.name }
+        // 统一模式的描述里内嵌整份工具清单，字符串很大：配置不变时没必要每个请求都重建
+        val key = "${settings.disabledTools}|${mergedNames.hashCode()}"
+        unifiedCacheValue?.takeIf { unifiedCacheKey == key }?.let { return it }
         val allNames = mutableListOf<String>()
         // 描述里列出的可用清单同样要排除被禁用的工具，否则客户端会照着清单去调、然后被拒。
-        ToolCatalog.ALL.forEach { if (!isToolDisabled(settingsRef, it.meta.name)) allNames.add(it.meta.name) }
-        allNames.addAll(apkBridge.mergedTools().map { it.name }.filterNot { isToolDisabled(settingsRef, it) })
+        ToolCatalog.ALL.forEach { if (it.meta.name !in disabled) allNames.add(it.meta.name) }
+        allNames.addAll(mergedNames.filterNot { it in disabled })
         val desc = "统一工具模式：所有工具均通过本工具调用（客户端仅需注册一个工具）。" +
             "tool 参数填目标工具名（内置 taffy_* 或桥接 MCP{n}_* 前缀工具），arguments 填目标工具的参数对象。可用工具清单：\n" +
             allNames.joinToString("\n")
-        return JSONObject()
+        val descriptor = JSONObject()
             .put("name", UNIFIED_TOOL)
             .put("description", desc)
             .put("inputSchema", JSONObject()
@@ -1673,6 +1707,9 @@ $historyRows
                     .put("tool", JSONObject().put("type", "string").put("description", "目标工具名，如 taffy_so_open 或 MCP2_read_file"))
                     .put("arguments", JSONObject().put("type", "object").put("description", "目标工具的参数对象")))
                 .put("required", JSONArray(listOf("tool"))))
+        unifiedCacheKey = key
+        unifiedCacheValue = descriptor
+        return descriptor
     }
 
     /** Returns a human-readable label for all online APK MCP bridges. */

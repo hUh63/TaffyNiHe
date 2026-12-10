@@ -81,6 +81,8 @@ internal fun SettingsServiceConfigPage(
         }
     }
     val catalogCount = remember { com.soreverse.mcp.mcp.ToolCatalog.ALL.size }
+    // 当前分类串对应哪个快捷档位（null = 自定义）
+    val activePreset = remember(advCats) { com.soreverse.mcp.mcp.ToolAdvertisePresets.match(advCats) }
     val pickTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) {
             runCatching {
@@ -336,7 +338,7 @@ internal fun SettingsServiceConfigPage(
             }
             GroupDivider()
             Text(
-                if (t.zh) "按分类收窄（可多选；不选 = 全部）" else "Narrow by category (multi-select; none = all)",
+                if (t.zh) "快捷档位（一键切换，仍是同一份分类设置）" else "Presets (one tap; same category setting)",
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                 style = MaterialTheme.typography.labelMedium,
             )
@@ -345,13 +347,27 @@ internal fun SettingsServiceConfigPage(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.padding(horizontal = 14.dp),
             ) {
-                ToolChip(
-                    label = if (t.zh) "全部" else "All",
-                    selected = advCats.isBlank(),
-                ) {
-                    advCats = ""
-                    settings.toolAdvertiseCategories = ""
+                com.soreverse.mcp.mcp.ToolAdvertisePresets.all.forEach { p ->
+                    ToolChip(
+                        label = if (t.zh) p.zh else p.en,
+                        selected = activePreset == p.key,
+                    ) {
+                        val cats = com.soreverse.mcp.mcp.ToolAdvertisePresets.toCategories(p.key)
+                        advCats = cats
+                        settings.toolAdvertiseCategories = cats
+                    }
                 }
+            }
+            Text(
+                if (t.zh) "按分类微调（可多选）" else "Fine tune by category (multi-select)",
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.labelMedium,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 14.dp),
+            ) {
                 com.soreverse.mcp.mcp.ToolCatalog.categoryDescriptions(t.zh).forEach { (cat, label) ->
                     val on = cat in selectedCats
                     ToolChip(label = label, selected = on) {

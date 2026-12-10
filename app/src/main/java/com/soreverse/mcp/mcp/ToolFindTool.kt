@@ -59,6 +59,7 @@ object ToolFindTool {
                 "limit" int "最多返回条数，默认 20，范围 1..100"
                 "includeCategories" bool "true 时附带分类清单与各分类工具数（默认 false）"
                 "schema" bool "true 时每条附带完整 inputSchema（渐进披露：先 find 拿 schema 再调用；此时 limit 上限 10）"
+                "preset" str "只列某档位的分类：all / re / so / apk / min；传 list 返回档位清单"
             })
         }
 
@@ -66,6 +67,21 @@ object ToolFindTool {
             val q = args.str("query").trim()
             val cat = args.str("category").trim()
             val includeSchema = args.bool("schema", false)
+            val presetKey = args.str("preset").trim()
+            val preset = if (presetKey.isBlank()) null else ToolAdvertisePresets.byKey(presetKey)
+            if (presetKey.equals("list", true)) {
+                val arr = JSONArray()
+                ToolAdvertisePresets.all.forEach { p ->
+                    arr.put(
+                        JSONObject()
+                            .put("key", p.key)
+                            .put("zh", p.zh)
+                            .put("en", p.en)
+                            .put("categories", JSONArray(p.categories)),
+                    )
+                }
+                return ok(JSONObject().put("presets", arr).put("totalCatalogCount", ToolCatalog.ALL.size))
+            }
             val limit = args.intValue("limit", 20).coerceIn(1, if (includeSchema) 10 else 100)
             val heavyFilter: Boolean? = if (args.has("heavy")) args.bool("heavy", false) else null
             val includeCategories = args.bool("includeCategories", false)
@@ -76,9 +92,12 @@ object ToolFindTool {
             } else null
 
             val all = ToolCatalog.ALL
+            val presetSet = preset?.categories?.toSet() ?: emptySet()
             val matched = all.filter { h ->
                 val m = h.meta
                 if (cat.isNotBlank() && !m.category.equals(cat, ignoreCase = true)) return@filter false
+                // 档位过滤：META（工具检索等）永远保留，与服务端广告规则一致
+                if (presetSet.isNotEmpty() && m.category !in presetSet && m.cls != ToolClass.META) return@filter false
                 if (heavyFilter != null && m.heavy != heavyFilter) return@filter false
                 if (q.isBlank()) return@filter true
                 val hay = "${m.name} ${m.zh} ${m.en} ${m.category}"
@@ -133,6 +152,7 @@ object ToolFindTool {
                 .put("query", q)
                 .put("totalCatalogCount", all.size)
                 .put("leanTools", lean)
+                .apply { if (preset != null) put("preset", preset.key) }
                 .apply { if (advCatSet.isNotEmpty()) put("advertiseCategories", JSONArray(advCatSet.toList())) }
                 .put("matched", matched.size)
                 .put("returned", items.length())

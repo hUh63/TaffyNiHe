@@ -108,6 +108,8 @@ internal fun CommandHubScreen(
     resumingTaskId: String? = null,
     onContinueTask: (String) -> Unit = {},
     onDeleteTask: (String) -> Unit = {},
+    /** 长按菜单里切换任务状态：done=true 标记完成，false 重新打开。 */
+    onSetTaskDone: (String, Boolean) -> Unit = { _, _ -> },
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -261,6 +263,7 @@ internal fun CommandHubScreen(
                     busyTaskId = resumingTaskId,
                     onContinue = onContinueTask,
                     onDelete = onDeleteTask,
+                    onToggleStatus = { task -> onSetTaskDone(task.id, task.status == "active") },
                 )
             }
 
@@ -825,6 +828,7 @@ private fun RecentStrip(
     busyTaskId: String?,
     onContinue: (String) -> Unit,
     onDelete: (String) -> Unit,
+    onToggleStatus: (TaskRecord) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val clipboard = LocalClipboardManager.current
@@ -906,6 +910,19 @@ private fun RecentStrip(
                                 clipboard.setText(AnnotatedString(task.mainPath))
                                 Toast.makeText(context, if (zh) "已复制路径" else "Path copied", Toast.LENGTH_SHORT).show()
                             }
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                if (task.status == "active") (if (zh) "标记完成" else "Mark done")
+                                else (if (zh) "重新打开" else "Reopen"),
+                                fontSize = AppText.body,
+                            )
+                        },
+                        onClick = {
+                            menuFor = null
+                            onToggleStatus(task)
                         },
                     )
                     DropdownMenuItem(

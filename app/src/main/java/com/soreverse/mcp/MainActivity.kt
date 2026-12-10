@@ -689,6 +689,9 @@ internal fun SoReverseApp(
                                     resumingTaskId = resumingTaskId,
                                     onContinueTask = continueTask,
                                     onDeleteTask = { id -> workspaceState.deleteTask(id) },
+                                    onSetTaskDone = { id, done ->
+                                        if (done) workspaceState.completeTask(id) else workspaceState.reopenTask(id)
+                                    },
                                 )
                                 MainTab.Chat -> {
                                     ChatPage(

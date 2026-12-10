@@ -1,3 +1,50 @@
+## 塔菲逆核 v1.8.19 —— 广告范围可控、工具检索升级、热路径正则与 JSON 复用
+
+### MCP：工具「数量」终于可以按需收窄（隐藏 ≠ 禁用）
+
+- 服务配置页新增「工具广告范围」：一个 lean 开关 + 按分类多选（不选 = 全部），并实时显示
+  `当前广告 X / Y 个工具`。收窄只影响 `tools/list` 的条数，**不删能力**：
+  被隐藏的工具仍可按名调用，也能用 `taffy_tool_find` 搜到；改动立即生效。
+- `_meta` 补 `leanTools` / `hiddenByLean` / `advertiseCategories` / `hiddenByCategory` 四项口径，
+  客户端不会再把这些当成「能力缺失」。
+- 分类收窄时 **META 类永远保留**：否则收窄到「apk」会连 `taffy_tool_find` 一起隐藏，
+  被隐藏的工具就没有发现入口了。
+- 新增设置项 `toolAdvertiseCategories` 已接入备份/恢复与 `taffy_app_config` 的扁平键，
+  AI 也能直接改。
+
+### `taffy_tool_find` 升级
+
+- 新增 `schema=true`：直接返回命中的完整 `inputSchema`（渐进披露——先查再调，
+  `tools/list` 可以更瘦；此时 limit 上限 10）。
+- 每条结果新增 `advertised`：明确告诉调用方「这个工具现在客户端看得到吗」，
+  便于解释「能搜到但列表里没有」。
+
+### 性能：把「每条都得重算」的东西提到循环外
+
+- `LogcatTools`：正则原来写在逐行 filter 里（几万行日志 = 几万次正则编译，写错还会被静默
+  当成「全部不匹配」）→ 只编译一次；非法正则直接返回明确错误。
+- `HeuristicDecompiler`：寄存器/内存偏移等 8 条正则在逐指令循环里构造 → 提为常量。
+- `ElfOverviewBuilder`：8 条加固特征正则在 `any/count` 的 lambda 里逐符号构造 → 提为常量。
+- `EngineRuntimeRead.cleanDisasmLines`：两处逐行 `Regex(...)` → 提为文件级常量
+  （一次反汇编清洗可能几万行）。
+- `McpHttpServer`：`toolUsageGuide()` / `serverDiscovery()` 全静态却在每个请求重建 → 缓存；
+  统一工具模式的描述（内嵌整份工具清单）按配置缓存；`wrapToolResult` 先判断再决定是否
+  做 `\/` 全串替换（MB 级结果不再多复制一遍）。
+
+### 修复
+
+- `CallGraphTool`：`m.implementation!!.instructions` 改为先取局部变量再判空
+  （abstract/native 方法没有实现体，`!!` 会直接 NPE）。
+- `McpToolListView` 副标题口径：只要开了 lean / 分类收窄 / 有禁用项，就同时显示
+  「客户端可见 N」，避免 App 内全量清单与客户端看到的数量对不上。
+- 工具详情弹窗新增「复制 JSON Schema」，接第三方客户端时不用手抄参数。
+
+### 说明
+
+- 本轮没有删除任何工具名。目录里 apk/dex/elf/so 等族已经是「网关 + 子处理器」形态
+  （子处理器不进 `tools/list`），物理删名会让已配置客户端直接 `TOOL_NOT_FOUND`，
+  属于负提升；收窄交给上面的开关。
+
 ## 塔菲逆核 v1.8.18 —— 工具检索、任务状态闭环、传输压缩与一批口径修正
 
 ### MCP：更好找、更省带宽

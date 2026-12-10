@@ -798,7 +798,9 @@ $historyRows
                         if (cats.isNotBlank()) {
                             val set = cats.split(',').map(String::trim).filter(String::isNotBlank).toSet()
                             put("advertiseCategories", JSONArray(set.toList()))
-                            put("hiddenByCategory", ToolCatalog.ALL.count { it.meta.category !in set })
+                            put("hiddenByCategory", ToolCatalog.ALL.count {
+                                it.meta.category !in set && it.meta.cls != ToolClass.META
+                            })
                         }
                     }
                     .put("toolUsageGuide", toolUsageGuideJson)
@@ -1342,8 +1344,10 @@ $historyRows
         val disabled = parseDisabledTools(settings)
         val advCatSet = advCats.split(',').map(String::trim).filter(String::isNotBlank).toSet()
         ToolCatalog.ALL.forEach { handler ->
-            // 分类收窄：只影响「广告」，调用与检索不受影响
-            if (advCatSet.isNotEmpty() && handler.meta.category !in advCatSet) return@forEach
+            // 分类收窄：只影响「广告」，调用与检索不受影响。
+            // META 类永远保留 —— 否则收窄到「apk」时连 taffy_tool_find 都被隐藏，
+            // 被隐藏的工具就再也没有发现入口了（等于负提升）。
+            if (advCatSet.isNotEmpty() && handler.meta.category !in advCatSet && handler.meta.cls != ToolClass.META) return@forEach
             // leanTools=true hides generic (non-RE) utilities from tools/list to cut
             // token noise; they stay callable by name and return when leanTools=false.
             if (lean && handler.meta.generic) return@forEach

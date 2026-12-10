@@ -114,7 +114,7 @@ object ToolFindTool {
                 val m = h.meta
                 val advertised = m.name !in disabledSet &&
                     !(lean && m.generic) &&
-                    (advCatSet.isEmpty() || m.category in advCatSet)
+                    (advCatSet.isEmpty() || m.category in advCatSet || m.cls == ToolClass.META)
                 val item = JSONObject()
                     .put("name", m.name)
                     .put("category", m.category)

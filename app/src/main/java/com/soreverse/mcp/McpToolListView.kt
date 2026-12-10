@@ -716,7 +716,8 @@ internal fun McpToolListView(zh: Boolean, category: String?, onClose: () -> Unit
         ToolCatalog.ALL.count { h ->
             h.meta.name !in disabledSet &&
                 !(settings.leanTools && h.meta.generic) &&
-                (catSet.isEmpty() || h.meta.category in catSet)
+                // 与服务端一致：META（工具检索等）永远广告，否则收窄后就没有发现入口
+                (catSet.isEmpty() || h.meta.category in catSet || h.meta.cls == ToolClass.META)
         }
     }
     val narrowed = settings.leanTools || settings.toolAdvertiseCategories.isNotBlank() || disabledSet.isNotEmpty()
@@ -732,10 +733,9 @@ internal fun McpToolListView(zh: Boolean, category: String?, onClose: () -> Unit
             title = title,
             subtitle = when {
                 disabledOnly -> if (zh) "已禁用 ${shown.size} 个" else "${shown.size} disabled"
-                disabledSet.isNotEmpty() ->
-                    if (zh) "共 ${shown.size} 个工具 · 禁用 ${disabledSet.size} · 客户端可见 $advertisedNow"
-                    else "${shown.size} tools (${disabledSet.size} disabled, $advertisedNow advertised)"
-                narrowed -> if (zh) "共 ${shown.size} 个工具 · 客户端可见 $advertisedNow"
+                // 注意：分支里的 if/else 必须写在同一行，换行会让 Kotlin 把 `else` 判给内层 if
+                disabledSet.isNotEmpty() -> if (zh) "共 ${shown.size} 个工具 · 禁用 ${disabledSet.size} · 客户端可见 $advertisedNow" else "${shown.size} tools (${disabledSet.size} disabled, $advertisedNow advertised)"
+                narrowed -> if (zh) "共 ${shown.size} 个工具 · 客户端可见 $advertisedNow" else "${shown.size} tools ($advertisedNow advertised)"
                 else -> if (zh) "共 ${shown.size} 个工具" else "${shown.size} tools"
             },
             showBack = true,

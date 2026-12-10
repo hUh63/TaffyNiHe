@@ -707,6 +707,20 @@ internal fun McpToolListView(zh: Boolean, category: String?, onClose: () -> Unit
         else PINNED_TOOL_IDS.mapNotNull { id -> entries.firstOrNull { it.id == id } }
     }
 
+    // 客户端实际能看到的数量（lean / 分类收窄 / 禁用三者共同决定）：
+    // App 里的清单始终是全量目录，不写清楚会让人以为「客户端少了一批工具」。
+    val advertisedNow = remember(disabledSet, settings.leanTools, settings.toolAdvertiseCategories) {
+        val cats = settings.toolAdvertiseCategories
+        val catSet = if (cats.isBlank()) emptySet()
+        else cats.split(',').map(String::trim).filter(String::isNotBlank).toSet()
+        ToolCatalog.ALL.count { h ->
+            h.meta.name !in disabledSet &&
+                !(settings.leanTools && h.meta.generic) &&
+                (catSet.isEmpty() || h.meta.category in catSet)
+        }
+    }
+    val narrowed = settings.leanTools || settings.toolAdvertiseCategories.isNotBlank() || disabledSet.isNotEmpty()
+
     val title = if (picked == null) {
         if (zh) "MCP 工具列表" else "MCP Tools"
     } else {
@@ -719,7 +733,9 @@ internal fun McpToolListView(zh: Boolean, category: String?, onClose: () -> Unit
             subtitle = when {
                 disabledOnly -> if (zh) "已禁用 ${shown.size} 个" else "${shown.size} disabled"
                 disabledSet.isNotEmpty() ->
-                    if (zh) "共 ${shown.size} 个工具 · 禁用 ${disabledSet.size}" else "${shown.size} tools (${disabledSet.size} disabled)"
+                    if (zh) "共 ${shown.size} 个工具 · 禁用 ${disabledSet.size} · 客户端可见 $advertisedNow"
+                    else "${shown.size} tools (${disabledSet.size} disabled, $advertisedNow advertised)"
+                narrowed -> if (zh) "共 ${shown.size} 个工具 · 客户端可见 $advertisedNow"
                 else -> if (zh) "共 ${shown.size} 个工具" else "${shown.size} tools"
             },
             showBack = true,

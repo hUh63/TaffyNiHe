@@ -1,3 +1,30 @@
+## 塔菲逆核 v1.8.23 —— 精简死代码、工具检索给出调用骨架、白名单可手编
+
+### 精简（删掉的都是全仓 0 引用，已用 .kt / .java / 单测三向核对）
+
+- 删除 `core/EditorDoc.kt`（`EditorDoc` + `TextDiff`，CM6 换芯时的双轨文本遗留）
+- 删除 `core/PublicReachability.kt`
+- 删除 `ObfuscVerdict`（`ObfuscDetector` 早已改为直接产出 JSON，这个模型类只剩声明）
+- 删除 `DBusField`（D-Bus 头字段改用 `Map<Int, String>` 之后无人使用）
+- 删除 `SetupTarget`、`statusError`、`launchWorkspaceAnalysis`、`loadWorkspaces`、`loadSoSources`
+  （分别被向导重写、语义色改名、工作区分析重构取代）
+
+### MCP：发现 → 调用的最后一步也做薄
+
+- `taffy_tool_find` 每条结果新增 `example`：一条可直接照抄的调用骨架
+  （形如 `taffy_so_open(path="…")`，必填参数按类型给占位）。之前只给 required 名字，
+  模型仍可能写错键名/类型；现在连这一步都不用猜。
+- schema 按工具名缓存，`required` / `example` / `inputSchema` 复用同一份：
+  连续检索（`schema=true` 批量取参数）不再为每条命中重建一遍 schema。
+
+### 设置：白名单可以手编了
+
+- 「工具广告范围」新增**名字白名单**输入框 + 应用/清空。档位覆盖常见场景，但「我就要这 10 个」
+  过去只能改配置文件；现在有入口。
+- 应用白名单时自动清空分类：两个开关是「白名单优先」的关系，不清空会出现
+  「勾了分类却看不到任何变化」的困惑；反过来勾分类也会自动撤掉白名单。
+- 名单里写了不存在的工具会红字提示（`unknownNames`），不会静默少工具。
+
 ## 塔菲逆核 v1.8.22 —— 档位标签不再写死数量
 
 ### 修正

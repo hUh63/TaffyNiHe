@@ -5,6 +5,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+// 逐行解析 maps/ps 是热路径：空白切分正则只编译一次
+private val RE_WS = Regex("\\s+")
+
 /**
  * 塔菲逆核: DEX 脱壳(内存 dump)。原理同 frida-dexdump —— 加固壳最终要把真实 dex
  * 解密加载进内存交给 ART,我们在 root 下扫描目标进程内存,把内存里的 dex
@@ -39,14 +42,14 @@ object UnpackManager {
         val safePkg = RootShell.sanitizeShellArg(pkg)
         val r = RootShell.exec("pidof '$safePkg' 2>/dev/null", timeoutSec = 10)
         val pids = LinkedHashSet<Int>()
-        r.stdout.split(Regex("\\s+")).forEach { tok ->
+        r.stdout.split(RE_WS).forEach { tok ->
             tok.trim().toIntOrNull()?.let { if (it > 0) pids.add(it) }
         }
         if (pids.isEmpty()) {
             // 退路: ps 按名字找
             val r2 = RootShell.exec("ps -A -o PID,NAME 2>/dev/null | grep '$safePkg'", timeoutSec = 10)
             r2.stdout.lineSequence().forEach { line ->
-                line.trim().split(Regex("\\s+")).firstOrNull()?.toIntOrNull()?.let { if (it > 0) pids.add(it) }
+                line.trim().split(RE_WS).firstOrNull()?.toIntOrNull()?.let { if (it > 0) pids.add(it) }
             }
         }
         return pids.toList()
@@ -64,7 +67,7 @@ object UnpackManager {
         val out = ArrayList<Region>()
         r.stdout.lineSequence().forEach { line ->
             // 形如: 12c00000-12e00000 rw-p 00000000 00:00 0  [anon:dalvik-main space]
-            val parts = line.trim().split(Regex("\\s+"), limit = 6)
+            val parts = line.trim().split(RE_WS, limit = 6)
             if (parts.size < 5) return@forEach
             val range = parts[0]
             val perms = parts[1]

@@ -107,6 +107,15 @@ object StringXrefTool {
     }
 
     private fun loadAllDexFromApk(apk: File): List<Pair<String, DexFile>> {
+        // 优先用 MultiDexContainer 在 APK 内直接读：旧实现把每个 dex 复制成临时文件，
+        // 大包（5+ dex）等于多拷一份、还要靠 temp 清理；失败再退回旧路径。
+        runCatching {
+            val container = DexFileFactory.loadDexContainer(apk, Opcodes.getDefault())
+            val loaded = container.dexEntryNames.sorted().mapNotNull { n ->
+                runCatching { container.getEntry(n)?.dexFile?.let { n to it } }.getOrNull()
+            }
+            if (loaded.isNotEmpty()) return loaded
+        }
         val out = mutableListOf<Pair<String, DexFile>>()
         ZipFile(apk).use { zf ->
             zf.entries().toList()

@@ -1355,7 +1355,9 @@ $historyRows
             if (handler.meta.name in disabled) return@forEach
             out.put(ToolCatalog.toolDescriptor(handler, includeCategory, leanDesc = lean))
         }
-        if (settings.apkMcpMergeTools) {
+        // 收窄到「不含 apk」的分类时，桥接的 APK 工具也不该继续出现在列表里
+        val bridgeAllowed = advCatSet.isEmpty() || "apk" in advCatSet || "apk-bridge" in advCatSet
+        if (settings.apkMcpMergeTools && bridgeAllowed) {
             val merged = apkBridge.mergedTools()
             // If no cached tools, try probing
             val toolsToShow = if (merged.isNotEmpty()) merged
@@ -1692,12 +1694,22 @@ $historyRows
         val settings = settingsRef
         val disabled = parseDisabledTools(settings)
         val mergedNames = apkBridge.mergedTools().map { it.name }
+        val advCats = settings.toolAdvertiseCategories
+        val advCatSet = if (advCats.isBlank()) emptySet()
+        else advCats.split(',').map(String::trim).filter(String::isNotBlank).toSet()
         // 统一模式的描述里内嵌整份工具清单，字符串很大：配置不变时没必要每个请求都重建
-        val key = "${settings.disabledTools}|${mergedNames.hashCode()}"
+        val key = "${settings.disabledTools}|$advCats|${settings.leanTools}|${mergedNames.hashCode()}"
         unifiedCacheValue?.takeIf { unifiedCacheKey == key }?.let { return it }
         val allNames = mutableListOf<String>()
-        // 描述里列出的可用清单同样要排除被禁用的工具，否则客户端会照着清单去调、然后被拒。
-        ToolCatalog.ALL.forEach { if (it.meta.name !in disabled) allNames.add(it.meta.name) }
+        // 描述里的清单与 tools/list 用同一套收窄规则（禁用/lean/分类），否则
+        // 客户端会照着清单去调、然后被拒，或者被一份超长清单白白吃掉上下文。
+        ToolCatalog.ALL.forEach { h ->
+            val m = h.meta
+            if (m.name in disabled) return@forEach
+            if (settings.leanTools && m.generic) return@forEach
+            if (advCatSet.isNotEmpty() && m.category !in advCatSet && m.cls != ToolClass.META) return@forEach
+            allNames.add(m.name)
+        }
         allNames.addAll(mergedNames.filterNot { it in disabled })
         val desc = "统一工具模式：所有工具均通过本工具调用（客户端仅需注册一个工具）。" +
             "tool 参数填目标工具名（内置 taffy_* 或桥接 MCP{n}_* 前缀工具），arguments 填目标工具的参数对象。可用工具清单：\n" +

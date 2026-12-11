@@ -18,6 +18,9 @@ import java.io.StringReader
  */
 object LogcatTools {
 
+    // 崩溃块解析在循环里跑：正则只编译一次
+    private val RE_EXCEPTION_TYPE = Regex("([A-Za-z0-9_$.]+(?:Exception|Error|Throwable))")
+
     /**
      * 执行 logcat 一次性命令: 优先走特权通道(Root→Shizuku→Dhizuku)读全系统日志,
      * 无特权时降级为普通子进程(仅本应用日志)。返回原始输出。
@@ -230,8 +233,7 @@ object LogcatTools {
                 }
                 val parsed = blocks.map { block ->
                     val text = block.joinToString("\n")
-                    val exceptionType = Regex("([A-Za-z0-9_$.]+(?:Exception|Error|Throwable))")
-                        .find(text)?.groupValues?.get(1)
+                    val exceptionType = RE_EXCEPTION_TYPE.find(text)?.groupValues?.get(1)
                     val msgLine = block.firstOrNull { it.contains("Exception") && it.contains(":") }
                     val message = msgLine?.substringAfter(": ")?.trim()
                     // 首个应用帧（非 android./java./system 框架）

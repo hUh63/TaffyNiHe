@@ -553,6 +553,8 @@ private fun ToolDetailDialog(
     disabled: Boolean,
     onToggleDisabled: () -> Unit,
     onDismiss: () -> Unit,
+    /** 当前收窄设置下这个工具是否在客户端列表里（false 时说明「可按名调用但看不到」）。 */
+    advertised: Boolean = true,
 ) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -609,6 +611,13 @@ private fun ToolDetailDialog(
                     if (disabled) {
                         Text(
                             if (zh) "客户端工具列表中不可见" else "hidden from clients",
+                            fontSize = AppText.label,
+                            color = cs.onSurfaceVariant,
+                        )
+                    } else if (!advertised) {
+                        // 被收窄掉 ≠ 不能用：不写清楚会让人以为工具坏了/被禁用了
+                        Text(
+                            if (zh) "当前收窄设置下不在客户端列表（仍可按名调用）" else "not in client list under current narrowing (still callable by name)",
                             fontSize = AppText.label,
                             color = cs.onSurfaceVariant,
                         )
@@ -860,6 +869,13 @@ internal fun McpToolListView(zh: Boolean, category: String?, onClose: () -> Unit
             zh = zh,
             disabled = h.meta.name in disabledSet,
             onToggleDisabled = { setDisabled(h.meta.name, h.meta.name !in disabledSet) },
+            advertised = ToolAdvertise.isAdvertised(
+                h,
+                ToolAdvertise.catSet(settings.toolAdvertiseCategories),
+                ToolAdvertise.nameSet(settings.toolAdvertiseNames),
+                settings.leanTools,
+                disabledSet,
+            ),
         ) { detail = null }
     }
 }

@@ -1342,7 +1342,7 @@ $historyRows
         val settings = settingsRef
         val includeCategory = settings.includeCategoryInSchema
         val lean = settings.leanTools
-        val mergedHash = apkBridge.mergedTools().map { it.name }.hashCode()
+        val mergedHash = apkBridge.mergedSignature()
         val advCats = settings.toolAdvertiseCategories
         // 禁用的工具有变化时缓存必须失效，否则客户端继续看到旧列表
         val advNames = settings.toolAdvertiseNames
@@ -1698,14 +1698,15 @@ $historyRows
     private fun unifiedToolDescriptor(): JSONObject {
         val settings = settingsRef
         val disabled = parseDisabledTools(settings)
-        val mergedNames = apkBridge.mergedTools().map { it.name }
         val advCats = settings.toolAdvertiseCategories
         val advNames = settings.toolAdvertiseNames
         val advCatSet = ToolAdvertise.catSet(advCats)
         val advNameSet = ToolAdvertise.nameSet(advNames)
-        // 统一模式的描述里内嵌整份工具清单，字符串很大：配置不变时没必要每个请求都重建
-        val key = "${settings.disabledTools}|$advCats|$advNames|${settings.leanTools}|${mergedNames.hashCode()}"
+        // 统一模式的描述里内嵌整份工具清单，字符串很大：配置不变时没必要每个请求都重建。
+        // 缓存键用桥接指纹（不复制 ToolDef），命中时连 mergedTools() 都不用跑。
+        val key = "${settings.disabledTools}|$advCats|$advNames|${settings.leanTools}|${apkBridge.mergedSignature()}"
         unifiedCacheValue?.takeIf { unifiedCacheKey == key }?.let { return it }
+        val mergedNames = apkBridge.mergedTools().map { it.name }
         val allNames = mutableListOf<String>()
         // 描述里的清单与 tools/list 用同一套收窄规则（禁用/lean/分类），否则
         // 客户端会照着清单去调、然后被拒，或者被一份超长清单白白吃掉上下文。

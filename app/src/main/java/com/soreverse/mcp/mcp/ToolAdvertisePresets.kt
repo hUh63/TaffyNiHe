@@ -44,38 +44,47 @@ object ToolAdvertisePresets {
         "taffy_file_write",
     )
 
+    /** 「最小 6 个」：客户端只肯给 5~10 个工具时，保留打开/读/关这条最短链路。 */
+    private val MIN_NAMES = listOf(
+        "taffy_tool_find",
+        "taffy_so_open",
+        "taffy_so_close",
+        "taffy_read_disasm",
+        "taffy_read_hexdump",
+        "taffy_file_read",
+    )
+
+    // 顺序即 UI chip 顺序：先粗后细（全部 → 两档分类 → 两档名单）
     val all: List<Preset> = listOf(
         Preset("all", "全部", "All", emptyList()),
-        Preset("core", "核心 14 个", "Core 14", emptyList(), CORE_NAMES),
         Preset(
             "re", "逆向通用", "RE general",
-            // file / session / runtime / dotnet 都是逆向日常会用到的一环：
-            // 少了 file 连 spilled 结果都读不回来，少了 dotnet 则 .NET 目标完全不可见。
+            // 只写「目录里真有工具」的分类：read/lowlevel/session/archive 这些目前只挂在网关的
+            // 子处理器上，写进档位是空转（ToolAdvertiseTest 会在它们上线后提醒补回来）。
+            // file / runtime / dotnet 都是逆向日常用到的：少了 file 连 spilled 结果都读不回来，
+            // 少了 dotnet 则 .NET 目标完全不可见。
             listOf(
-                "workspace", "analyze", "read", "edit", "search", "decompile",
-                "lowlevel", "build", "emulate", "dynamic", "diff",
-                "file", "dotnet", "session", "runtime",
+                "workspace", "analyze", "edit", "search", "decompile",
+                "build", "emulate", "dynamic", "file", "dotnet", "runtime",
             ),
         ),
         Preset(
             "so", "仅 SO", "SO only",
             listOf(
-                "workspace", "analyze", "read", "edit", "search",
-                "decompile", "lowlevel", "emulate", "dynamic", "diff", "file",
+                "workspace", "analyze", "edit", "search", "decompile",
+                "emulate", "dynamic", "file",
             ),
         ),
         Preset(
             "apk", "仅 APK", "APK only",
             // decompile 是 jadx（APK/DEX 侧）；build 覆盖 smali 汇编/签名/重打包
-            listOf("apk", "build", "file", "archive", "edit", "decompile"),
+            listOf("apk", "build", "file", "edit", "decompile"),
         ),
-        Preset("min", "最小", "Minimal", listOf("workspace", "analyze", "read")),
+        Preset("core", "核心 14 个", "Core 14", emptyList(), CORE_NAMES),
+        Preset("min", "最小 6 个", "Minimal 6", emptyList(), MIN_NAMES),
     )
 
     fun byKey(key: String): Preset? = all.firstOrNull { it.key == key }
-
-    /** 名字白名单档位（写设置时把分类清空）。 */
-    fun requiresNames(preset: Preset): Boolean = preset.names.isNotEmpty()
 
     /** 当前设置 → 档位 key；不是任何档位时返回 null（表示「自定义」）。 */
     fun match(categories: String, names: String = ""): String? {

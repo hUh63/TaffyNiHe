@@ -467,6 +467,25 @@ class ApkMcpBridge(private val settings: SettingsStore) {
         return name.length == prefix.length || name[prefix.length] == '_' || name[prefix.length] == ':'
     }
 
+    /**
+     * 合并工具集合的轻量指纹（不复制 ToolDef）。
+     *
+     * tools/list 的缓存键需要「桥接侧有没有变」，旧实现每次请求都 mergedTools() 复制一遍
+     * 全部 ToolDef 只为算 hashCode —— 桥接上百个工具时这是每请求一次的纯白开销。
+     */
+    fun mergedSignature(): Int {
+        var h = 17
+        for (conn in connections) {
+            val st = conn.state
+            if (!st.online || st.toolPrefix.isBlank()) continue
+            h = 31 * h + st.toolPrefix.hashCode()
+            h = 31 * h + st.tools.size
+            // 名字也参与：数量相同但重连换了工具集时缓存必须失效
+            for (td in st.tools) h = 31 * h + td.name.hashCode()
+        }
+        return h
+    }
+
     /** Check if a tool name is handled by any bridged connection. */
     fun isBridgedTool(name: String): Boolean {
         for (conn in connections) {

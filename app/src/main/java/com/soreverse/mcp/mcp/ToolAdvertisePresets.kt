@@ -24,7 +24,7 @@ object ToolAdvertisePresets {
     )
 
     /**
-     * 「核心 14 个」：从打开文件到读指令/读 hex/伪C/交叉引用/改字节的完整闭环，
+     * 「核心工具」：从打开文件到读指令/读 hex/伪C/交叉引用/改字节的完整闭环，
      * 外加工具检索本身。故意不含批量/打包/设备类，保证多数客户端一次塞得下。
      */
     private val CORE_NAMES = listOf(
@@ -43,7 +43,7 @@ object ToolAdvertisePresets {
         "taffy_file",
     )
 
-    /** 「最小 6 个」：客户端只肯给 5~10 个工具时，保留打开/读/关这条最短链路。 */
+    /** 「最小工具」：客户端只肯给 5~10 个工具时，保留打开/读/关这条最短链路。 */
     private val MIN_NAMES = listOf(
         "taffy_tool_find",
         "taffy_so_open",
@@ -79,8 +79,9 @@ object ToolAdvertisePresets {
             // decompile 是 jadx（APK/DEX 侧）；build 覆盖 smali 汇编/签名/重打包
             listOf("apk", "build", "file", "edit", "decompile"),
         ),
-        Preset("core", "核心 14 个", "Core 14", emptyList(), CORE_NAMES),
-        Preset("min", "最小 6 个", "Minimal 6", emptyList(), MIN_NAMES),
+        // 标签里不写死数量：chip 会自己带实测条数，名单增减时标签不会说谎
+        Preset("core", "核心工具", "Core set", emptyList(), CORE_NAMES),
+        Preset("min", "最小工具", "Minimal set", emptyList(), MIN_NAMES),
     )
 
     fun byKey(key: String): Preset? = all.firstOrNull { it.key == key }

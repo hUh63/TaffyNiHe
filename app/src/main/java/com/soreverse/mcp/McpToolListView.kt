@@ -66,6 +66,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.soreverse.mcp.mcp.ToolAdvertise
+import com.soreverse.mcp.mcp.ToolNameSuggestion
 import com.soreverse.mcp.mcp.ToolCatalog
 import com.soreverse.mcp.mcp.ToolClass
 import com.soreverse.mcp.mcp.ToolHandler
@@ -390,9 +391,17 @@ internal fun ToolEntryList(
         fallbackSettings.disabledTools.split(',').map(String::trim).filter(String::isNotBlank).toSet()
     }
     if (entries.isEmpty()) {
+        // 零命中多半是名字打错：直接把候选名说出来，省得用户在 140 个工具里翻
+        val guesses = remember(query) {
+            if (query.isBlank()) emptyList() else ToolNameSuggestion.suggest(query, ToolCatalog.names).take(3)
+        }
         EmptyState(
             title = if (zh) "没有匹配的工具" else "No matching tools",
-            hint = if (zh) "换个关键词，或清空上方搜索框" else "Try another keyword, or clear the search",
+            hint = when {
+                guesses.isEmpty() -> if (zh) "换个关键词，或清空上方搜索框" else "Try another keyword, or clear the search"
+                zh -> "是不是要找：" + guesses.joinToString(" · ")
+                else -> "Did you mean: " + guesses.joinToString(" · ")
+            },
             modifier = modifier.fillMaxWidth(),
         )
         return

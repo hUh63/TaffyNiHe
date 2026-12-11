@@ -1,3 +1,40 @@
+## 塔菲逆核 v1.8.20 —— 广告档位一键切换、统一模式同口径、APK 内直读 dex
+
+### MCP：广告范围从「勾分类」变成「选档位」
+
+- 服务配置 →「工具广告范围」新增 5 个快捷档位：**全部 / 逆向精简 / 仅 SO / 仅 APK / 最小**，
+  一键写入分类设置（仍是同一份 `toolAdvertiseCategories`，不会出现两套状态）。
+  实测广告数从 ~121 可收到 30 左右（仅 SO / 仅 APK），最小档约 15。
+- 档位分类已按真实分类表校准（去掉不存在的 `soanalyze`，补上 `emulate/dynamic/diff/decompile`）。
+
+### MCP：收窄口径全链路一致
+
+- **统一工具模式**（`taffy_unified`）描述里内嵌的工具清单，现在与 `tools/list` 用同一套规则
+  （禁用 / lean / 分类收窄），不再出现「描述里列了 121 个、实际调用被拒」或白吃上下文。
+- 收窄到不含 `apk` 的分类时，**桥接的 APK 工具不再广告**（否则「仅 SO」档还会冒出一堆 APK 工具）。
+- App 内清单的「客户端可见 N」与服务端 `tools()`、`taffy_tool_find` 三处计数统一（META 永远保留）。
+
+### `taffy_tool_find` 再升级
+
+- 新增 `preset=all|re|so|apk|min`：按档位过滤；`preset=list` 直接返回档位清单。
+- 新增 `advertisedOnly=true`：只列当前真正会被客户端看到的工具（调试广告范围）。
+- 输出新增 `advertisedCount`（当前广告总数），每条结果的 `advertised` 与服务端同口径。
+
+### 任务口径修复
+
+- 首页「最近」与任务页两个分组改为**按 `updatedAt` 降序**：标记完成 / 重新打开会刷新时间，
+  但 `tasks` 列表本身不重排，之前会出现「最近」里排的不是最近的、刚处理的任务看起来没生效。
+
+### 性能
+
+- `taffy_api_resolve` / `taffy_string_xref` 解析 APK 时改用 `MultiDexContainer` **直接在 APK 内读 dex**：
+  旧实现把每个 dex 复制成临时文件（大包 5+ dex 多拷一份数据，还要靠 temp 清理），失败自动回退旧路径。
+- `LogcatTools` 崩溃块解析、`UnpackManager` 的 `ps`/`maps` 逐行切分正则提为常量（几万行解析不再逐行编译）。
+
+### 其它
+
+- 设置搜索关键词补齐 `lean / 广告 / advertise / 收窄 / 工具数量`，新功能能被搜到。
+
 ## 塔菲逆核 v1.8.19 —— 广告范围可控、工具检索升级、热路径正则与 JSON 复用
 
 ### MCP：工具「数量」终于可以按需收窄（隐藏 ≠ 禁用）

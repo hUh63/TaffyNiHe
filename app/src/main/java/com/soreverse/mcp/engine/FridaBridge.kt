@@ -166,9 +166,6 @@ internal object Gvariant {
     }
 }
 
-// A D-Bus header field (code, signature, string-encoded value).
-internal class DBusField(val code: Int, val sig: String, val value: String)
-
 /**
  * One serialized D-Bus message. `mtype`: 1=METHOD_CALL, 2=METHOD_RETURN,
  * 3=ERROR, 4=SIGNAL. Field codes follow the D-Bus spec: 1=path(o), 2=iface(s),

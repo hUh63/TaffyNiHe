@@ -33,16 +33,43 @@ object ToolFindTool {
     }
 
     // schema 构造要走一遍 builder；find 每次最多回 100 条，连续检索时没必要重建。
-    private val requiredCache = ConcurrentHashMap<String, List<String>>()
+    // 同一份缓存喂给 required / example / inputSchema 三处，避免各算一遍。
+    private val schemaCache = ConcurrentHashMap<String, JSONObject>()
 
-    private fun computeRequired(handler: ToolHandler): List<String> = runCatching {
-        val schema = handler.meta.schemaBuilder(SchemaBuilder)
-        val arr = schema.optJSONArray("required") ?: return@runCatching emptyList()
-        (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
-    }.getOrDefault(emptyList())
+    private fun schemaOf(handler: ToolHandler): JSONObject =
+        schemaCache.getOrPut(handler.meta.name) {
+            runCatching { handler.meta.schemaBuilder(SchemaBuilder) }.getOrNull() ?: JSONObject()
+        }
 
-    private fun requiredArgs(handler: ToolHandler): List<String> =
-        requiredCache.getOrPut(handler.meta.name) { computeRequired(handler) }
+    private fun requiredArgs(handler: ToolHandler): List<String> {
+        val arr = schemaOf(handler).optJSONArray("required") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
+    }
+
+    private fun placeholder(type: String): String = when (type) {
+        "integer", "number" -> "0"
+        "boolean" -> "false"
+        "array" -> "[]"
+        "object" -> "{}"
+        else -> "\"…\""
+    }
+
+    /**
+     * 一条可直接照抄的调用骨架（`name(必填参数=占位)`）。
+     *
+     * 「先发现再调用」的最后一步是参数名：只给 required 列表，模型仍可能写错键名/类型。
+     * 给一条骨架，等于把这一步也做薄了。
+     */
+    private fun exampleOf(handler: ToolHandler): String {
+        val req = requiredArgs(handler)
+        if (req.isEmpty()) return handler.meta.name
+        val props = schemaOf(handler).optJSONObject("properties")
+        val args = req.joinToString(", ") { key ->
+            val t = props?.optJSONObject(key)?.optString("type").orEmpty()
+            key + "=" + placeholder(t)
+        }
+        return handler.meta.name + "(" + args + ")"
+    }
 
     private fun clsName(handler: ToolHandler): String = when (handler.meta.cls) {
         ToolClass.CORE -> "core"
@@ -55,7 +82,7 @@ object ToolFindTool {
             "taffy_tool_find",
             "【工具检索】按关键词 / 分类 / 正则查找工具，返回名称、分类、是否重型、必需参数、是否已广告与一句话说明。" +
                 "工具很多记不住名字、或开启 leanTools / 收窄后部分工具不在 tools/list 里时，先用它定位再调用。" +
-                "query 为空则按分类列出（配合 category / heavy / preset / limit 收窄）；sort=recent 按本机调用热度排序。",
+                "query 为空则按分类列出（配合 category / heavy / preset / limit 收窄）；sort=recent 按本机调用热度排序；每条附带 example 调用骨架。",
             "Search the built-in tool catalog by keyword, category or /regex/ and return name, category, " +
                 "heavy flag, required args, advertised flag and a one-line description. Use it when a tool name " +
                 "is unknown or hidden by lean mode / advertise narrowing. Empty query lists by category; " +
@@ -186,9 +213,8 @@ object ToolFindTool {
                     .put("advertised", advertisedOf(h))
                     .put("required", JSONArray(requiredArgs(h)))
                     .put("summary", brief(m.zh.ifBlank { m.en }))
-                if (includeSchema) {
-                    item.put("inputSchema", runCatching { m.schemaBuilder(SchemaBuilder) }.getOrNull() ?: JSONObject())
-                }
+                item.put("example", exampleOf(h))
+                if (includeSchema) item.put("inputSchema", schemaOf(h))
                 if (includeUsage) {
                     val u = usageOf(h)
                     item.put("calls", u?.calls ?: 0L)

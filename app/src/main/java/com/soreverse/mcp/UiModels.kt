@@ -9,7 +9,6 @@ import kotlinx.coroutines.Job
 import org.json.JSONObject
 
 internal enum class MainTab { Home, Chat, Tools, Tasks, Editor, Settings }
-internal enum class SetupTarget { Directory, ApkMcp, KeepAlive }
 internal enum class SettingsDest {
     Root, ServiceConfig, Appearance, KeepAlive, Limits, Export, Audit, Blutter, Tunnel, ApkBridge, AiDeep, Updates, Probe, ToolStats, TunnelStats, Credits, Disclaimer, About, BackupRestore,
     ApkSign, TempWorkspace, Workspace, Permissions, LogcatViewer, Edbg, Rizin, Capture,

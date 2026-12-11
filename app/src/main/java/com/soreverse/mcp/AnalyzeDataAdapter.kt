@@ -9,26 +9,6 @@ import com.soreverse.mcp.core.ok
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal fun loadWorkspaces(context: Context): List<WorkspaceUi> {
-    val payload = EngineProvider.get(context).listWorkspaces()
-    val items = payload.optJSONArray("items") ?: return emptyList()
-    val localReports = DeepReportStore.ids(context)
-    return (0 until items.length()).mapNotNull { index ->
-        val item = items.optJSONObject(index) ?: return@mapNotNull null
-        val workspaceId = item.optString("workspaceId")
-        WorkspaceUi(
-            id = workspaceId,
-            name = item.optString("soFileName", "lib.so"),
-            path = item.optString("path"),
-            abi = item.optString("abi", ""),
-            architecture = item.optString("architecture", "unknown"),
-            bits = item.optInt("bits", 0),
-            temporary = item.optBoolean("temporary", true),
-            hasLocalAiReport = workspaceId in localReports,
-        )
-    }
-}
-
 internal fun deepReportSnapshot(path: String, model: String, messages: List<DeepChatMessage>): JSONObject =
     JSONObject()
         .put("path", path)
@@ -68,36 +48,6 @@ internal fun deepReportSnapshot(path: String, model: String, messages: List<Deep
             },
         )
 
-
-internal fun loadSoSources(context: Context, limit: Int, zh: Boolean = false): Pair<List<SoSourceUi>, String> {
-    val payload = runCatching { EngineProvider.get(context).listAvailableSos(limit = limit.coerceIn(20, 500)) }.getOrElse {
-        AppLog.e("SO browser scan failed: ${it.message}")
-        return emptyList<SoSourceUi>() to if (zh) "扫描失败：${it.message ?: it.javaClass.simpleName}" else "Scan failed: ${it.message ?: it.javaClass.simpleName}"
-    }
-    if (!payload.optBoolean("ok", true)) {
-        return emptyList<SoSourceUi>() to payload.optJSONObject("error")?.optString("message", if (zh) "扫描失败" else "Scan failed").orEmpty()
-    }
-    val items = payload.optJSONArray("items") ?: return emptyList<SoSourceUi>() to if (zh) "未找到 SO 文件" else "No SO files found"
-    val sources = (0 until items.length()).mapNotNull { index ->
-        val item = items.optJSONObject(index) ?: return@mapNotNull null
-        SoSourceUi(
-            name = item.optString("name", item.optString("path").substringAfterLast('/')),
-            path = item.optString("path"),
-            source = item.optString("source", "filesystem"),
-            abi = item.optString("abi", ""),
-            architecture = item.optString("architecture", "unknown"),
-            bits = item.optInt("bits", 0),
-            size = item.optLong("size", 0L),
-            stripped = item.optBoolean("stripped", false),
-        )
-    }
-    val page = payload.optJSONObject("pagination")
-    val more = if (page?.optBoolean("hasMore") == true) " + more" else ""
-    if (sources.isEmpty()) {
-        return sources to if (zh) "未找到 SO 文件" else "No SO files found"
-    }
-    return sources to "${sources.size}$more"
-}
 
 internal fun openSoForUi(context: Context, path: String, zh: Boolean = false): Pair<SoDetailUi?, String> {
     val engine = EngineProvider.get(context)

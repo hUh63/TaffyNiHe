@@ -71,6 +71,8 @@ internal fun SettingsServiceConfigPage(
     var advCats by remember { mutableStateOf(settings.toolAdvertiseCategories) }
     // 名字白名单（非空时优先于分类）：只在「核心 14 个」这类精确档位里用
     var advNames by remember { mutableStateOf(settings.toolAdvertiseNames) }
+    // 白名单编辑草稿：改完点「应用」才生效，避免边输边改设置（每敲一个字符都会让客户端重拉 tools/list）
+    var namesDraft by remember { mutableStateOf(settings.toolAdvertiseNames) }
     val selectedCats = remember(advCats) {
         com.soreverse.mcp.mcp.ToolAdvertise.catSet(advCats)
     }
@@ -371,6 +373,7 @@ internal fun SettingsServiceConfigPage(
                         val names = com.soreverse.mcp.mcp.ToolAdvertisePresets.toNames(p.key)
                         advCats = cats
                         advNames = names
+                        namesDraft = names
                         settings.toolAdvertiseCategories = cats
                         settings.toolAdvertiseNames = names
                     }
@@ -396,9 +399,43 @@ internal fun SettingsServiceConfigPage(
                         // 白名单优先级更高：不撤掉的话「手动改分类」看起来完全没反应
                         if (advNames.isNotBlank()) {
                             advNames = ""
+                            namesDraft = ""
                             settings.toolAdvertiseNames = ""
                         }
                     }
+                }
+            }
+            GroupDivider()
+            Text(
+                if (t.zh) "名字白名单（可选，逗号分隔，优先于分类）" else "Name whitelist (optional, comma separated, beats categories)",
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                style = MaterialTheme.typography.labelMedium,
+            )
+            OutlinedTextField(
+                value = namesDraft,
+                onValueChange = { namesDraft = it },
+                singleLine = true,
+                placeholder = { Text("taffy_so_open,taffy_read_disasm", fontSize = AppText.label) },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+            )
+            Row(
+                Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                ToolChip(if (t.zh) "应用白名单" else "Apply") {
+                    val v = namesDraft.trim()
+                    advNames = v
+                    settings.toolAdvertiseNames = v
+                    // 白名单优先于分类：同时清掉分类，避免「看着选了分类其实没生效」
+                    if (v.isNotBlank()) {
+                        advCats = ""
+                        settings.toolAdvertiseCategories = ""
+                    }
+                }
+                ToolChip(if (t.zh) "清空" else "Clear") {
+                    namesDraft = ""
+                    advNames = ""
+                    settings.toolAdvertiseNames = ""
                 }
             }
             Text(

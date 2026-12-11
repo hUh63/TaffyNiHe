@@ -39,20 +39,6 @@ internal data class CfgBlock(val addr: Long, val size: Long, val ninstr: Int, va
     val hasFail: Boolean get() = fail != Long.MAX_VALUE && fail != -1L
 }
 
-/** One function's CFG plus the derived obfuscation metrics. */
-internal data class ObfuscVerdict(
-    val function: String,
-    val addr: Long,
-    val blockCount: Int,
-    val edgeCount: Int,
-    val dispatcherBlocks: Int,
-    val flatteningFactor: Double,
-    val bogusEdgeRatio: Double,
-    val verdict: String,
-    val confidence: String,
-    val notes: List<String>
-)
-
 /**
  * Control-flow-obfuscation detection driven by the actual basic-block graph.
  *

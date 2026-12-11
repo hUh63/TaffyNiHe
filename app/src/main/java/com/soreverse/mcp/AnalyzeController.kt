@@ -19,37 +19,6 @@ import com.soreverse.mcp.core.safeLaunch
 
 
 
-/**
- * 对已打开的工作区进行程序基础分析（不会关闭工作区）。
- */
-internal fun launchWorkspaceAnalysis(
-    context: Context,
-    workspaceId: String,
-    name: String,
-    state: AnalyzeUiState,
-    scope: CoroutineScope,
-    zh: Boolean,
-): Job? {
-    if (state.analyzingSoPath != null || state.deepAnalyzingPath != null) return null
-    state.analyzingSoPath = workspaceId
-    state.message = if (zh) "正在分析 $name…" else "Analyzing $name…"
-    return scope.safeLaunch {
-        try {
-            val detail = withContext(Dispatchers.IO) { analyzeWorkspaceForUi(context.applicationContext, workspaceId, zh) }
-            state.message = detail.second
-            val opened = detail.first
-            if (opened != null) {
-                state.perSoDetail = state.perSoDetail + (opened.path to opened)
-                state.expandedSoPath = opened.path
-            } else {
-                state.expandedSoPath = null
-            }
-        } finally {
-            state.analyzingSoPath = null
-        }
-    }
-}
-
 internal fun launchDeepAnalysis(
     context: Context,
     path: String,

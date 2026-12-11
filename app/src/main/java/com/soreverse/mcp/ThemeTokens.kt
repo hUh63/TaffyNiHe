@@ -493,10 +493,6 @@ internal fun appDarkColors(accent: Color, pureBlack: Boolean, highContrast: Bool
  */
 internal fun statusSuccess(dark: Boolean = false): Color =
     if (dark) Color(0xFF4ED17E) else inkOf(Color(0xFF1E9E5A))
-
-internal fun statusError(dark: Boolean = false): Color =
-    if (dark) Color(0xFFFF8C85) else inkOf(Color(0xFFD93A34))
-
 internal fun statusWarning(dark: Boolean = false): Color =
     if (dark) Color(0xFFF0B267) else inkOf(Color(0xFFC97A16))
 

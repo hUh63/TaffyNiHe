@@ -39,9 +39,8 @@ object ToolAdvertisePresets {
         "taffy_so_decompile",
         "taffy_search_bytes",
         "taffy_edit_hex",
-        "taffy_file_read",
-        "taffy_file_list",
-        "taffy_file_write",
+        // 文件读写/列目录已合并成 taffy_file 网关（action=read/list/write），没有独立的 *_file_read
+        "taffy_file",
     )
 
     /** 「最小 6 个」：客户端只肯给 5~10 个工具时，保留打开/读/关这条最短链路。 */
@@ -51,7 +50,7 @@ object ToolAdvertisePresets {
         "taffy_so_close",
         "taffy_read_disasm",
         "taffy_read_hexdump",
-        "taffy_file_read",
+        "taffy_file",
     )
 
     // 顺序即 UI chip 顺序：先粗后细（全部 → 两档分类 → 两档名单）

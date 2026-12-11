@@ -524,7 +524,7 @@ class McpHttpServer(private val context: Context, private val port: Int, private
         val savedPath = runCatching { spillToolResult(text) }.getOrNull()
         val note = "Response of " + text.length + " chars exceeded the " + cap +
             "-char transport cap; the full payload was written to disk. " +
-            (if (savedPath != null) "Read it with taffy_file_read(path=\"" + savedPath + "\")."
+            (if (savedPath != null) "Read it with taffy_file(action=\"read\", path=\"" + savedPath + "\")."
              else "Spill failed; narrow the query with limit/offset/filter.")
 
         val obj = runCatching { JSONObject(text) }.getOrNull() ?: return text.take(cap)
@@ -848,7 +848,7 @@ $historyRows
         .put("so_analysis", "For SO/native library reverse engineering, use built-in tools: taffy_so_open -> analyze_* / edit_* -> taffy_build_so. Do NOT use bridged APK tools for SO tasks.")
         .put("apk_tasks", "Bridged APK tools (mt_apk_* or np_*) are only for APK-level operations such as APK opening, signing, smali, and AXML editing.")
         .put("deep_analysis", "For an AI-driven deep analysis of a SO: call taffy_analyze_guide (path or workspaceId) to receive a forensics guide tailored to the target, then follow its steps by calling taffy_analyze_functions/taffy_analyze_cfg/taffy_analyze_xrefs/taffy_search_strings/taffy_read_disasm/taffy_analyze_crypto/taffy_emulate_call as instructed and synthesize the report yourself. Set includeEvidence=true on taffy_analyze_guide to also get a full local evidence snapshot (ELF sections, functions, strings, crypto) without extra tool calls. taffy_analyze_guide itself performs NO AI inference — you are the reasoner.")
-        .put("file_tools", "taffy_file_list/taffy_file_read/taffy_file_write/taffy_file_search/taffy_file_replace/taffy_file_diff/taffy_file_rename/taffy_file_copy/taffy_file_delete/taffy_file_batch_rename are general file & text utilities for reading/writing/editing/comparing/batch-renaming files on the device; useful to view or prepare analysis artifacts.")
+        .put("file_tools", "taffy_file is the general file & text gateway (action=list|read|write|search|replace|diff|dir_diff|rename|copy|delete|batch_rename) for reading/writing/editing/comparing/batch-renaming files on the device; useful to view or prepare analysis artifacts.")
         .put("archive_tools", "taffy_archive_list/taffy_archive_extract/taffy_archive_create/taffy_archive_add/taffy_archive_delete/taffy_archive_rename operate on ZIP/TAR/TAR.GZ archives: list, extract, create, or modify ZIP entries.")
         .put("arsc", "taffy_arsc_analyze parses Android binary resource tables (.arsc / resources.arsc, or extract from an APK) to enumerate packages/types/entries.")
         .put("workflow", "taffy_so_open (action=list) -> taffy_session_open -> analyze_*/edit_* -> taffy_build_so. Use bridged APK tools only for the outer APK layer.")
@@ -1117,7 +1117,7 @@ $historyRows
             // 大工具输出「落盘 + 预览 + 路径」（借鉴太墟的做法）：
             // 旧实现直接返回 RESULT_TRUNCATED 错误，调用方除了前 cap 个字符什么都拿不到；
             // 现在把完整结果写到 filesDir/tool-results/ 并回传 savedTo，
-            // 客户端可用 taffy_file_read(path=...) 按需读取全文。
+            // 客户端可用 taffy_file(action=read, path=...) 按需读取全文。
             val savedPath = runCatching { spillToolResult(payloadText) }.getOrNull()
             JSONObject()
                 .put("ok", true)
@@ -1128,7 +1128,7 @@ $historyRows
                 .put("savedTo", savedPath ?: JSONObject.NULL)
                 .put(
                     "readHint",
-                    if (savedPath != null) "完整结果已落盘：用 taffy_file_read 传入 path=" + savedPath + " 读取；也可缩小查询范围（limit/offset/filter）"
+                    if (savedPath != null) "完整结果已落盘：用 taffy_file（action=read）传入 path=" + savedPath + " 读取；也可缩小查询范围（limit/offset/filter）"
                     else "落盘失败，仅返回预览",
                 )
                 .put("preview", payloadText.substring(0, cap))

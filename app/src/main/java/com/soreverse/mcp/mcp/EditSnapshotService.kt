@@ -281,7 +281,7 @@ object EditSnapshotService {
     /** 便捷：一个工具统一的 snapshot 工具入口 handler（list/diff/rollback/clear）。 */
     fun handler(): ToolHandler = object : ToolHandler {
         override val meta = ToolMeta("taffy_edit_snapshot",
-            "【编辑快照】(通用) 为任意文件的编辑提供「改动前自动备份 + 对比 + 回滚」闭环, 对标 MT 的 diff/还原。action=snapshot 主动登记一个文件为快照(改它前调用, 返回快照 ID); action=list 列出某工具登记的快照; action=diff 对比某快照原始文件与当前文件的差异(字节级: 大小/SHA/差异量); action=rollback 用快照还原原始文件; action=clear 清空某工具全部快照。任何工具(taffy_smali_edit/taffy_apk_rebuild/taffy_file_write 等)在改文件前都可自动登记, 因此对 DEX/SO/APK/普通文件等任意格式生效。",
+            "【编辑快照】(通用) 为任意文件的编辑提供「改动前自动备份 + 对比 + 回滚」闭环, 对标 MT 的 diff/还原。action=snapshot 主动登记一个文件为快照(改它前调用, 返回快照 ID); action=list 列出某工具登记的快照; action=diff 对比某快照原始文件与当前文件的差异(字节级: 大小/SHA/差异量); action=rollback 用快照还原原始文件; action=clear 清空某工具全部快照。任何工具(taffy_smali_edit/taffy_apk_rebuild/taffy_file(action=write) 等)在改文件前都可自动登记, 因此对 DEX/SO/APK/普通文件等任意格式生效。",
             "Generic edit snapshot service for any file format: auto-backup / manual snapshot before edit, then diff / rollback. action=snapshot registers a file (call before editing it, returns snapshotId); list snapshots for a tool; diff compares snapshot original vs current (bytes: size/SHA/delta); rollback restores original; clear wipes a tool's snapshots. Any tool may register before editing, so DEX/SO/APK/text all get backup/diff/undo.",
             "file", ToolClass.META, heavy = false,
         ) {

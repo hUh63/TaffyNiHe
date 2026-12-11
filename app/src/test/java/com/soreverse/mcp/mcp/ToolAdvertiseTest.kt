@@ -104,7 +104,7 @@ class ToolAdvertiseTest {
         // 闭环必须齐：打开/关闭、读指令、读 hex、伪 C、交叉引用、改字节、读文件
         listOf(
             "taffy_so_open", "taffy_so_close", "taffy_read_disasm", "taffy_read_hexdump",
-            "taffy_so_decompile", "taffy_analyze_xrefs", "taffy_edit_hex", "taffy_file_read",
+            "taffy_so_decompile", "taffy_analyze_xrefs", "taffy_edit_hex", "taffy_file",
         ).forEach { assertTrue("core 缺 $it", it in core.names) }
         // 档位反查必须能认出自己（UI 的「当前档位」高亮依赖它）
         assertEquals("core", ToolAdvertisePresets.match(ToolAdvertisePresets.toCategories("core"), ToolAdvertisePresets.toNames("core")))

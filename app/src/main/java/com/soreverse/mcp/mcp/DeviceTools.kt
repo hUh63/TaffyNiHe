@@ -372,7 +372,7 @@ object DeviceTools {
         override val meta = ToolMeta("taffy_clipboard",
             "读取或写入设备系统剪贴板。operation=read（默认）读取; operation=write 写入（需 text）",
             "Read or write the system clipboard. operation=read (default) or write (requires text)",
-            "device", ToolClass.EXTRA,
+            "device", ToolClass.EXTRA, generic = true,
         ) {
             objectSchema(props {
                 "operation".oneOf("操作类型", "read", "write")
@@ -407,7 +407,7 @@ object DeviceTools {
         override val meta = ToolMeta("taffy_send_notification",
             "在设备上发送一条系统通知。content 必填; priority 可选 low/normal/high/max",
             "Send a system notification on the device. content is required; priority: low/normal/high/max",
-            "device", ToolClass.EXTRA,
+            "device", ToolClass.EXTRA, generic = true,
         ) {
             objectSchema(props {
                 "content" str "通知内容（必填）"
@@ -463,7 +463,7 @@ object DeviceTools {
         override val meta = ToolMeta("taffy_check_permission",
             "检查应用是否已获得指定权限（传入权限名，如 READ_SMS）",
             "Check if the app has a given permission (e.g. READ_SMS)",
-            "device", ToolClass.EXTRA,
+            "device", ToolClass.EXTRA, generic = true,
         ) {
             objectSchema(props {
                 "permission" str "权限名（可带 android.permission. 前缀）"
@@ -483,7 +483,7 @@ object DeviceTools {
         override val meta = ToolMeta("taffy_permission_state",
             "汇总检查关键权限的授予状态（所有文件访问、悬浮窗、通知等）",
             "Summarize key permission states (all files access, overlay, notification, etc.)",
-            "device", ToolClass.EXTRA,
+            "device", ToolClass.EXTRA, generic = true,
         ) { SchemaBuilder.emptyObject() }
 
         override fun handle(ctx: ToolContext, args: JSONObject): JSONObject = ok(JSONObject().apply {
@@ -777,7 +777,8 @@ object DeviceTools {
         override val meta = ToolMeta("taffy_decrypt_xor",
             "XOR 异或解密/加密。data 为待处理字符串; key 为密钥; encoding 可选 hex/base64/utf8",
             "XOR encrypt/decrypt. data is the input; key is the key; encoding: hex/base64/utf8",
-            "device", ToolClass.EXTRA, generic = true,
+            // 逆向常用的字符串解密工具：归到 analyze（re 档位包含它），lean 也不该把它藏起来
+            "analyze", ToolClass.EXTRA,
         ) {
             objectSchema(props {
                 "data" str "待处理的字符串"

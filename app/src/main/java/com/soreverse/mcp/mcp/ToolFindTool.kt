@@ -241,6 +241,11 @@ object ToolFindTool {
                 out.put("warning", "unknown preset: $presetKey")
                 out.put("presets", JSONArray(ToolAdvertisePresets.all.map { it.key }))
             }
+            if (matched.isEmpty() && q.isNotBlank()) {
+                // 零命中常常是名字打错，而不是「没有这个能力」
+                val guess = ToolNameSuggestion.suggest(q)
+                if (guess.isNotEmpty()) out.put("didYouMean", JSONArray(guess))
+            }
             val unknown = ToolAdvertise.unknownNames(advNameSet)
             if (unknown.isNotEmpty()) out.put("unknownAdvertiseNames", JSONArray(unknown))
             if (matched.size > items.length()) {

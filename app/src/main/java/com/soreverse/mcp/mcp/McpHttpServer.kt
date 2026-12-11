@@ -1076,7 +1076,8 @@ $historyRows
         } else if (apkBridge.isBridgedTool(name)) {
             apkBridge.callTool(name, args)
         } else {
-            JSONObject().put("ok", false).put("error", JSONObject().put("code", "TOOL_NOT_FOUND").put("message", name))
+            // 打错名字是最常见的失败：给候选名 + 检索入口，一次失败即可自愈
+            ToolNameSuggestion.notFound(name)
         }
         val elapsedMicros = (System.nanoTime() - started) / 1000
         val isOk = payload.optBoolean("ok", true) && !payload.has("error")

@@ -147,7 +147,12 @@ object ScriptTool {
     private fun invokeTool(ctx: ToolContext, name: String, argJson: String): String {
         if (name == "taffy_script") return failureJson("FORBIDDEN", "不允许在脚本内递归调用 taffy_script")
         val handler = ToolCatalog.byName[name]
-            ?: return failureJson("UNKNOWN_TOOL", "未注册的工具: $name")
+            ?: return failureJson(
+                "UNKNOWN_TOOL",
+                "未注册的工具: $name" +
+                    ToolNameSuggestion.suggest(name).takeIf { it.isNotEmpty() }
+                        ?.let { "（是不是：" + it.joinToString(", ") + "）" }.orEmpty(),
+            )
         val argObj = try {
             if (argJson.isBlank()) JSONObject() else JSONObject(argJson)
         } catch (t: Throwable) {

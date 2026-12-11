@@ -75,7 +75,9 @@ internal fun SettingsServiceConfigPage(
     val advertisedCount = remember(selectedCats, leanNow, settings.disabledTools) {
         val off = settings.disabledTools.split(',').map(String::trim).filter(String::isNotBlank).toSet()
         com.soreverse.mcp.mcp.ToolCatalog.ALL.count { h ->
-            (selectedCats.isEmpty() || h.meta.category in selectedCats) &&
+            // 与服务端 tools() 同口径：META（工具检索等）永远广告
+            (selectedCats.isEmpty() || h.meta.category in selectedCats ||
+                h.meta.cls == com.soreverse.mcp.mcp.ToolClass.META) &&
                 !(leanNow && h.meta.generic) &&
                 h.meta.name !in off
         }

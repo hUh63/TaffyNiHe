@@ -23,15 +23,22 @@ object ToolAdvertisePresets {
         Preset("all", "全部", "All", emptyList()),
         Preset(
             "re", "逆向精简", "RE lean",
-            listOf("workspace", "analyze", "read", "edit", "search", "decompile", "soanalyze", "lowlevel"),
+            listOf(
+                "workspace", "analyze", "read", "edit", "search",
+                "decompile", "lowlevel", "build", "emulate", "dynamic", "diff",
+            ),
         ),
         Preset(
             "so", "仅 SO", "SO only",
-            listOf("workspace", "analyze", "read", "edit", "decompile", "soanalyze", "lowlevel"),
+            listOf(
+                "workspace", "analyze", "read", "edit",
+                "decompile", "lowlevel", "emulate", "dynamic", "diff",
+            ),
         ),
         Preset(
             "apk", "仅 APK", "APK only",
-            listOf("apk", "build", "file", "archive", "edit"),
+            // decompile 是 jadx（APK/DEX 侧）；build 覆盖 smali 汇编/签名/重打包
+            listOf("apk", "build", "file", "archive", "edit", "decompile"),
         ),
         Preset("min", "最小", "Minimal", listOf("workspace", "analyze", "read")),
     )

@@ -837,7 +837,9 @@ private fun RecentStrip(
     var menuFor by remember { mutableStateOf<String?>(null) }
     // 只铺最近 6 条：任务多起来后把全部卡片都组合进横向 Row，首屏会变成很长的滚动条，
     // 而「全部任务」就在右上角，剩下的记录去任务页看更合适。
-    val shown = tasks.take(6)
+    // 按 updatedAt 排序后再截断：标记完成/重新打开都会刷新 updatedAt，
+    // 但 tasks 列表本身不重排，直接 take(6) 会出现「最近」里排的不是最近的
+    val shown = tasks.sortedByDescending { it.updatedAt }.take(6)
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),

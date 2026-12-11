@@ -60,6 +60,7 @@ object ToolFindTool {
                 "includeCategories" bool "true 时附带分类清单与各分类工具数（默认 false）"
                 "schema" bool "true 时每条附带完整 inputSchema（渐进披露：先 find 拿 schema 再调用；此时 limit 上限 10）"
                 "preset" str "只列某档位的分类：all / re / so / apk / min；传 list 返回档位清单"
+                "advertisedOnly" bool "true 时只返回当前会被客户端看到的工具（调试广告范围）"
             })
         }
 
@@ -67,6 +68,7 @@ object ToolFindTool {
             val q = args.str("query").trim()
             val cat = args.str("category").trim()
             val includeSchema = args.bool("schema", false)
+            val advertisedOnly = args.bool("advertisedOnly", false)
             val presetKey = args.str("preset").trim()
             val preset = if (presetKey.isBlank()) null else ToolAdvertisePresets.byKey(presetKey)
             if (presetKey.equals("list", true)) {
@@ -93,12 +95,28 @@ object ToolFindTool {
 
             val all = ToolCatalog.ALL
             val presetSet = preset?.categories?.toSet() ?: emptySet()
+            // 「是否出现在 tools/list」：lean / 分类收窄 / 禁用三者共同决定。
+            // 提在这里算一次，既能参与过滤（advertisedOnly），也能标注在每条结果上。
+            val settings = ctx.settings
+            val lean = settings.leanTools
+            val advCats = settings.toolAdvertiseCategories
+            val advCatSet = if (advCats.isBlank()) emptySet()
+            else advCats.split(',').map(String::trim).filter(String::isNotBlank).toSet()
+            val disabledSet = settings.disabledTools.split(',').map(String::trim)
+                .filter(String::isNotBlank).toSet()
+            fun advertisedOf(h: ToolHandler): Boolean {
+                val m = h.meta
+                return m.name !in disabledSet &&
+                    !(lean && m.generic) &&
+                    (advCatSet.isEmpty() || m.category in advCatSet || m.cls == ToolClass.META)
+            }
             val matched = all.filter { h ->
                 val m = h.meta
                 if (cat.isNotBlank() && !m.category.equals(cat, ignoreCase = true)) return@filter false
                 // 档位过滤：META（工具检索等）永远保留，与服务端广告规则一致
                 if (presetSet.isNotEmpty() && m.category !in presetSet && m.cls != ToolClass.META) return@filter false
                 if (heavyFilter != null && m.heavy != heavyFilter) return@filter false
+                if (advertisedOnly && !advertisedOf(h)) return@filter false
                 if (q.isBlank()) return@filter true
                 val hay = "${m.name} ${m.zh} ${m.en} ${m.category}"
                 if (regex != null) regex.containsMatchIn(hay) else hay.contains(q, ignoreCase = true)
@@ -119,21 +137,10 @@ object ToolFindTool {
                 ),
             )
 
-            // 「是否出现在 tools/list」：lean / 分类收窄 / 禁用三者共同决定。
-            // 标出来，用户才明白「为什么客户端看不到它但这里能搜到」。
-            val settings = ctx.settings
-            val lean = settings.leanTools
-            val advCats = settings.toolAdvertiseCategories
-            val advCatSet = if (advCats.isBlank()) emptySet()
-            else advCats.split(',').map(String::trim).filter(String::isNotBlank).toSet()
-            val disabledSet = settings.disabledTools.split(',').map(String::trim)
-                .filter(String::isNotBlank).toSet()
             val items = JSONArray()
             matched.take(limit).forEach { h ->
                 val m = h.meta
-                val advertised = m.name !in disabledSet &&
-                    !(lean && m.generic) &&
-                    (advCatSet.isEmpty() || m.category in advCatSet || m.cls == ToolClass.META)
+                val advertised = advertisedOf(h)
                 val item = JSONObject()
                     .put("name", m.name)
                     .put("category", m.category)
@@ -152,6 +159,8 @@ object ToolFindTool {
                 .put("query", q)
                 .put("totalCatalogCount", all.size)
                 .put("leanTools", lean)
+                // 当前真正会出现在 tools/list 的数量（与 advertised 标注同口径）
+                .put("advertisedCount", all.count { advertisedOf(it) })
                 .apply { if (preset != null) put("preset", preset.key) }
                 .apply { if (advCatSet.isNotEmpty()) put("advertiseCategories", JSONArray(advCatSet.toList())) }
                 .put("matched", matched.size)

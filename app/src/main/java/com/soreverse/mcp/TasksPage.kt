@@ -88,8 +88,10 @@ internal fun TasksPage(
         val name = taskDisplayName(task)
         return name.contains(query, true) || task.mainName.contains(query, true)
     }
-    val active = state.tasks.filter { it.status == "active" && matches(it) }
-    val done = state.tasks.filter { it.status != "active" && matches(it) }
+    // 分组内按更新时间降序：状态切换会刷新 updatedAt，但列表本身不重排，
+    // 不排序时刚处理过的任务会留在原来的位置，看起来像「没生效」
+    val active = state.tasks.filter { it.status == "active" && matches(it) }.sortedByDescending { it.updatedAt }
+    val done = state.tasks.filter { it.status != "active" && matches(it) }.sortedByDescending { it.updatedAt }
     var pendingClear by remember { mutableStateOf<TaskRecord?>(null) }
     var confirmClearFinished by remember { mutableStateOf(false) }
     // 多选删除：历史里往往有一批不再需要的记录，「清理历史」只能清已完成的，

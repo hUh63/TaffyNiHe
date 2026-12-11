@@ -551,10 +551,10 @@ private fun ToolDetailDialog(
     handler: ToolHandler,
     zh: Boolean,
     disabled: Boolean,
-    onToggleDisabled: () -> Unit,
-    onDismiss: () -> Unit,
     /** 当前收窄设置下这个工具是否在客户端列表里（false 时说明「可按名调用但看不到」）。 */
     advertised: Boolean = true,
+    onToggleDisabled: () -> Unit,
+    onDismiss: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current

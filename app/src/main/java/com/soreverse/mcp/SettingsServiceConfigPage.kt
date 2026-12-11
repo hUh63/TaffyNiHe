@@ -69,22 +69,35 @@ internal fun SettingsServiceConfigPage(
     // 工具广告范围（只影响 tools/list，不影响可调用性）
     var leanNow by remember { mutableStateOf(settings.leanTools) }
     var advCats by remember { mutableStateOf(settings.toolAdvertiseCategories) }
+    // 名字白名单（非空时优先于分类）：只在「核心 14 个」这类精确档位里用
+    var advNames by remember { mutableStateOf(settings.toolAdvertiseNames) }
     val selectedCats = remember(advCats) {
-        advCats.split(',').map(String::trim).filter(String::isNotBlank).toSet()
+        com.soreverse.mcp.mcp.ToolAdvertise.catSet(advCats)
     }
-    val advertisedCount = remember(selectedCats, leanNow, settings.disabledTools) {
-        val off = settings.disabledTools.split(',').map(String::trim).filter(String::isNotBlank).toSet()
-        com.soreverse.mcp.mcp.ToolCatalog.ALL.count { h ->
-            // 与服务端 tools() 同口径：META（工具检索等）永远广告
-            (selectedCats.isEmpty() || h.meta.category in selectedCats ||
-                h.meta.cls == com.soreverse.mcp.mcp.ToolClass.META) &&
-                !(leanNow && h.meta.generic) &&
-                h.meta.name !in off
-        }
+    val selectedNames = remember(advNames) {
+        com.soreverse.mcp.mcp.ToolAdvertise.nameSet(advNames)
+    }
+    val offSet = remember(settings.disabledTools) {
+        com.soreverse.mcp.mcp.ToolAdvertise.disabledSet(settings.disabledTools)
+    }
+    // 与服务端 tools() 同一份判定（ToolAdvertise）：界面上的数字就是客户端实际收到的条数
+    val advertisedCount = remember(selectedCats, selectedNames, leanNow, offSet) {
+        com.soreverse.mcp.mcp.ToolAdvertise.count(selectedCats, selectedNames, leanNow, offSet)
     }
     val catalogCount = remember { com.soreverse.mcp.mcp.ToolCatalog.ALL.size }
-    // 当前分类串对应哪个快捷档位（null = 自定义）
-    val activePreset = remember(advCats) { com.soreverse.mcp.mcp.ToolAdvertisePresets.match(advCats) }
+    // 当前设置对应哪个快捷档位（null = 自定义）
+    val activePreset = remember(advCats, advNames) {
+        com.soreverse.mcp.mcp.ToolAdvertisePresets.match(advCats, advNames)
+    }
+    // 每档此刻实际条数：切换前就能看到代价
+    val presetCounts = remember(leanNow, offSet) {
+        com.soreverse.mcp.mcp.ToolAdvertisePresets.all.associate {
+            it.key to com.soreverse.mcp.mcp.ToolAdvertise.countOfPreset(it, leanNow, offSet)
+        }
+    }
+    val unknownNames = remember(selectedNames) {
+        com.soreverse.mcp.mcp.ToolAdvertise.unknownNames(selectedNames)
+    }
     val pickTree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) {
             runCatching {
@@ -351,12 +364,15 @@ internal fun SettingsServiceConfigPage(
             ) {
                 com.soreverse.mcp.mcp.ToolAdvertisePresets.all.forEach { p ->
                     ToolChip(
-                        label = if (t.zh) p.zh else p.en,
+                        label = (if (t.zh) p.zh else p.en) + " · " + (presetCounts[p.key] ?: 0),
                         selected = activePreset == p.key,
                     ) {
                         val cats = com.soreverse.mcp.mcp.ToolAdvertisePresets.toCategories(p.key)
+                        val names = com.soreverse.mcp.mcp.ToolAdvertisePresets.toNames(p.key)
                         advCats = cats
+                        advNames = names
                         settings.toolAdvertiseCategories = cats
+                        settings.toolAdvertiseNames = names
                     }
                 }
             }
@@ -377,6 +393,11 @@ internal fun SettingsServiceConfigPage(
                         if (on) next.remove(cat) else next.add(cat)
                         advCats = next.joinToString(",")
                         settings.toolAdvertiseCategories = advCats
+                        // 白名单优先级更高：不撤掉的话「手动改分类」看起来完全没反应
+                        if (advNames.isNotBlank()) {
+                            advNames = ""
+                            settings.toolAdvertiseNames = ""
+                        }
                     }
                 }
             }
@@ -387,6 +408,22 @@ internal fun SettingsServiceConfigPage(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Text(
+                if (t.zh) "收窄只影响 tools/list：被隐藏的工具仍可按名字调用，taffy_tool_find 也仍能检索到。"
+                else "Narrowing only affects tools/list: hidden tools stay callable by name and findable via taffy_tool_find.",
+                modifier = Modifier.padding(horizontal = 14.dp).padding(bottom = 8.dp),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (unknownNames.isNotEmpty()) {
+                Text(
+                    (if (t.zh) "白名单里有目录中不存在的工具：" else "Advertise whitelist has unknown tools: ") +
+                        unknownNames.joinToString(", "),
+                    modifier = Modifier.padding(horizontal = 14.dp).padding(bottom = 8.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
 
             }

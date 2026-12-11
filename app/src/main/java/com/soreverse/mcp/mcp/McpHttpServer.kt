@@ -795,8 +795,16 @@ $historyRows
                         }
                         // 分类收窄同样要说清楚：否则客户端会以为那些工具不存在
                         val cats = settingsRef.toolAdvertiseCategories
-                        if (cats.isNotBlank()) {
-                            val set = cats.split(',').map(String::trim).filter(String::isNotBlank).toSet()
+                        val names = settingsRef.toolAdvertiseNames
+                        val nameSet = ToolAdvertise.nameSet(names)
+                        if (nameSet.isNotEmpty()) {
+                            // 名字白名单优先于分类：这里必须报白名单口径，否则数字对不上
+                            put("advertiseNames", JSONArray(nameSet.toList()))
+                            put("hiddenByName", ToolCatalog.ALL.count {
+                                it.meta.name !in nameSet && it.meta.cls != ToolClass.META
+                            })
+                        } else if (cats.isNotBlank()) {
+                            val set = ToolAdvertise.catSet(cats)
                             put("advertiseCategories", JSONArray(set.toList()))
                             put("hiddenByCategory", ToolCatalog.ALL.count {
                                 it.meta.category !in set && it.meta.cls != ToolClass.META
@@ -1305,10 +1313,11 @@ $historyRows
     /** tools/list 是否真的在广告完整内置目录（既无 lean 过滤也无策略禁用）。 */
     private fun advertisesFullCatalog(): Boolean {
         val settings = settingsRef
-        // 三个收窄开关任一开启，广告的就不是「全量目录」，不能对外声称 full catalog
+        // 四个收窄开关任一开启，广告的就不是「全量目录」，不能对外声称 full catalog
         return !settings.leanTools &&
             settings.disabledTools.isBlank() &&
-            settings.toolAdvertiseCategories.isBlank()
+            settings.toolAdvertiseCategories.isBlank() &&
+            settings.toolAdvertiseNames.isBlank()
     }
 
     private fun authError(): JSONObject =
@@ -1336,27 +1345,23 @@ $historyRows
         val mergedHash = apkBridge.mergedTools().map { it.name }.hashCode()
         val advCats = settings.toolAdvertiseCategories
         // 禁用的工具有变化时缓存必须失效，否则客户端继续看到旧列表
-        val key = "$includeCategory|$lean|${settings.apkMcpMergeTools}|${settings.apkMcpAutoProbe}|$mergedHash|${settings.disabledTools}|$advCats"
+        val advNames = settings.toolAdvertiseNames
+        val key = "$includeCategory|$lean|${settings.apkMcpMergeTools}|${settings.apkMcpAutoProbe}|$mergedHash|${settings.disabledTools}|$advCats|$advNames"
         toolsCacheValue?.takeIf { toolsCacheKey == key }?.let { return it }
         val out = JSONArray()
         // 禁用集合只算一次：原来每个工具都 split 一遍 disabledTools（143 次字符串切分/分配），
         // 缓存未命中的首个 tools/list 请求会把这段白开销乘上工具总数。
         val disabled = parseDisabledTools(settings)
-        val advCatSet = advCats.split(',').map(String::trim).filter(String::isNotBlank).toSet()
+        val advCatSet = ToolAdvertise.catSet(advCats)
+        val advNameSet = ToolAdvertise.nameSet(settings.toolAdvertiseNames)
         ToolCatalog.ALL.forEach { handler ->
-            // 分类收窄：只影响「广告」，调用与检索不受影响。
-            // META 类永远保留 —— 否则收窄到「apk」时连 taffy_tool_find 都被隐藏，
-            // 被隐藏的工具就再也没有发现入口了（等于负提升）。
-            if (advCatSet.isNotEmpty() && handler.meta.category !in advCatSet && handler.meta.cls != ToolClass.META) return@forEach
-            // leanTools=true hides generic (non-RE) utilities from tools/list to cut
-            // token noise; they stay callable by name and return when leanTools=false.
-            if (lean && handler.meta.generic) return@forEach
-            // 设置里禁用的工具不出现在 tools/list
-            if (handler.meta.name in disabled) return@forEach
+            // 收窄/lean/禁用只有一个判定处（ToolAdvertise）：设置页的「客户端可见 N」、
+            // 工具检索的 advertised 标注、统一模式的清单都调它，避免四处规则漂移。
+            if (!ToolAdvertise.isAdvertised(handler, advCatSet, advNameSet, lean, disabled)) return@forEach
             out.put(ToolCatalog.toolDescriptor(handler, includeCategory, leanDesc = lean))
         }
-        // 收窄到「不含 apk」的分类时，桥接的 APK 工具也不该继续出现在列表里
-        val bridgeAllowed = advCatSet.isEmpty() || "apk" in advCatSet || "apk-bridge" in advCatSet
+        // 收窄到「不含 apk」的分类、或精确点名白名单时，桥接的 APK 工具不该继续出现
+        val bridgeAllowed = ToolAdvertise.bridgeAllowed(advCatSet, advNameSet)
         if (settings.apkMcpMergeTools && bridgeAllowed) {
             val merged = apkBridge.mergedTools()
             // If no cached tools, try probing
@@ -1695,22 +1700,23 @@ $historyRows
         val disabled = parseDisabledTools(settings)
         val mergedNames = apkBridge.mergedTools().map { it.name }
         val advCats = settings.toolAdvertiseCategories
-        val advCatSet = if (advCats.isBlank()) emptySet()
-        else advCats.split(',').map(String::trim).filter(String::isNotBlank).toSet()
+        val advNames = settings.toolAdvertiseNames
+        val advCatSet = ToolAdvertise.catSet(advCats)
+        val advNameSet = ToolAdvertise.nameSet(advNames)
         // 统一模式的描述里内嵌整份工具清单，字符串很大：配置不变时没必要每个请求都重建
-        val key = "${settings.disabledTools}|$advCats|${settings.leanTools}|${mergedNames.hashCode()}"
+        val key = "${settings.disabledTools}|$advCats|$advNames|${settings.leanTools}|${mergedNames.hashCode()}"
         unifiedCacheValue?.takeIf { unifiedCacheKey == key }?.let { return it }
         val allNames = mutableListOf<String>()
         // 描述里的清单与 tools/list 用同一套收窄规则（禁用/lean/分类），否则
         // 客户端会照着清单去调、然后被拒，或者被一份超长清单白白吃掉上下文。
         ToolCatalog.ALL.forEach { h ->
-            val m = h.meta
-            if (m.name in disabled) return@forEach
-            if (settings.leanTools && m.generic) return@forEach
-            if (advCatSet.isNotEmpty() && m.category !in advCatSet && m.cls != ToolClass.META) return@forEach
-            allNames.add(m.name)
+            if (!ToolAdvertise.isAdvertised(h, advCatSet, advNameSet, settings.leanTools, disabled)) return@forEach
+            allNames.add(h.meta.name)
         }
-        allNames.addAll(mergedNames.filterNot { it in disabled })
+        // 与 tools() 同一条桥接门控：收窄/白名单模式下清单里不该出现调不通的桥接工具
+        if (ToolAdvertise.bridgeAllowed(advCatSet, advNameSet)) {
+            allNames.addAll(mergedNames.filterNot { it in disabled })
+        }
         val desc = "统一工具模式：所有工具均通过本工具调用（客户端仅需注册一个工具）。" +
             "tool 参数填目标工具名（内置 taffy_* 或桥接 MCP{n}_* 前缀工具），arguments 填目标工具的参数对象。可用工具清单：\n" +
             allNames.joinToString("\n")

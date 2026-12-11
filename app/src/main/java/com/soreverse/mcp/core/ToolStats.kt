@@ -68,6 +68,23 @@ object ToolStats {
     private val recentCalls = ArrayDeque<RecentCall>()
     private const val RECENT_MAX = 40
 
+    /**
+     * 单工具用量快照。给 `taffy_tool_find` 的「最近/常用」排序用：
+     * 收窄到十几个工具后，模型与人都可以用「我平时常用哪些」而不是背名字。
+     */
+    data class Usage(val calls: Long, val failed: Long, val avgMicros: Long, val lastAt: Long)
+
+    private fun usageOf(s: Stat): Usage = synchronized(s) {
+        Usage(s.calls, s.failed, if (s.calls > 0) s.totalMicros / s.calls else 0, s.lastAt)
+    }
+
+    /** 全部工具用量（只读快照）。条目数=有调用记录的工具数，不是目录总数。 */
+    fun usageSnapshot(): Map<String, Usage> {
+        val out = HashMap<String, Usage>(stats.size * 2)
+        stats.forEach { (k, s) -> out[k] = usageOf(s) }
+        return out
+    }
+
     /** 最近调用（旧 → 新），最多 [RECENT_MAX] 条，仅进程内。 */
     fun recent(): List<RecentCall> = synchronized(this) { recentCalls.toList() }
 

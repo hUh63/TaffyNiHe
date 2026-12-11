@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.soreverse.mcp.mcp.ToolAdvertise
 import com.soreverse.mcp.mcp.ToolCatalog
 import com.soreverse.mcp.mcp.ToolClass
 import com.soreverse.mcp.mcp.ToolHandler
@@ -657,6 +658,41 @@ private fun ToolDetailDialog(
     )
 }
 
+/**
+ * 工具清单页顶部的「广告范围」快捷行。
+ *
+ * 为什么放在列表页而不是只放设置页：用户是在这里发现「客户端只看到 14 个工具」的，
+ * 让他跳两层面包屑去改设置，回到清单又要重新找。就地切换，切换前 chip 上写着每档
+ * 实际条数，代价一目了然。切档只写分类/白名单两个设置项，与设置页完全同源。
+ */
+@Composable
+private fun ToolScopeRow(
+    zh: Boolean,
+    activeKey: String?,
+    counts: Map<String, Int>,
+    onPick: (com.soreverse.mcp.mcp.ToolAdvertisePresets.Preset) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyRow(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        items(com.soreverse.mcp.mcp.ToolAdvertisePresets.all, key = { it.key }) { p ->
+            FilterChip(
+                selected = activeKey == p.key,
+                onClick = { onPick(p) },
+                label = {
+                    Text(
+                        (if (zh) p.zh else p.en) + " · " + (counts[p.key] ?: 0),
+                        fontSize = AppText.label,
+                    )
+                },
+            )
+        }
+    }
+}
+
 // ============================================================
 // MCP 工具列表页
 // ============================================================
@@ -709,18 +745,30 @@ internal fun McpToolListView(zh: Boolean, category: String?, onClose: () -> Unit
 
     // 客户端实际能看到的数量（lean / 分类收窄 / 禁用三者共同决定）：
     // App 里的清单始终是全量目录，不写清楚会让人以为「客户端少了一批工具」。
-    val advertisedNow = remember(disabledSet, settings.leanTools, settings.toolAdvertiseCategories) {
-        val cats = settings.toolAdvertiseCategories
-        val catSet = if (cats.isBlank()) emptySet()
-        else cats.split(',').map(String::trim).filter(String::isNotBlank).toSet()
-        ToolCatalog.ALL.count { h ->
-            h.meta.name !in disabledSet &&
-                !(settings.leanTools && h.meta.generic) &&
-                // 与服务端一致：META（工具检索等）永远广告，否则收窄后就没有发现入口
-                (catSet.isEmpty() || h.meta.category in catSet || h.meta.cls == ToolClass.META)
+    val advertisedNow = remember(disabledSet, settings.leanTools, settings.toolAdvertiseCategories, settings.toolAdvertiseNames) {
+        // 与服务端 tools() 同一份判定（ToolAdvertise）：含名字白名单，META 永远广告
+        ToolAdvertise.count(
+            ToolAdvertise.catSet(settings.toolAdvertiseCategories),
+            ToolAdvertise.nameSet(settings.toolAdvertiseNames),
+            settings.leanTools,
+            disabledSet,
+        )
+    }
+    val narrowed = settings.leanTools || settings.toolAdvertiseCategories.isNotBlank() ||
+        settings.toolAdvertiseNames.isNotBlank() || disabledSet.isNotEmpty()
+    // 广告范围的页内快捷切换：改完 settings 不会触发重组，用一个版本号把派生值带出来
+    var scopeRev by remember { mutableStateOf(0) }
+    val activePresetKey = remember(scopeRev, settings.toolAdvertiseCategories, settings.toolAdvertiseNames) {
+        com.soreverse.mcp.mcp.ToolAdvertisePresets.match(
+            settings.toolAdvertiseCategories,
+            settings.toolAdvertiseNames,
+        )
+    }
+    val scopeCounts = remember(scopeRev, settings.leanTools, disabledSet) {
+        com.soreverse.mcp.mcp.ToolAdvertisePresets.all.associate {
+            it.key to com.soreverse.mcp.mcp.ToolAdvertise.countOfPreset(it, settings.leanTools, disabledSet)
         }
     }
-    val narrowed = settings.leanTools || settings.toolAdvertiseCategories.isNotBlank() || disabledSet.isNotEmpty()
 
     val title = if (picked == null) {
         if (zh) "MCP 工具列表" else "MCP Tools"
@@ -753,6 +801,20 @@ internal fun McpToolListView(zh: Boolean, category: String?, onClose: () -> Unit
             onSelect = { picked = it },
             modifier = Modifier.padding(horizontal = metrics.pagePad),
         )
+        // 广告范围（只影响客户端能看到哪些工具，不影响调用）：就地可切，省一次跳设置页
+        if (picked == null) {
+            ToolScopeRow(
+                zh = zh,
+                activeKey = activePresetKey,
+                counts = scopeCounts,
+                onPick = { p ->
+                    settings.toolAdvertiseCategories = p.categories.joinToString(",")
+                    settings.toolAdvertiseNames = p.names.joinToString(",")
+                    scopeRev++
+                },
+                modifier = Modifier.padding(horizontal = metrics.pagePad, vertical = 2.dp),
+            )
+        }
         if (disabledSet.isNotEmpty()) {
             Row(
                 Modifier.padding(horizontal = metrics.pagePad, vertical = 2.dp),

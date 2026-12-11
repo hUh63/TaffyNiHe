@@ -3,12 +3,14 @@ package com.soreverse.mcp.mcp
 /**
  * 工具广告范围的快捷档位。
  *
- * 为什么要有它：`toolAdvertiseCategories` 是逗号分隔的分类串，手动勾七八个分类很容易漏，
- * 而「我只要 SO 相关工具」是最常见的诉求。档位只是**把分类串一次写进去**，不会额外存状态，
- * 所以不存在「档位与实际分类不一致」的问题（UI 用 [match] 反查当前值属于哪一档）。
+ * 两种粒度，对应两种真实诉求：
+ *  - **分类档位**（re / so / apk / min）：一行分类，随工具目录增删自动跟随，不需要维护名单；
+ *  - **名字档位**（core）：精确点名十几个工具，用于客户端有「工具数硬上限」的场景
+ *    （某些客户端只接受 10~20 个工具，分类粒度最细也只能切到 40+）。
  *
- * 语义与分类收窄完全一致：只影响 tools/list 广告，不影响调用与 `taffy_tool_find` 检索；
- * META 类（工具检索等）永远保留。
+ * 档位只是**把设置一次写进去**，不额外存状态，所以不存在「档位与实际不一致」
+ * （UI 用 [match] 反查当前值属于哪一档）。语义与手动收窄完全一致：
+ * 只影响 tools/list 广告，不影响调用与 `taffy_tool_find` 检索；META 类永远保留。
  */
 object ToolAdvertisePresets {
 
@@ -17,22 +19,49 @@ object ToolAdvertisePresets {
         val zh: String,
         val en: String,
         val categories: List<String>,
+        /** 非空表示按名字白名单收窄（优先级高于 [categories]）。 */
+        val names: List<String> = emptyList(),
+    )
+
+    /**
+     * 「核心 14 个」：从打开文件到读指令/读 hex/伪C/交叉引用/改字节的完整闭环，
+     * 外加工具检索本身。故意不含批量/打包/设备类，保证多数客户端一次塞得下。
+     */
+    private val CORE_NAMES = listOf(
+        "taffy_tool_find",
+        "taffy_so_open",
+        "taffy_so_close",
+        "taffy_analyze_elf",
+        "taffy_read_disasm",
+        "taffy_read_hexdump",
+        "taffy_analyze_cfg",
+        "taffy_analyze_xrefs",
+        "taffy_so_decompile",
+        "taffy_search_bytes",
+        "taffy_edit_hex",
+        "taffy_file_read",
+        "taffy_file_list",
+        "taffy_file_write",
     )
 
     val all: List<Preset> = listOf(
         Preset("all", "全部", "All", emptyList()),
+        Preset("core", "核心 14 个", "Core 14", emptyList(), CORE_NAMES),
         Preset(
-            "re", "逆向精简", "RE lean",
+            "re", "逆向通用", "RE general",
+            // file / session / runtime / dotnet 都是逆向日常会用到的一环：
+            // 少了 file 连 spilled 结果都读不回来，少了 dotnet 则 .NET 目标完全不可见。
             listOf(
-                "workspace", "analyze", "read", "edit", "search",
-                "decompile", "lowlevel", "build", "emulate", "dynamic", "diff",
+                "workspace", "analyze", "read", "edit", "search", "decompile",
+                "lowlevel", "build", "emulate", "dynamic", "diff",
+                "file", "dotnet", "session", "runtime",
             ),
         ),
         Preset(
             "so", "仅 SO", "SO only",
             listOf(
-                "workspace", "analyze", "read", "edit",
-                "decompile", "lowlevel", "emulate", "dynamic", "diff",
+                "workspace", "analyze", "read", "edit", "search",
+                "decompile", "lowlevel", "emulate", "dynamic", "diff", "file",
             ),
         ),
         Preset(
@@ -45,11 +74,17 @@ object ToolAdvertisePresets {
 
     fun byKey(key: String): Preset? = all.firstOrNull { it.key == key }
 
-    /** 分类串 → 档位 key；不是任何档位时返回 null（表示「自定义」）。 */
-    fun match(categories: String): String? {
-        val set = categories.split(',').map(String::trim).filter(String::isNotBlank).toSet()
-        return all.firstOrNull { it.categories.toSet() == set }?.key
+    /** 名字白名单档位（写设置时把分类清空）。 */
+    fun requiresNames(preset: Preset): Boolean = preset.names.isNotEmpty()
+
+    /** 当前设置 → 档位 key；不是任何档位时返回 null（表示「自定义」）。 */
+    fun match(categories: String, names: String = ""): String? {
+        val nameSet = names.split(',').map(String::trim).filter(String::isNotBlank).toSet()
+        val catSet = categories.split(',').map(String::trim).filter(String::isNotBlank).toSet()
+        return all.firstOrNull { p -> p.names.toSet() == nameSet && p.categories.toSet() == catSet }?.key
     }
 
     fun toCategories(key: String): String = byKey(key)?.categories?.joinToString(",") ?: ""
+
+    fun toNames(key: String): String = byKey(key)?.names?.joinToString(",") ?: ""
 }

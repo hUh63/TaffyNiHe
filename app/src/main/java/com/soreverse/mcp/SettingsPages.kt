@@ -68,7 +68,7 @@ internal fun settingsIndex(zh: Boolean): List<SettingsEntry> {
         SettingsEntry(dest, title, subtitle, keywords, group)
     return listOf(
         // 服务与连接
-        e(SettingsDest.ServiceConfig, if (zh) "MCP 服务配置" else "MCP service", if (zh) "端口、绑定地址、访问令牌、工具开关" else "Port, bind host, token, tool toggle", "mcp port host token 端口 绑定 令牌 服务 lean 广告 advertise 隐藏 收窄 工具数量 工具范围", if (zh) "服务与连接" else "Service"),
+        e(SettingsDest.ServiceConfig, if (zh) "MCP 服务配置" else "MCP service", if (zh) "端口、绑定地址、访问令牌、工具开关" else "Port, bind host, token, tool toggle", "mcp port host token 端口 绑定 令牌 服务 lean 广告 advertise 隐藏 收窄 工具数量 工具范围 白名单 names 核心 core 14 档位 preset", if (zh) "服务与连接" else "Service"),
         e(SettingsDest.ApkBridge, if (zh) "MCP 桥接" else "MCP bridge", if (zh) "把工作区与分析能力暴露给外部客户端" else "Expose workspace and analysis to clients", "bridge 桥接 客户端 apk mcp", if (zh) "服务与连接" else "Service"),
         e(SettingsDest.Tunnel, if (zh) "内网穿透隧道" else "Tunnel", if (zh) "Cloudflare / bore 公网访问" else "Cloudflare / bore public access", "tunnel bore cloudflare 隧道 公网 穿透", if (zh) "服务与连接" else "Service"),
         e(SettingsDest.TunnelStats, if (zh) "隧道稳定性" else "Tunnel stability", if (zh) "工具调用统计与隧道运行统计" else "Tool call and tunnel statistics", "tunnel stats 隧道 稳定性 统计 调用", if (zh) "服务与连接" else "Service"),

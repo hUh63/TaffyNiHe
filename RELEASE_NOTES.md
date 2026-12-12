@@ -1,3 +1,31 @@
+## 塔菲逆核 v1.8.25 —— 调用骨架进界面、白名单压过 lean、dotnet 分派内联
+
+### 调用骨架：从「看参数表」到「复制就能调」
+
+- 新增 `ToolExample`：schema 缓存 + 必填项按类型渲染成 `name(必填=占位)`，
+  `taffy_tool_find` 的 `example` 与 App 内工具详情**共用同一份实现**（不再两处各写一遍）。
+- 工具详情弹窗新增「调用骨架」卡片 + 一键复制：复制后直接粘给模型或终端即可，
+  比对着参数表手抄快得多。
+
+### 白名单真正压过 lean
+
+- 修正优先级：`toolAdvertiseNames` 里**精确点名**的工具不再被 lean 折叠。
+  之前点名 `taffy_text_convert` 这类 `generic` 工具，仍会被 lean 藏起来，看起来像「白名单没生效」。
+- 顺序现在是：禁用 > META 恒保留 > 名字白名单 > lean > 分类收窄。
+
+### 精简：dotnet 分派去掉一层
+
+- `taffy_dotnet` 网关原先绕 9 个「只为分派存在」的薄 handler（各带一份重复 schema），
+  现在直接调引擎：**−155 行**，行为与参数映射逐项对齐（token 解析、edit_il / edit_string 的必填会话）。
+
+### 测试
+
+- 新增 `ToolExampleTest`（3 条）：按类型渲染占位、无必填只给名字、schema 缓存；
+- `ToolAdvertiseTest` 增加「白名单压过 lean」用例。
+
+> 期间踩到并修掉一个测试自身的坑：`ToolExample` 按工具名缓存 schema，
+> 用例若共用同一个假工具名会互相污染 —— 现在每个用例用不同名字。
+
 ## 塔菲逆核 v1.8.24 —— 工具名打错能自愈、lean 语义修正
 
 ### MCP：一次失败就能自愈

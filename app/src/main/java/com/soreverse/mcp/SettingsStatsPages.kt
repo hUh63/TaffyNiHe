@@ -84,6 +84,15 @@ private fun MetricProgressRow(label: String, value: String, progress: Float, col
 }
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+/** 单个工具的聚合行：比 Triple 多留了耗时，页面才能回答「哪个工具慢」。 */
+private data class ToolStatRow(
+    val name: String,
+    val calls: Long,
+    val failed: Long,
+    val avgMs: Long,
+    val maxMs: Long,
+)
+
 @Composable
 internal fun ToolStatsSection(t: UiText, settings: SettingsStore) {
     var refreshKey by remember { mutableStateOf(0) }
@@ -133,19 +142,61 @@ internal fun ToolStatsSection(t: UiText, settings: SettingsStore) {
     val entries = remember(snapshot) {
         (0 until (toolsArr?.length() ?: 0)).mapNotNull { i ->
             val obj = toolsArr?.optJSONObject(i) ?: return@mapNotNull null
-            Triple(obj.optString("tool"), obj.optLong("calls"), obj.optLong("failed"))
-        }.sortedByDescending { it.second }
+            ToolStatRow(
+                name = obj.optString("tool"),
+                calls = obj.optLong("calls"),
+                failed = obj.optLong("failed"),
+                avgMs = obj.optDouble("avgMs", 0.0).toLong(),
+                maxMs = obj.optDouble("maxMs", 0.0).toLong(),
+            )
+        }.sortedByDescending { it.calls }
     }
     if (entries.isEmpty()) {
         Text(if (t.zh) "暂无工具调用记录。" else "No tool calls recorded yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f))
     } else {
-        val maxCalls = entries.maxOf { it.second }.coerceAtLeast(1)
-        entries.take(14).forEach { (name, calls, failed) ->
+        // 「哪个工具慢」是统计页存在的第一理由，但聚合数据里只有调用数被展示过。
+        // 现在可以在三种口径间切换：调用数 / 平均耗时 / 失败数。
+        var sortBy by remember { mutableStateOf(0) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(
+                if (t.zh) "按调用" else "By calls",
+                if (t.zh) "按耗时" else "By latency",
+                if (t.zh) "按失败" else "By failures",
+            ).forEachIndexed { idx, label ->
+                FilterChip(
+                    selected = sortBy == idx,
+                    onClick = { sortBy = idx },
+                    label = { Text(label, fontSize = AppText.label) },
+                )
+            }
+        }
+        val ordered = remember(entries, sortBy) {
+            when (sortBy) {
+                1 -> entries.sortedByDescending { it.avgMs }
+                2 -> entries.sortedByDescending { it.failed }
+                else -> entries.sortedByDescending { it.calls }
+            }
+        }
+        val metric: (ToolStatRow) -> Long = when (sortBy) {
+            1 -> { r -> r.avgMs }
+            2 -> { r -> r.failed }
+            else -> { r -> r.calls }
+        }
+        val maxMetric = ordered.maxOf { metric(it) }.coerceAtLeast(1L)
+        ordered.take(14).forEach { r ->
             MetricProgressRow(
-                label = name,
-                value = if (failed > 0) "$calls / $failed" else calls.toString(),
-                progress = calls.toFloat() / maxCalls,
-                color = if (failed > 0 && failed >= calls) AppleColors.systemRed else MaterialTheme.colorScheme.primary,
+                label = r.name,
+                value = buildString {
+                    append(r.calls).append(if (t.zh) " 次" else "x")
+                    if (r.failed > 0) append(" / ").append(r.failed)
+                    if (r.avgMs > 0) append(" · ").append(r.avgMs).append("ms")
+                },
+                progress = metric(r).toFloat() / maxMetric.toFloat(),
+                color = when {
+                    sortBy == 2 && r.failed > 0 -> AppleColors.systemRed
+                    sortBy == 1 && r.maxMs >= 1000 -> AppleColors.systemOrange
+                    else -> MaterialTheme.colorScheme.primary
+                },
                 monospace = true,
             )
         }

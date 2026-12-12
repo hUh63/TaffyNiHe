@@ -43,7 +43,10 @@ object ToolStats {
     fun setPersistEnabled(v: Boolean) { persistEnabled = v }
     fun attachContext(context: Context) {
         ctx = context.applicationContext
-        if (persistEnabled) loadFromDisk()
+        if (!persistEnabled) return
+        // 磁盘统计只是「历史」：启动主线程上不该做 JSON 解析（Application.onCreate 里调用）。
+        // 放后台线程读，读完之后聚合与最近调用自然可见；这段期间的调用照常进内存表。
+        Thread({ loadFromDisk() }, "toolstats-load").apply { isDaemon = true }.start()
     }
 
     fun reset() {
@@ -160,31 +163,35 @@ object ToolStats {
                 s.maxMicros = (t.optDouble("maxMs") * 1000.0).toLong()
                 s.lastError = t.optString("lastError", "")
                 s.lastAt = t.optLong("lastAt")
-                stats[name] = s
+                // 后台加载可能与启动期间的调用并发：已有内存记录更可信，不覆盖
+                stats.putIfAbsent(name, s)
             }
             startedAt = obj.optLong("startedAt", System.currentTimeMillis())
             // 恢复最近调用（上次会话的最后 20 条）：重启后仍能解释「昨天为什么失败」
             val rec = obj.optJSONArray("recent")
             if (rec != null) {
+                val loaded = ArrayDeque<RecentCall>()
+                for (i in 0 until rec.length()) {
+                    val c = rec.optJSONObject(i) ?: continue
+                    val nm = c.optString("name")
+                    if (nm.isBlank()) continue
+                    loaded.addLast(
+                        RecentCall(
+                            at = c.optLong("at"),
+                            name = nm,
+                            ok = c.optBoolean("ok"),
+                            micros = c.optLong("micros"),
+                            argKeys = "",
+                            args = c.optString("args"),
+                            error = c.optString("error"),
+                        ),
+                    )
+                }
+                // 合并而不是覆盖：后台加载期间本进程可能已经记了新调用，那些更新，排在后面
                 synchronized(this) {
+                    val live = recentCalls.toList()
                     recentCalls.clear()
-                    for (i in 0 until rec.length()) {
-                        val c = rec.optJSONObject(i) ?: continue
-                        val nm = c.optString("name")
-                        if (nm.isBlank()) continue
-                        recentCalls.addLast(
-                            RecentCall(
-                                at = c.optLong("at"),
-                                name = nm,
-                                ok = c.optBoolean("ok"),
-                                micros = c.optLong("micros"),
-                                argKeys = "",
-                                args = c.optString("args"),
-                                error = c.optString("error"),
-                            ),
-                        )
-                    }
-                    while (recentCalls.size > RECENT_MAX) recentCalls.removeFirst()
+                    (loaded + live).takeLast(RECENT_MAX).forEach { recentCalls.addLast(it) }
                 }
             }
         }.onFailure { AppLog.w("toolstats load failed: ${it.message}") }

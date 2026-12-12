@@ -1,3 +1,42 @@
+## 塔菲逆核 v1.8.27 —— 隐藏虚拟屏：在后台跑 App，用截图当遥控器
+
+### 能力
+
+- **整合 vdisplay-android 方案**（MIT）：以 root 或已授权 Shizuku 的 shell 身份创建
+  `VIRTUAL_DISPLAY_FLAG_PUBLIC` 隐藏显示器，把任意应用 `am start --display` 投上去运行，
+  全程不占用用户正在使用的主屏。尺寸与 DPI 按主屏真实 metrics 自适配，**不写死**。
+- **一体化控制面**（`assets/vdisplay/taffy-vd.sh`，本仓库原创）：启停、投放、
+  点击 / 滑动 / 按键 / 文本注入、截图、停放（park，搬回主屏不抢前台）、
+  接管（takeover，搬回并置前）、诊断。所有输出统一为 `KEY=VALUE`，
+  不再让 App 去解析 `dumpsys` 自由文本。
+- **新 MCP 工具 `taffy_vdisplay`**（17 个 action）：status / start / stop / **open** /
+  launch / tap / swipe / key / text / shot / park / takeover / where / apps / info / diag / log / deploy。
+  `action=open` 一次完成「启屏 → 投放 → 等首帧 → 截图」，AI 端少两次往返；
+  `pkg` 作为可选尾参时输入注入会**自动跟随**该应用当前所在的显示器。
+- **新页面**（设置 → 逆向分析 → 虚拟屏）：状态卡、启停、应用选择器（可搜索）、
+  **截图当遥控器**（点 = tap、拖 = swipe，坐标按图缩放换算）、返回 / Home / 文本、
+  自动刷新开关、停放 / 接管、宿主日志；无 root/Shizuku 时一键跳权限页。
+
+### 性能与卫生
+
+- 截图路径：设备侧 `screencap` → base64 **分块**回传（160KB/块，避开 binder 1MB 事务上限）
+  → App 侧拼装落盘 → 设备端立即删除。**全程不经过 /sdcard，不产生相册残留**；
+  本地目录按工作区归位（`taffy-out/vdisplay`），只保留最近 40 张。
+- 宿主与脚本按资产 sha256 指纹部署；脚本被清理（exit 127）时自动重部署。
+- 状态轮询只在 App 前台进行，切后台即停；自动刷新默认关（3s 一张，与手动操作互斥）。
+- 应用清单 5 分钟进程内缓存；日志行数统计修正。
+
+### 已知限制（不隐瞒）
+
+- 锁屏 / 息屏时完全失效（Keyguard 会盖住虚拟屏）。
+- 视频、Unity/UE 游戏、DRM 内容在虚拟屏上黑屏；文本类应用正常。
+- `input text` 仅支持 ASCII（中文请用 intent 直达或 ADBKeyboard）。
+- Android 9 及以下不支持 `input -d`（点击注入会返回明确错误）。
+- 虚拟屏上的 App 与主屏是同一份数据、同一个账号 —— 不是隔离环境。
+
+`vd.jar` 为上游 MIT 组件，原样打包、未修改，版权声明见
+`app/src/main/assets/vdisplay/NOTICE.md`。
+
 ## 塔菲逆核 v1.8.26 —— 统计页能回答「哪个工具慢」、启动不再解析磁盘
 
 ### 运行统计：三种口径，不只是调用数

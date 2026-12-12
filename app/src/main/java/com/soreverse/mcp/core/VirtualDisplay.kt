@@ -253,9 +253,11 @@ internal object VirtualDisplay {
             val line = m["L$i"] ?: continue
             text.append(line).append('\n')
         }
+        val body = text.toString().trimEnd()
         val o = JSONObject()
-        o.put("lines", text.toString().trimEnd())
-        o.put("count", text.count { it == '\n' })
+        o.put("lines", body)
+        // 按行数统计（原实现数 '\n'，最后一行没有换行时会少 1）
+        o.put("count", if (body.isEmpty()) 0 else body.count { it == '\n' } + 1)
         m["ERROR"]?.let { o.put("error", it) }
         return o
     }

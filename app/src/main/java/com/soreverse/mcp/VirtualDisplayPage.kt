@@ -46,6 +46,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -104,6 +105,8 @@ internal fun VirtualDisplayPage(t: UiText) {
     var textValue by rememberSaveable { mutableStateOf("") }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     var apps by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var autoShot by rememberSaveable { mutableStateOf(false) }
+    val appFg = rememberAppForeground()
 
     val running = status?.optBoolean("running", false) == true
 
@@ -180,14 +183,25 @@ internal fun VirtualDisplayPage(t: UiText) {
         perform("tap") { VirtualDisplay.tap(ctx, vx, vy, pkg) }
     }
 
-    // 进入页面：先拿状态；若已在运行则顺手截一张（否则用户看到的是空画布）
-    LaunchedEffect(Unit) {
+    // 进入页面 / 回到前台：先拿状态；若已运行且还没有画面则顺手截一张
+    LaunchedEffect(appFg) {
+        if (!appFg) return@LaunchedEffect
         refreshStatusNow()
-        if (status?.optBoolean("running", false) == true) takeShot(auto = true)
-        // 轻量轮询：只为更新「运行状态/已运行时长/当前应用」，2.5s 一次，离开本页自动取消
+        if (status?.optBoolean("running", false) == true && bitmap == null) takeShot(auto = true)
+        // 轻量轮询：只为更新「运行状态/已运行时长/当前应用」。2.5s 一次，
+        // 切到后台就停（App 在后台时没必要每 2.5s 起一次特权 shell）。
         while (isActive) {
             delay(2500)
             runCatching { refreshStatusNow() }
+        }
+    }
+
+    // 自动刷新画面（用户显式打开才跑）：3s 一张，与手动操作互斥，避免叠加截图
+    LaunchedEffect(autoShot, running, appFg) {
+        if (!autoShot || !running || !appFg) return@LaunchedEffect
+        while (isActive) {
+            delay(3000)
+            if (busy.isEmpty()) takeShot(auto = true)
         }
     }
 
@@ -438,8 +452,27 @@ internal fun VirtualDisplayPage(t: UiText) {
             }
 
             item("screen") {
-                GlassGroup(title = if (zh) "画面（点击=点按，拖动=滑动）" else "Screen (tap / drag)") {
+                GlassGroup(title = if (zh) "画面" else "Screen") {
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (zh) "点击 = 点按 · 拖动 = 滑动" else "Tap = click · drag = swipe",
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                if (zh) "自动刷新" else "Auto",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Switch(
+                                checked = autoShot,
+                                onCheckedChange = { autoShot = it },
+                                enabled = running,
+                            )
+                        }
                         val bmp = bitmap
                         if (bmp == null) {
                             Box(

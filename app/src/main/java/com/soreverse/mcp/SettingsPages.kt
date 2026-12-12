@@ -96,6 +96,7 @@ internal fun settingsIndex(zh: Boolean): List<SettingsEntry> {
         e(SettingsDest.Linux, if (zh) "Linux 环境" else "Linux environment", if (zh) "发行版、根文件系统与启动参数" else "Distro, rootfs, boot args", "linux rootfs proot 发行版 根文件系统", if (zh) "开发环境" else "Dev"),
         e(SettingsDest.Terminal, if (zh) "终端执行" else "Terminal", if (zh) "软键、字号与配色" else "Keys, font size, colors", "terminal 终端 命令行 shell 字号", if (zh) "开发环境" else "Dev"),
         e(SettingsDest.NativeExec, if (zh) "本地可执行" else "Native executables", if (zh) "在私有目录直接运行 PIE 可执行文件" else "Run PIE binaries from app dir", "exec native pie 可执行 二进制 运行", if (zh) "开发环境" else "Dev"),
+        e(SettingsDest.VirtualDisplay, if (zh) "虚拟屏" else "Virtual display", if (zh) "隐藏显示器上跑应用：启动、点击、滑动、输入、截图、停放/接管" else "Run apps on a hidden display: launch, tap, swipe, type, screenshot, park/take over", "vdisplay virtual display 虚拟屏 后台 跑应用 隐藏 截图 点击 注入 停放 接管 multi display", if (zh) "逆向分析" else "Reverse")
         e(SettingsDest.Python, if (zh) "编辑器" else "Editor", if (zh) "多标签代码编辑、行号、搜索" else "Multi-tab editor", "editor 编辑器 代码 行号 搜索", if (zh) "开发环境" else "Dev"),
         e(SettingsDest.Git, if (zh) "Git 仓库" else "Git repository", if (zh) "克隆、提交、分支与推送" else "Clone, commit, branch, push", "git 仓库 提交 分支 推送 clone", if (zh) "开发环境" else "Dev"),
         e(SettingsDest.Extensions, if (zh) "扩展系统" else "Extensions", if (zh) "插件安装、权限与运行审计" else "Plugins, permissions, audit", "extension plugin 扩展 插件 权限 py", if (zh) "开发环境" else "Dev"),
@@ -267,8 +268,11 @@ internal fun SettingsRootPage(
                 PreferenceSurface(first = true, last = false) {
                     CategoryEntry(t, SettingsDest.Reverse, if (t.zh) "反汇编 · 调试 · 抓包 · 沙箱 · 编排 · Flutter" else "Disasm · debug · capture · sandbox · workflow · Flutter", if (t.zh) "6 项" else "6 items", onDest)
                 }
-                PreferenceSurface(first = false, last = true) {
+                PreferenceSurface(first = false, last = false) {
                     CategoryEntry(t, SettingsDest.DexScan, if (t.zh) "加壳 APP 一键脱壳：dump → 解密 → 修头 → 校验" else "Unpack packed apps: dump, decrypt, fix header, verify", null, onDest)
+                }
+                PreferenceSurface(first = false, last = true) {
+                    CategoryEntry(t, SettingsDest.VirtualDisplay, if (t.zh) "把任意应用跑在隐藏虚拟屏上，截图遥控，不占前台" else "Run apps on a hidden virtual display; tap through screenshots", null, onDest)
                 }
             }
         }

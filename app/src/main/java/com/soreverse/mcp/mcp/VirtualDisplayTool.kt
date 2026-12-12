@@ -1,0 +1,171 @@
+package com.soreverse.mcp.mcp
+
+import android.content.Intent
+import android.content.pm.PackageManager
+import com.soreverse.mcp.core.VirtualDisplay
+import com.soreverse.mcp.core.err
+import com.soreverse.mcp.core.ok
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * 塔菲逆核：隐藏虚拟屏（后台跑 App，不占用户前台）。
+ *
+ * 能力面（对应设备端控制面 taffy-vd.sh）：
+ *  - 生命周期：status / start / stop / deploy / diag / info / log
+ *  - 投放：launch <pkg> [activity]、where <pkg>
+ *  - 操作：tap / swipe / key / text（坐标空间 = 主屏分辨率，与截图一致）
+ *  - 观察：shot（截图回传为本地文件，可选内联 base64）
+ *  - 收尾：park（搬回主屏后台、不抢前台）/ takeover（搬回并置前）
+ *
+ * 前置：需要 root 或已授权的 Shizuku（shell uid）。没有特权通道时返回
+ * `no_privileged_channel`，而不是静默失败。
+ */
+object VirtualDisplayTool {
+
+    private val tool: ToolHandler = object : ToolHandler {
+        override val meta = ToolMeta(
+            "taffy_vdisplay",
+            "【虚拟屏·后台跑 App】在设备上创建一块隐藏虚拟屏（shell/root 身份，VirtualDisplay），把任意应用启动到这块屏上并注入点击/滑动/按键/文本，再把画面截图回传 —— 全程不占用用户正在用的主屏。action=status 查状态；start/stop 启停；launch 投放应用（可指定 Activity，不指定则用 launcher）；tap/swipe/key/text 注入操作（坐标空间与截图一致，等于主屏分辨率）；shot 截图并回传本地文件（inline=true 时同时给 base64）；park 把任务搬回主屏后台、takeover 搬回并置前；where 查某包当前在哪块屏；apps 列出可启动应用；diag/info/log 自检与诊断。需要 root 或已授权的 Shizuku。",
+            "Hidden virtual display: create a shell/root-owned VirtualDisplay, launch any app onto it, inject taps/swipes/keys/text and capture screenshots without touching the user's foreground screen. action=status reports state; start/stop manage the display; launch puts an app (optional explicit activity, else its launcher) on it; tap/swipe/key/text inject input (same coordinate space as screenshots = main display size); shot captures and returns a local file (inline=true also returns base64); park moves the task back to the main display in the background, takeover moves it back and brings it to front; where tells which display a package is on; apps lists launchable apps; diag/info/log are diagnostics. Requires root or granted Shizuku.",
+            "runtime",
+            ToolClass.EXTRA,
+            heavy = false,
+        ) {
+            objectSchema(props {
+                "action".oneOf(
+                    "status (默认) | start | stop | launch | tap | swipe | key | text | shot | park | takeover | where | apps | info | diag | log | deploy",
+                    "status", "start", "stop", "launch", "tap", "swipe", "key", "text",
+                    "shot", "park", "takeover", "where", "apps", "info", "diag", "log", "deploy",
+                )
+                "pkg" str "包名（launch/where/tap/swipe/key/text/shot 的可选目标；给出时会自动跟随该应用当前所在的显示器）"
+                "activity" str "launch: Activity 类名（不含包名）；留空则解析 launcher"
+                "x" int "tap: 横坐标"
+                "y" int "tap: 纵坐标"
+                "x1" int "swipe: 起点横坐标"
+                "y1" int "swipe: 起点纵坐标"
+                "x2" int "swipe: 终点横坐标"
+                "y2" int "swipe: 终点纵坐标"
+                "durationMs" int "swipe: 滑动时长（默认 300）"
+                "keyCode" int "key: Android keycode（如 4=BACK、3=HOME）"
+                "text" str "text: 要输入的文本（input text 仅支持 ASCII）"
+                "lines" int "log: 尾部行数（默认 30）"
+                "inline" bool "shot: 同时返回 base64（服务端仍以文件为主）"
+                "query" str "apps: 按包名/应用名过滤"
+                "limit" int "apps: 返回条数（默认 60）"
+            })
+        }
+
+        override fun handle(ctx: ToolContext, args: JSONObject): JSONObject {
+            val action = args.optString("action", "status").ifBlank { "status" }
+            val pkg = args.optString("pkg", "")
+            return when (action) {
+                "status" -> ok(VirtualDisplay.status(ctx.context))
+                "start" -> {
+                    if (!VirtualDisplay.available()) return noChannel()
+                    val depl = VirtualDisplay.deploy(ctx.context)
+                    if (depl["OK"] != "true") {
+                        return err("DEPLOY_FAILED", "宿主部署失败：${depl["ERROR"] ?: depl["CHECK"] ?: depl}", "deploy", depl)
+                    }
+                    ok(VirtualDisplay.start(ctx.context))
+                }
+                "stop" -> ok(VirtualDisplay.stop(ctx.context))
+                "deploy" -> ok(jsonOf(VirtualDisplay.deploy(ctx.context, force = true)))
+                "diag" -> ok(VirtualDisplay.diag(ctx.context))
+                "info" -> ok(VirtualDisplay.info(ctx.context))
+                "log" -> ok(VirtualDisplay.log(ctx.context, args.optInt("lines", 30)))
+                "launch" -> {
+                    if (pkg.isBlank()) return err("ARGUMENT_REQUIRED", "launch 需要 pkg", "pkg", pkg)
+                    ok(VirtualDisplay.launch(ctx.context, pkg, args.optString("activity", "")))
+                }
+                "where" -> ok(VirtualDisplay.where(ctx.context, pkg))
+                "tap" -> ok(VirtualDisplay.tap(ctx.context, args.optInt("x", -1), args.optInt("y", -1), pkg))
+                "swipe" -> ok(
+                    VirtualDisplay.swipe(
+                        ctx.context,
+                        args.optInt("x1", -1), args.optInt("y1", -1),
+                        args.optInt("x2", -1), args.optInt("y2", -1),
+                        args.optInt("durationMs", 300), pkg,
+                    )
+                )
+                "key" -> ok(VirtualDisplay.key(ctx.context, args.optInt("keyCode", -1), pkg))
+                "text" -> {
+                    val t = args.optString("text", "")
+                    if (t.isEmpty()) return err("ARGUMENT_REQUIRED", "text 需要非空 text", "text", t)
+                    ok(VirtualDisplay.text(ctx.context, t, pkg))
+                }
+                "shot" -> shot(ctx, args, pkg)
+                "park" -> ok(VirtualDisplay.park(ctx.context))
+                "takeover" -> ok(VirtualDisplay.takeover(ctx.context))
+                "apps" -> ok(listApps(ctx, args.optString("query", ""), args.optInt("limit", 60)))
+                else -> err("UNKNOWN_ACTION", "未知 action: $action", "action", action)
+            }
+        }
+
+        private fun shot(ctx: ToolContext, args: JSONObject, pkg: String): JSONObject {
+            val shot = VirtualDisplay.shot(ctx.context, pkg)
+                ?: return err(
+                    "SHOT_FAILED",
+                    "截图失败：显示器未运行、或该应用位于无法截取的显示器（锁屏/息屏时也会失败）",
+                    "pkg", pkg,
+                )
+            val o = shot.toJson()
+            if (args.optBoolean("inline", false)) {
+                // 内联只给「够小」的图，避免把 MCP 响应撑爆（服务端自带上限）
+                runCatching {
+                    val bytes = shot.file.readBytes()
+                    if (bytes.size <= 512 * 1024) {
+                        o.put("base64", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
+                    } else {
+                        o.put("inlineSkipped", "file > 512KB")
+                    }
+                }
+            }
+            return ok(o)
+        }
+
+        private fun listApps(ctx: ToolContext, query: String, limit: Int): JSONObject {
+            val pm = ctx.context.packageManager
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val resolved = runCatching {
+                pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+            }.getOrDefault(emptyList())
+            val q = query.trim().lowercase()
+            val rows = JSONArray()
+            var n = 0
+            val cap = limit.coerceIn(1, 300)
+            for (ri in resolved) {
+                val ai = ri.activityInfo ?: continue
+                val p = ai.packageName ?: continue
+                if (p == ctx.context.packageName) continue
+                val label = runCatching { ai.loadLabel(pm)?.toString() ?: p }.getOrDefault(p)
+                if (q.isNotEmpty() && !label.lowercase().contains(q) && !p.lowercase().contains(q)) continue
+                val row = JSONObject()
+                row.put("package", p)
+                row.put("label", label)
+                row.put("activity", ai.name ?: "")
+                rows.put(row)
+                n++
+                if (n >= cap) break
+            }
+            val o = JSONObject()
+            o.put("count", n)
+            o.put("apps", rows)
+            return o
+        }
+
+        private fun noChannel(): JSONObject = err(
+            "NO_PRIVILEGED_CHANNEL",
+            "虚拟屏需要 root 或已授权的 Shizuku（shell uid 才能创建承载其他应用的 VirtualDisplay）",
+            "channel", VirtualDisplay.channelName(),
+        )
+
+        private fun jsonOf(m: Map<String, String>): JSONObject {
+            val o = JSONObject()
+            for ((k, v) in m) o.put(k.lowercase(), v)
+            return o
+        }
+    }
+
+    val ALL = listOf(tool)
+}

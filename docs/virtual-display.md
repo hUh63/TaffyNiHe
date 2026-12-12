@@ -1,0 +1,82 @@
+# 虚拟屏（隐藏 display）：在后台跑 App
+
+塔菲逆核整合了 [MerlinShieh/vdisplay-android](https://github.com/MerlinShieh/vdisplay-android)
+的「非 root 虚拟屏后台执行」方案，并补上了 App 内控制台与 MCP 工具。
+
+## 它是什么
+
+一块**隐藏的显示器**（`VIRTUAL_DISPLAY_FLAG_PUBLIC`），尺寸与 DPI 按主屏真实
+metrics 自适配。把任意应用 `am start --display <id>` 投上去之后：
+
+- 应用在跑、在联网、在弹通知，但**不占用户正在用的主屏**；
+- 通过 `input -d <id>` 可以往它注入点击/滑动/按键/文本；
+- 通过 `screencap -d <id>` 可以截它的画面；
+- 需要用户接手时，把**同一个任务**整块搬到主屏（`park` 后台停放 / `takeover` 置前）。
+
+> 虚拟屏不是分身、不是沙箱：屏上的 App 就是用户自己的那个 App（同一份数据、同一个账号）。
+
+## 为什么必须走 root / Shizuku
+
+`DisplayManager.createVirtualDisplay` 只允许屏的 owner（进程 uid）承载其他应用的
+Activity，普通应用 uid 没有这个权力，也没有 `PUBLIC` 需要的特权。因此宿主必须在
+**shell(uid 2000) 或 root** 身份下运行 —— 塔菲逆核通过既有的
+`PermissionManager`（Shizuku UserService 优先，其次 su）启动 `app_process` 跑
+`assets/vdisplay/vd.jar`。
+
+## 组成
+
+| 层 | 文件 | 职责 |
+|---|---|---|
+| 宿主 | `assets/vdisplay/vd.jar`（第三方，MIT，未修改） | 建屏、把被改投到主屏的任务拉回、供 `screencap` 使用 |
+| 控制面 | `assets/vdisplay/taffy-vd.sh`（本仓库原创） | 启停、投放、输入注入、截图、停放/接管；输出统一 `KEY=VALUE` |
+| 封装 | `core/VirtualDisplay.kt` | 部署（sha 指纹）、命令调用、键值解析、截图分块回传、本地落盘 |
+| 工具 | `mcp/VirtualDisplayTool.kt` | `taffy_vdisplay` 单网关（17 个 action） |
+| 界面 | `VirtualDisplayPage.kt` | 设置 → 逆向分析 → 虚拟屏：状态、启停、选应用、**截图当遥控器**、日志 |
+
+`/data/local/tmp` 不是 App 能直接读的目录，所以截图用 `screencap` 落到
+`/data/local/tmp/.vs/`，再由 shell 以 base64 **分块**回传（每块 160KB 原始字节，
+base64 后约 213KB，远小于 binder 事务上限），取走后立即删除 —— 全程不经过
+`/sdcard`，不会污染相册。
+
+## 用法
+
+设置 → 逆向分析 → 虚拟屏：
+
+1. 点「启动虚拟屏」（首次会自动部署约 15KB 的宿主到 `/data/local/tmp`）；
+2. 输入包名或点列表选一个应用 →「启动到此屏」；
+3. 点「截图」，然后在画面上**点一下 = tap、拖一下 = swipe**；返回/Home/文本输入在工具条；
+4. 用完「停放」（搬回主屏但不抢前台）→「停止」。
+
+MCP 客户端调 `taffy_vdisplay`：
+
+```json
+{"action":"start"}
+{"action":"launch","pkg":"com.tencent.mm"}
+{"action":"shot"}                       // 返回本地文件路径
+{"action":"shot","inline":true}         // 同时返回 base64（≤512KB）
+{"action":"tap","x":360,"y":732}
+{"action":"swipe","x1":360,"y1":1200,"x2":360,"y2":400,"durationMs":300}
+{"action":"text","text":"hello"}
+{"action":"key","keyCode":4}
+{"action":"park"}
+{"action":"takeover"}
+{"action":"status"}
+```
+
+`pkg` 作为可选尾参时，输入注入会**自动跟随**该应用当前所在的显示器（用户把
+App 接到主屏后，后续操作自动打在主屏上，不需要重新配置）。
+
+## 已知限制（不隐瞒）
+
+- **锁屏/息屏时完全失效**：Keyguard 会盖住虚拟屏，截到的只有锁屏时钟。适合
+  「用户醒着在用手机」的场景，不能当夜间定时任务。
+- **部分 App 黑屏**：视频、Unity/UE 游戏、DRM 内容在虚拟屏上渲染不出来。
+- **`input text` 只支持 ASCII**：中文需要目标 App 的 intent 直达，或安装 ADBKeyboard。
+- **Android 9 及以下不支持 `input -d`**：点击/滑动注入会失败（会返回明确错误）。
+- **App 可能自己抢主屏**：宿主会通过任务栈事件把它拉回；日志里能看到回收事件。
+- 分辨率/DPI 不写死：换设备、改显示设置都会自动跟随主屏。
+
+## 许可
+
+`vd.jar` 来自上述上游仓库，MIT 许可，原样打包，版权声明见
+`app/src/main/assets/vdisplay/NOTICE.md`。

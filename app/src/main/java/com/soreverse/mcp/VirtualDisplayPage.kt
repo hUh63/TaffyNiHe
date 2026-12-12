@@ -1,0 +1,713 @@
+package com.soreverse.mcp
+
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Create
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import com.soreverse.mcp.core.VirtualDisplay
+import com.soreverse.mcp.core.safeLaunch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+/**
+ * 虚拟屏（隐藏 display）控制台。
+ *
+ * 交互设计目标：把「后台跑 App」做成可见、可操作的一件事 ——
+ * 截图当遥控器用（点图 = tap、拖图 = swipe），状态与操作结果都在同一页，
+ * 不需要去命令行或 MCP 客户端里拼参数。
+ *
+ * 所有特权 IO 都在 IO 线程执行；轮询只在本页可见时进行（离开组合即取消）。
+ */
+@Composable
+internal fun VirtualDisplayPage(t: UiText) {
+    val zh = t.zh
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var status by remember { mutableStateOf<JSONObject?>(null) }
+    var busy by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var pkg by rememberSaveable { mutableStateOf("") }
+    var shot by remember { mutableStateOf<VirtualDisplay.Shot?>(null) }
+    var bitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var logs by remember { mutableStateOf("") }
+    var showApps by remember { mutableStateOf(false) }
+    var showText by remember { mutableStateOf(false) }
+    var textValue by rememberSaveable { mutableStateOf("") }
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+    var apps by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+
+    val running = status?.optBoolean("running", false) == true
+
+    fun failText(r: JSONObject): String {
+        val e = r.optString("error")
+        return when (e) {
+            "no_privileged_channel" -> if (zh) "没有 root / Shizuku 权限，无法创建虚拟屏" else "No root/Shizuku channel"
+            "jar_missing" -> if (zh) "宿主部署失败（jar 缺失），点「重新部署」重试" else "Deploy failed (jar missing)"
+            "start_timeout" -> if (zh) "启动超时：可看下方日志排查" else "Start timed out; check logs"
+            "no_display" -> if (zh) "虚拟屏未运行" else "Display not running"
+            "no_launcher" -> if (zh) "该包没有 launcher Activity，请手动填 Activity" else "No launcher activity for this package"
+            "input_failed" -> if (zh) "输入注入失败（Android 9 及以下不支持 -d 指定显示器）" else "Input injection failed"
+            "shot_failed" -> if (zh) "截图失败（锁屏/息屏或 DRM 画面无法截取）" else "Screenshot failed"
+            "package_required", "invalid_package" -> if (zh) "包名不合法" else "Invalid package"
+            "invalid_coordinates" -> if (zh) "坐标不合法" else "Invalid coordinates"
+            else -> e.ifBlank { r.optString("RAW").ifBlank { if (zh) "操作失败" else "Failed" } }
+        }
+    }
+
+    suspend fun refreshStatusNow() {
+        val s = withContext(Dispatchers.IO) { VirtualDisplay.status(ctx) }
+        status = s
+        if (s.optBoolean("running") && s.optString("pkg").isNotBlank()) {
+            if (pkg.isBlank()) pkg = s.optString("pkg")
+        }
+    }
+
+    fun takeShot(auto: Boolean = false) {
+        if (busy.isNotEmpty()) return
+        busy = "shot"
+        if (!auto) error = ""
+        scope.safeLaunch {
+            val s = withContext(Dispatchers.IO) { VirtualDisplay.shot(ctx, pkg) }
+            if (s == null) {
+                busy = ""
+                if (!auto) error = if (zh) "截图失败（锁屏/息屏或该画面无法截取）" else "Screenshot failed"
+                return@safeLaunch
+            }
+            val bmp = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(s.file.absolutePath) }
+            busy = ""
+            shot = s
+            bitmap = bmp
+            if (bmp == null) error = if (zh) "截图解码失败" else "Decode failed"
+        }
+    }
+
+    fun perform(name: String, block: suspend () -> JSONObject) {
+        if (busy.isNotEmpty()) return
+        busy = name
+        error = ""
+        scope.safeLaunch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching { block() }.getOrElse {
+                    JSONObject().put("ok", false).put("error", it.message ?: "failed")
+                }
+            }
+            busy = ""
+            if (!r.optBoolean("ok", false)) {
+                error = failText(r)
+                if (name == "start") {
+                    logs = withContext(Dispatchers.IO) { VirtualDisplay.log(ctx, 20).optString("lines") }
+                }
+            }
+            refreshStatusNow()
+            // 启动成功后等画面稳定再截一张，否则拿到的是空白过渡帧
+            if (name == "start" && r.optBoolean("ok", false)) {
+                delay(900)
+                takeShot(auto = true)
+            }
+        }
+    }
+
+    fun tapAt(vx: Int, vy: Int) {
+        perform("tap") { VirtualDisplay.tap(ctx, vx, vy, pkg) }
+    }
+
+    // 进入页面：先拿状态；若已在运行则顺手截一张（否则用户看到的是空画布）
+    LaunchedEffect(Unit) {
+        refreshStatusNow()
+        if (status?.optBoolean("running", false) == true) takeShot(auto = true)
+        // 轻量轮询：只为更新「运行状态/已运行时长/当前应用」，2.5s 一次，离开本页自动取消
+        while (isActive) {
+            delay(2500)
+            runCatching { refreshStatusNow() }
+        }
+    }
+
+    // 应用列表只加载一次（查询 launcher 应用，按名称排序）
+    LaunchedEffect(Unit) {
+        apps = withContext(Dispatchers.IO) {
+            val pm = ctx.packageManager
+            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            val rs = runCatching { pm.queryIntentActivities(intent, PackageManager.MATCH_ALL) }
+                .getOrDefault(emptyList())
+            rs.mapNotNull { ri ->
+                val ai = ri.activityInfo ?: return@mapNotNull null
+                val p = ai.packageName ?: return@mapNotNull null
+                if (p == ctx.packageName) return@mapNotNull null
+                val label = runCatching { ai.loadLabel(pm)?.toString() ?: p }.getOrDefault(p)
+                label to p
+            }.distinctBy { it.second }.sortedBy { it.first.lowercase() }.take(400)
+        }
+    }
+
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item("state") {
+            GlassGroup {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier
+                                .size(8.dp)
+                                .background(
+                                    if (running) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.outline,
+                                    RoundedCornerShape(4.dp),
+                                ),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            if (running) (if (zh) "虚拟屏运行中" else "Virtual display running")
+                            else (if (zh) "虚拟屏未启动" else "Virtual display stopped"),
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        val ch = status?.optString("channel").orEmpty()
+                        if (ch.isNotBlank() && ch != "none") {
+                            Text(
+                                ch,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    val s = status
+                    if (s != null) {
+                        val d = s.optInt("displayId", -1)
+                        val sz = s.optString("size")
+                        val up = s.optLong("uptimeSec", 0L)
+                        val app = s.optString("pkg")
+                        val line1 = buildString {
+                            if (d >= 0) append(if (zh) "显示器 #" else "display #").append(d)
+                            if (sz.isNotBlank()) {
+                                if (isNotEmpty()) append("  ·  ")
+                                append(sz)
+                            }
+                            if (up > 0) {
+                                if (isNotEmpty()) append("  ·  ")
+                                append(if (zh) "已运行 " else "up ")
+                                append(if (up >= 60) "${up / 60}${if (zh) " 分" else "m"}" else "${up}s")
+                            }
+                        }
+                        if (line1.isNotBlank()) {
+                            Text(
+                                line1,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+                        if (app.isNotBlank()) {
+                            Text(
+                                app,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (!s.optBoolean("available", true)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    Icons.Default.Warning,
+                                    null,
+                                    Modifier.size(14.dp),
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (zh) "需要 root 或已授权的 Shizuku" else "Root or granted Shizuku required",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (error.isNotBlank()) {
+            item("error") {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.errorContainer, RoundedCornerShape(12.dp))
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        error,
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                    )
+                    IconButton(onClick = { error = "" }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Close, null, Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+
+        item("actions") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!running) {
+                    Button(
+                        onClick = {
+                            perform("start") {
+                                val dep = VirtualDisplay.deploy(ctx)
+                                if (dep["OK"] != "true") {
+                                    return@perform JSONObject().put("ok", false)
+                                        .put("error", dep["ERROR"] ?: "deploy_failed")
+                                }
+                                val r = VirtualDisplay.start(ctx)
+                                if (r.optBoolean("ok", false)) {
+                                    delay(600)
+                                    takeShot(auto = true)
+                                }
+                                r
+                            }
+                        },
+                        enabled = busy.isEmpty(),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        if (busy == "start") {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Default.PlayArrow, null, Modifier.size(18.dp))
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (zh) "启动虚拟屏" else "Start display")
+                    }
+                } else {
+                    Button(
+                        onClick = { perform("stop") { VirtualDisplay.stop(ctx) } },
+                        enabled = busy.isEmpty(),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        if (busy == "stop") CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Default.Stop, null, Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (zh) "停止" else "Stop")
+                    }
+                }
+                OutlinedButton(onClick = { takeShot() }, enabled = busy.isEmpty() && running) {
+                    if (busy == "shot") CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Default.Refresh, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (zh) "截图" else "Shot")
+                }
+            }
+        }
+
+        item("deploy") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (zh) "首次使用会部署宿主到 /data/local/tmp（约 15KB）" else "First run deploys host to /data/local/tmp (~15KB)",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton(
+                    onClick = { perform("deploy") { jsonOf(VirtualDisplay.deploy(ctx, force = true)) } },
+                    enabled = busy.isEmpty(),
+                ) { Text(if (zh) "重新部署" else "Redeploy") }
+            }
+        }
+
+        if (running) {
+            item("launch") {
+                GlassGroup(title = if (zh) "运行应用" else "Run an app") {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(
+                                value = pkg,
+                                onValueChange = { pkg = it.trim() },
+                                singleLine = true,
+                                label = { Text(if (zh) "包名" else "Package") },
+                                textStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                                modifier = Modifier.weight(1f),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            IconButton(onClick = { showApps = true }) {
+                                Icon(Icons.Default.List, if (zh) "选择应用" else "Pick app")
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { perform("launch") { VirtualDisplay.launch(ctx, pkg) } },
+                                enabled = busy.isEmpty() && pkg.isNotBlank(),
+                                modifier = Modifier.weight(1f),
+                            ) { Text(if (zh) "启动到此屏" else "Launch here") }
+                            OutlinedButton(
+                                onClick = { perform("park") { VirtualDisplay.park(ctx) } },
+                                enabled = busy.isEmpty(),
+                            ) {
+                                Icon(Icons.Default.SwapHoriz, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (zh) "停放" else "Park")
+                            }
+                            OutlinedButton(
+                                onClick = { perform("takeover") { VirtualDisplay.takeover(ctx) } },
+                                enabled = busy.isEmpty(),
+                            ) {
+                                Icon(Icons.Default.MyLocation, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(if (zh) "接管" else "Take over")
+                            }
+                        }
+                        Text(
+                            if (zh) "停放 = 搬回主屏但不抢前台；接管 = 搬回并置前。任务结束建议先停放再停止。"
+                            else "Park = move back to main display without taking focus. Take over = move back and focus. Park before stopping.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
+            item("screen") {
+                GlassGroup(title = if (zh) "画面（点击=点按，拖动=滑动）" else "Screen (tap / drag)") {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val bmp = bitmap
+                        if (bmp == null) {
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(180.dp)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (busy == "shot") CircularProgressIndicator(Modifier.size(26.dp))
+                                else Text(
+                                    if (zh) "点「截图」获取当前画面" else "Tap Shot to capture",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        } else {
+                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                BoxWithConstraints {
+                                    val maxH = 470.dp
+                                    val ratio = if (bmp.height > 0) bmp.width.toFloat() / bmp.height else 0.5f
+                                    val w = if (maxWidth / ratio <= maxH) maxWidth else maxH * ratio
+                                    Box(
+                                        Modifier
+                                            .width(w)
+                                            .aspectRatio(ratio)
+                                            .onSizeChanged { boxSize = it }
+                                            .pointerInput(bmp) {
+                                                remoteTouch(
+                                                    onTap = { off ->
+                                                        val bw = bmp.width
+                                                        val bh = bmp.height
+                                                        if (boxSize.width > 0 && boxSize.height > 0) {
+                                                            val vx = (off.x / boxSize.width * bw).toInt().coerceIn(0, bw - 1)
+                                                            val vy = (off.y / boxSize.height * bh).toInt().coerceIn(0, bh - 1)
+                                                            tapAt(vx, vy)
+                                                        }
+                                                    },
+                                                    onSwipe = { a, b, ms ->
+                                                        val bw = bmp.width
+                                                        val bh = bmp.height
+                                                        if (boxSize.width > 0 && boxSize.height > 0) {
+                                                            val x1 = (a.x / boxSize.width * bw).toInt().coerceIn(0, bw - 1)
+                                                            val y1 = (a.y / boxSize.height * bh).toInt().coerceIn(0, bh - 1)
+                                                            val x2 = (b.x / boxSize.width * bw).toInt().coerceIn(0, bw - 1)
+                                                            val y2 = (b.y / boxSize.height * bh).toInt().coerceIn(0, bh - 1)
+                                                            perform("swipe") { VirtualDisplay.swipe(ctx, x1, y1, x2, y2, ms, pkg) }
+                                                        }
+                                                    },
+                                                )
+                                            },
+                                    ) {
+                                        Image(
+                                            bitmap = bmp.asImageBitmap(),
+                                            contentDescription = null,
+                                            modifier = Modifier.fillMaxSize(),
+                                            contentScale = ContentScale.FillBounds,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            OutlinedButton(
+                                onClick = { perform("key") { VirtualDisplay.key(ctx, 4, pkg) } },
+                                enabled = busy.isEmpty() && running,
+                            ) {
+                                Icon(Icons.Default.ChevronLeft, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(2.dp))
+                                Text(if (zh) "返回" else "Back")
+                            }
+                            OutlinedButton(
+                                onClick = { perform("key") { VirtualDisplay.key(ctx, 3, pkg) } },
+                                enabled = busy.isEmpty() && running,
+                            ) {
+                                Icon(Icons.Default.Home, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(2.dp))
+                                Text("Home")
+                            }
+                            OutlinedButton(
+                                onClick = { showText = true },
+                                enabled = busy.isEmpty() && running,
+                            ) {
+                                Icon(Icons.Default.Create, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(2.dp))
+                                Text(if (zh) "输入" else "Text")
+                            }
+                            Spacer(Modifier.weight(1f))
+                            if (shot != null) {
+                                Text(
+                                    "${shot!!.width}×${shot!!.height} · ${shot!!.bytes / 1024}KB",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            item("log") {
+                GlassGroup(title = if (zh) "宿主日志" else "Host log") {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (zh) "启动失败/黑屏时先看这里" else "Check this when start fails",
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            TextButton(
+                                onClick = {
+                                    scope.safeLaunch {
+                                        logs = withContext(Dispatchers.IO) { VirtualDisplay.log(ctx, 40).optString("lines") }
+                                    }
+                                },
+                                enabled = busy.isEmpty(),
+                            ) { Text(if (zh) "刷新" else "Reload") }
+                        }
+                        Text(
+                            logs.ifBlank { if (zh) "（尚未读取）" else "(not loaded)" },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 16,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showApps) {
+        var q by remember { mutableStateOf("") }
+        val filtered = remember(q, apps) {
+            val k = q.trim().lowercase()
+            if (k.isEmpty()) apps else apps.filter { it.first.lowercase().contains(k) || it.second.lowercase().contains(k) }
+        }
+        Dialog(onDismissRequest = { showApps = false }) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(20.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(if (zh) "选择应用" else "Pick an app", style = MaterialTheme.typography.titleMedium)
+                OutlinedTextField(
+                    value = q,
+                    onValueChange = { q = it },
+                    singleLine = true,
+                    label = { Text(if (zh) "搜索名称或包名" else "Search name or package") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                LazyColumn(Modifier.height(380.dp)) {
+                    items(filtered.take(200), key = { it.second }) { (label, p) ->
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                        ) {
+                            Text(label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                p,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(top = 1.dp),
+                            )
+                            TextButton(
+                                onClick = {
+                                    pkg = p
+                                    showApps = false
+                                    perform("launch") { VirtualDisplay.launch(ctx, p) }
+                                },
+                            ) { Text(if (zh) "启动到此屏" else "Launch here") }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { showApps = false }) { Text(if (zh) "关闭" else "Close") }
+                }
+            }
+        }
+    }
+
+    if (showText) {
+        Dialog(onDismissRequest = { showText = false }) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(20.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(if (zh) "向虚拟屏输入文本" else "Type into the display", style = MaterialTheme.typography.titleMedium)
+                OutlinedTextField(
+                    value = textValue,
+                    onValueChange = { textValue = it },
+                    singleLine = true,
+                    label = { Text(if (zh) "文本（仅 ASCII）" else "Text (ASCII only)") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    if (zh) "系统 input 命令不支持中文；中文请用应用内的 intent 直达，或安装 ADBKeyboard。"
+                    else "Android input does not support non-ASCII. Use an intent deep link or ADBKeyboard for CJK.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { showText = false }) { Text(if (zh) "取消" else "Cancel") }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            val v = textValue
+                            showText = false
+                            perform("text") { VirtualDisplay.text(ctx, v, pkg) }
+                        },
+                        enabled = textValue.isNotBlank(),
+                    ) { Text(if (zh) "发送" else "Send") }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 单指手势：移动超过阈值 → swipe，否则 → tap。
+ *
+ * 不用 detectTapGestures + detectDragGestures 叠加（同一次 down 会被两个 detector
+ * 抢，表现为「点一下也滑一下」），这里只有一个手势循环，判定权在本地。
+ */
+private suspend fun PointerInputScope.remoteTouch(
+    onTap: (Offset) -> Unit,
+    onSwipe: (Offset, Offset, Int) -> Unit,
+) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        val start = down.position
+        val started = System.currentTimeMillis()
+        var last = start
+        var moved = false
+        while (true) {
+            val ev = awaitPointerEvent()
+            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+            if (ch.pressed) {
+                last = ch.position
+                if ((last - start).getDistance() > 18f) moved = true
+                ch.consume()
+            } else {
+                ch.consume()
+                break
+            }
+        }
+        val dt = (System.currentTimeMillis() - started).toInt()
+        if (moved) onSwipe(start, last, dt.coerceIn(80, 3000)) else onTap(start)
+    }
+}
+
+private fun jsonOf(m: Map<String, String>): JSONObject {
+    val o = JSONObject()
+    for ((k, v) in m) o.put(k.lowercase(), v)
+    o.put("ok", m["OK"] != "false" && m["ERROR"] == null)
+    return o
+}

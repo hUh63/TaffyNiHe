@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
@@ -95,6 +96,7 @@ internal fun settingsTitle(t: UiText, dest: SettingsDest): String = when (dest) 
     SettingsDest.McpClient -> if (t.zh) "MCP 客户端" else "MCP client"
     SettingsDest.SelfCheck -> if (t.zh) "自检" else "Self check"
     SettingsDest.Surface -> if (t.zh) "暴露面" else "Exposure"
+    SettingsDest.VirtualDisplay -> if (t.zh) "虚拟屏" else "Virtual display"
 }
 
 @Composable
@@ -319,6 +321,7 @@ internal fun SettingsHub(
                     }
                 }
             }
+            SettingsDest.VirtualDisplay -> ToolPageScaffold(settingsTitle(t, dest), onBack = onBack) { VirtualDisplayPage(t) }
             SettingsDest.Root -> Unit
         }
         }
@@ -375,6 +378,7 @@ internal fun settingsIcon(dest: SettingsDest): ImageVector = when (dest) {
     SettingsDest.Credits -> Icons.Default.Info
     SettingsDest.Disclaimer -> Icons.Default.Info
     SettingsDest.About -> Icons.Default.Info
+    SettingsDest.VirtualDisplay -> Icons.Default.MyLocation
     SettingsDest.Root -> Icons.Default.Settings
 }
 

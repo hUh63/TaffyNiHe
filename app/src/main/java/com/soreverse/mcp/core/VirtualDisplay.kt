@@ -1,0 +1,397 @@
+package com.soreverse.mcp.core
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.util.Base64
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.MessageDigest
+
+/**
+ * 塔菲逆核：隐藏虚拟屏（Virtual Display）控制面。
+ *
+ * ## 为什么必须走特权通道
+ * `DisplayManager.createVirtualDisplay` 只允许「屏的 owner uid」把别的应用投上去，
+ * 而且需要 `VIRTUAL_DISPLAY_FLAG_PUBLIC`。普通应用进程两者都没有 → 必须在 shell(2000)
+ * 或 root 进程里建屏。这里复用 [PermissionManager] 的特权 exec（Shizuku UserService /
+ * su），以 `app_process` 启动随 APK 打包的 `vd.jar` 宿主（见 assets/vdisplay/NOTICE.md）。
+ *
+ * ## 与「直接套一层 shell 脚本」的区别
+ *  - 设备端脚本（assets/vdisplay/taffy-vd.sh）输出的全部是 `KEY=VALUE`，这里只做键值解析，
+ *    不再抓自由文本（原方案大量 sed 正则，换 ROM 就失配）；
+ *  - 截图走「设备侧 screencap → base64 分块回传 → App 侧落盘」，不经过 /sdcard、
+ *    不产生相册残留；
+ *  - 交互类动作优先用状态文件里缓存的 display id，只有「App 被用户搬回主屏」时才现查
+ *    `dumpsys activity`（一次几百毫秒），避免每次点击都跑 dumpsys。
+ *
+ * 所有方法都可能被 UI 线程调用，**网络/特权 IO 一律由调用方放到 IO 线程**。
+ * 无特权通道时统一返回 `ERROR=no_privileged_channel`，不抛异常。
+ */
+internal object VirtualDisplay {
+
+    const val BASE = "/data/local/tmp"
+    const val SCRIPT = "$BASE/taffy-vd.sh"
+    const val JAR = "$BASE/vd.jar"
+    const val DISPLAY_NAME = "taffyvd"
+
+    private const val ASSET_DIR = "vdisplay"
+    private const val ASSET_JAR = "$ASSET_DIR/vd.jar"
+    private const val ASSET_SH = "$ASSET_DIR/taffy-vd.sh"
+
+    /** 单块原始字节数：base64 后约 213KB，远小于 binder 事务上限（1MB）。 */
+    private const val CHUNK = 160 * 1024
+
+    /** 单张截图上限（防止把整个内存吃满）。 */
+    private const val MAX_REMOTE_BYTES = 48L * 1024 * 1024
+
+    /** 本地保留的截图张数（截图是可再生成的调试产物，不无限增长）。 */
+    private const val MAX_SHOTS = 40
+
+    /** 已部署资产的指纹（进程内缓存，重启后首次调用会远程校验一次）。 */
+    @Volatile private var deployedStamp: String = ""
+
+    data class Shot(
+        val file: File,
+        val width: Int,
+        val height: Int,
+        val bytes: Long,
+        val displayId: Int,
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("file", file.absolutePath)
+            .put("name", file.name)
+            .put("width", width)
+            .put("height", height)
+            .put("bytes", bytes)
+            .put("displayId", displayId)
+    }
+
+    // ── 通道 ──
+
+    fun channelName(): String = when (PermissionManager.bestChannel()) {
+        PermissionManager.Channel.ROOT -> "root"
+        PermissionManager.Channel.SHIZUKU -> "shizuku"
+        PermissionManager.Channel.DHIZUKU -> "dhizuku"
+        else -> "none"
+    }
+
+    fun available(): Boolean = PermissionManager.bestChannel() != PermissionManager.Channel.NONE
+
+    // ── 部署 ──
+
+    /**
+     * 把宿主 jar 与控制脚本推到 /data/local/tmp。
+     *
+     * 用「资产 sha256」做指纹：同版本且已部署过就只回 CACHED，不再重复写盘；
+     * 脚本缺失（用户清过 /data/local/tmp、切换用户）由 [call] 的 127 分支自动重部署。
+     */
+    fun deploy(ctx: Context, force: Boolean = false): LinkedHashMap<String, String> {
+        synchronized(this) {
+            if (!available()) return linkedMapOf("OK" to "false", "ERROR" to "no_privileged_channel")
+            val app = ctx.applicationContext
+            val jar = readAsset(app, ASSET_JAR) ?: return linkedMapOf("OK" to "false", "ERROR" to "asset_missing:vd.jar")
+            val sh = readAsset(app, ASSET_SH) ?: return linkedMapOf("OK" to "false", "ERROR" to "asset_missing:taffy-vd.sh")
+            val stamp = sha256(jar) + ":" + sha256(sh)
+            if (!force && stamp == deployedStamp) {
+                return linkedMapOf("OK" to "true", "CACHED" to "true", "STAMP" to stamp.take(16))
+            }
+            val rs = push(sh, SCRIPT, "755")
+            val rj = push(jar, JAR, "644")
+            val check = exec("test -s $SCRIPT && test -s $JAR && echo DEPLOYED", 20)
+            val done = check.stdout.contains("DEPLOYED")
+            if (done) deployedStamp = stamp
+            val out = linkedMapOf(
+                "OK" to done.toString(),
+                "STAMP" to stamp.take(16),
+                "SCRIPT" to if (rs.success) "ok" else "fail:" + rs.stderr.take(160),
+                "JAR" to if (rj.success) "ok" else "fail:" + rj.stderr.take(160),
+            )
+            if (!done) out["CHECK"] = check.stdout.ifBlank { check.stderr }.take(200)
+            return out
+        }
+    }
+
+    private fun push(bytes: ByteArray, dest: String, mode: String): RootShell.Result {
+        val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+        // base64 字符集不含引号/反斜杠/$，外层再经 PrivilegeManager 的 quoteArg 包裹是安全的
+        return exec("printf %s '$b64' | base64 -d > $dest && chmod $mode $dest", 30)
+    }
+
+    private fun readAsset(ctx: Context, name: String): ByteArray? = runCatching {
+        ctx.assets.open(name).use { input ->
+            val out = ByteArrayOutputStream(16 * 1024)
+            val buf = ByteArray(8192)
+            var total = 0
+            var overflow = false
+            while (true) {
+                val n = input.read(buf)
+                if (n <= 0) break
+                total += n
+                if (total > 512 * 1024) { overflow = true; break }
+                out.write(buf, 0, n)
+            }
+            if (overflow) null else out.toByteArray()
+        }
+    }.getOrNull()
+
+    private fun sha256(bytes: ByteArray): String = runCatching {
+        val md = MessageDigest.getInstance("SHA-256")
+        md.update(bytes)
+        md.digest().joinToString("") { String.format("%02x", it) }
+    }.getOrDefault("")
+
+    // ── 执行 ──
+
+    private fun exec(cmd: String, timeoutSec: Long): RootShell.Result =
+        runCatching { PermissionManager.exec(cmd, timeoutSec) }
+            .getOrElse { RootShell.Result(-1, "", it.message ?: "exec failed") }
+
+    /**
+     * 跑一条控制面命令并解析成键值表。
+     *
+     * 127 / "No such file" 视为「脚本没部署」→ 自动部署一次再重试（用户清理过
+     * /data/local/tmp 是最常见的失败原因，不能让用户自己去修）。
+     */
+    fun call(ctx: Context, args: String, timeoutSec: Long = 25): LinkedHashMap<String, String> {
+        if (!available()) return linkedMapOf("ERROR" to "no_privileged_channel")
+        var r = exec("sh $SCRIPT $args", timeoutSec)
+        if (r.code == 127 || r.stderr.contains("No such file", true) || r.stdout.contains("No such file", true)) {
+            deploy(ctx, force = true)
+            r = exec("sh $SCRIPT $args", timeoutSec)
+        }
+        val m = kvText(r.stdout + "\n" + r.stderr)
+        if (m.isEmpty()) m["RAW"] = (r.stdout + r.stderr).trim().take(2000)
+        if (!r.success && !m.containsKey("EXIT")) m["EXIT"] = r.code.toString()
+        return m
+    }
+
+    private fun kvText(text: String): LinkedHashMap<String, String> {
+        val out = LinkedHashMap<String, String>()
+        for (line in text.lineSequence()) {
+            val t = line.trim()
+            if (t.isEmpty()) continue
+            val i = t.indexOf('=')
+            if (i <= 0) continue
+            val key = t.substring(0, i)
+            if (key.isEmpty() || key.any { !(it.isLetterOrDigit() || it == '_') }) continue
+            out[key] = t.substring(i + 1)
+        }
+        return out
+    }
+
+    // ── 状态 ──
+
+    fun status(ctx: Context): JSONObject {
+        val m = call(ctx, "status", 20)
+        val state = m["STATE"] ?: "UNKNOWN"
+        val o = JSONObject()
+        o.put("available", available())
+        o.put("channel", channelName())
+        o.put("state", state)
+        o.put("running", state == "RUNNING")
+        o.put("displayId", m["DISPLAY"]?.toIntOrNull() ?: -1)
+        o.put("pid", m["PID"]?.toIntOrNull() ?: -1)
+        o.put("task", m["TASK"]?.toIntOrNull() ?: -1)
+        o.put("pkg", m["PKG"] ?: "")
+        o.put("name", m["NAME"] ?: "")
+        o.put("uptimeSec", m["UPTIME"]?.toLongOrNull() ?: 0L)
+        o.put("size", m["SIZE"] ?: "")
+        m["ERROR"]?.let { o.put("error", it) }
+        m["EXIT"]?.let { o.put("exit", it) }
+        return o
+    }
+
+    fun info(ctx: Context): JSONObject {
+        val m = call(ctx, "info", 25)
+        val o = JSONObject()
+        for ((k, v) in m) o.put(k.lowercase(), v)
+        o.put("available", available())
+        o.put("channel", channelName())
+        return o
+    }
+
+    fun diag(ctx: Context): JSONObject {
+        val m = call(ctx, "diag", 25)
+        val o = JSONObject()
+        for ((k, v) in m) o.put(k.lowercase(), v)
+        o.put("available", available())
+        o.put("channel", channelName())
+        o.put("jar", "$JAR")
+        o.put("script", SCRIPT)
+        return o
+    }
+
+    // ── 生命周期 ──
+
+    fun start(ctx: Context, timeoutSec: Long = 30): JSONObject = action(ctx, "start", timeoutSec)
+
+    fun stop(ctx: Context, timeoutSec: Long = 25): JSONObject = action(ctx, "stop", timeoutSec)
+
+    fun park(ctx: Context): JSONObject = action(ctx, "park", 30)
+
+    fun takeover(ctx: Context): JSONObject = action(ctx, "takeover", 30)
+
+    fun launch(ctx: Context, pkg: String, activity: String = "", timeoutSec: Long = 40): JSONObject {
+        if (pkg.isBlank()) return errorJson("package_required")
+        if (!isPackageName(pkg)) return errorJson("invalid_package")
+        if (activity.isNotBlank() && !isComponentTail(activity)) return errorJson("invalid_activity")
+        val arg = if (activity.isBlank()) "launch ${shq(pkg)}" else "launch ${shq(pkg)} ${shq(activity)}"
+        return action(ctx, arg, timeoutSec)
+    }
+
+    fun where(ctx: Context, pkg: String = ""): JSONObject {
+        val m = call(ctx, "where" + pkgSuffix(pkg), 20)
+        return kvJson(m)
+    }
+
+    fun log(ctx: Context, lines: Int = 30): JSONObject {
+        val n = lines.coerceIn(1, 400)
+        val m = call(ctx, "log $n", 20)
+        val text = StringBuilder()
+        for (i in 1..n) {
+            val line = m["L$i"] ?: continue
+            text.append(line).append('\n')
+        }
+        val o = JSONObject()
+        o.put("lines", text.toString().trimEnd())
+        o.put("count", text.count { it == '\n' })
+        m["ERROR"]?.let { o.put("error", it) }
+        return o
+    }
+
+    // ── 输入注入 ──
+
+    fun tap(ctx: Context, x: Int, y: Int, pkg: String = ""): JSONObject {
+        if (x < 0 || y < 0) return errorJson("invalid_coordinates")
+        val m = call(ctx, "tap $x $y" + pkgSuffix(pkg), 20)
+        return kvJson(m)
+    }
+
+    fun swipe(ctx: Context, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int = 300, pkg: String = ""): JSONObject {
+        val d = durationMs.coerceIn(50, 5000)
+        val m = call(ctx, "swipe $x1 $y1 $x2 $y2 $d" + pkgSuffix(pkg), 20)
+        return kvJson(m)
+    }
+
+    fun key(ctx: Context, keyCode: Int, pkg: String = ""): JSONObject {
+        if (keyCode <= 0) return errorJson("invalid_keycode")
+        val m = call(ctx, "key $keyCode" + pkgSuffix(pkg), 20)
+        return kvJson(m)
+    }
+
+    /**
+     * 文本注入。注意 `input text` 只接受 ASCII（Android 的 input 命令限制），
+     * 中文需要目标 App 支持 intent 直达 —— 这里不做假成功，直接返回提示。
+     */
+    fun text(ctx: Context, value: String, pkg: String = ""): JSONObject {
+        if (value.isEmpty()) return errorJson("empty_text")
+        val ascii = value.all { it.code in 32..126 }
+        val m = call(ctx, "text " + shq(value) + pkgSuffix(pkg), 20)
+        val o = kvJson(m)
+        if (!ascii) o.put("hint", "input text 仅支持 ASCII；中文请用 intent 直达或改用 ADBKeyboard 方案")
+        return o
+    }
+
+    // ── 截图 ──
+
+    /** 截取虚拟屏（或 App 当前所在屏）并回传到 App 私有/工作区目录。 */
+    fun shot(ctx: Context, pkg: String = "", timeoutSec: Long = 120): Shot? {
+        val m = call(ctx, "shot" + pkgSuffix(pkg), timeoutSec)
+        if (m["OK"] == "false") return null
+        val path = m["SHOT"] ?: return null
+        if (path.isBlank() || !path.startsWith(BASE)) return null
+        val size = m["SIZE"]?.toLongOrNull() ?: 0L
+        val bytes = readRemote(path, size) ?: run {
+            exec("rm -f $path", 15)
+            return null
+        }
+        exec("rm -f $path", 15)
+        val dir = shotDir(ctx)
+        val f = File(dir, "shot-" + System.currentTimeMillis() + ".png")
+        runCatching {
+            val tmp = File(dir, f.name + ".tmp")
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(f)) { f.writeBytes(bytes); tmp.delete() }
+        }.onFailure { return null }
+        pruneShots(dir)
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        return Shot(f, opts.outWidth.coerceAtLeast(0), opts.outHeight.coerceAtLeast(0), bytes.size.toLong(),
+            m["DISPLAY"]?.toIntOrNull() ?: -1)
+    }
+
+    private fun readRemote(path: String, size: Long): ByteArray? {
+        if (size <= 0L || size > MAX_REMOTE_BYTES) return null
+        val out = ByteArrayOutputStream(size.toInt().coerceIn(1024, MAX_REMOTE_BYTES.toInt()))
+        var off = 0L
+        while (off < size) {
+            val want = minOf(CHUNK.toLong(), size - off)
+            val count = (want + 1023) / 1024
+            val r = exec("dd if=$path bs=1024 skip=${off / 1024} count=$count 2>/dev/null | base64", 45)
+            if (!r.success) return null
+            val clean = r.stdout.filter { !it.isWhitespace() }
+            val part = runCatching { Base64.decode(clean, Base64.DEFAULT) }.getOrNull() ?: return null
+            val take = minOf(part.size, want.toInt())
+            if (take <= 0) return null
+            out.write(part, 0, take)
+            off += take
+        }
+        return out.toByteArray()
+    }
+
+    /** 截图目录：配了工作区就放 `<工作区>/taffy-out/vdisplay`，否则应用私有目录。 */
+    fun shotDir(ctx: Context): File {
+        val app = ctx.applicationContext
+        val ws = runCatching { WorkspacePolicy.workDirPath(app) }.getOrNull()
+        val root = runCatching { OutputPaths.productRoot(ws, app.filesDir) }.getOrElse { File(app.filesDir, "vdisplay") }
+        val dir = File(root, "vdisplay")
+        runCatching { dir.mkdirs() }
+        return dir
+    }
+
+    private fun pruneShots(dir: File) {
+        runCatching {
+            val files = dir.listFiles { f -> f.isFile && f.name.startsWith("shot-") && f.name.endsWith(".png") }
+                ?: return
+            if (files.size <= MAX_SHOTS) return
+            files.sortedBy { it.lastModified() }.take(files.size - MAX_SHOTS).forEach { it.delete() }
+        }
+    }
+
+    // ── 内部工具 ──
+
+    private fun action(ctx: Context, cmd: String, timeoutSec: Long): JSONObject = kvJson(call(ctx, cmd, timeoutSec))
+
+    /** KEY=VALUE → JSON，同时保证 `ok` 字段与 `error` 语义一致，UI/MCP 两端共用一套判断。 */
+    private fun kvJson(m: Map<String, String>): JSONObject {
+        val o = JSONObject()
+        for ((k, v) in m) o.put(k.lowercase(), v)
+        val failed = m["ERROR"] != null || m["OK"] == "false" || m["STATE"] == "FAIL"
+        o.put("ok", !failed)
+        m["ERROR"]?.let { o.put("error", it) }
+        return o
+    }
+
+    private fun errorJson(code: String): JSONObject = JSONObject().put("ok", false).put("error", code)
+
+    private fun pkgSuffix(pkg: String): String = if (pkg.isBlank()) "" else " " + shq(pkg)
+
+    private fun isPackageName(s: String): Boolean =
+        s.length in 3..200 && s.all { it.isLetterOrDigit() || it == '.' || it == '_' }
+
+    private fun isComponentTail(s: String): Boolean =
+        s.length in 1..200 && s.all { it.isLetterOrDigit() || it == '.' || it == '_' || it == '$' }
+
+    /** 单引号包裹（唯一的 shell 元字符处理入口；里面的单引号按 POSIX 方式断开拼接）。 */
+    private fun shq(s: String): String {
+        if (s.isEmpty()) return "''"
+        val sb = StringBuilder(s.length + 4)
+        sb.append('\'')
+        for (c in s) {
+            if (c == '\'') sb.append("'\\''") else sb.append(c)
+        }
+        sb.append('\'')
+        return sb.toString()
+    }
+}

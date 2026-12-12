@@ -1220,6 +1220,8 @@ object ToolCatalog {
         *SoSyncOriginalTool.ALL.toTypedArray(),
         // 塔菲逆核: 原生可执行通道(execve + jniLibs，免 root/proot)
         *NativeExecTool.ALL.toTypedArray(),
+        // 塔菲逆核: 隐藏虚拟屏（后台跑 App，不占前台；需要 root / Shizuku）
+        *VirtualDisplayTool.ALL.toTypedArray(),
         // 塔菲逆核: codemode 脚本引擎(JS 一次调用编排多步工具；Rhino 纯 JVM 沙箱)
         *ScriptTool.ALL.toTypedArray(),
         // 塔菲逆核: A2UI 声明式界面网关(模型返回界面描述，客户端渲染原生 Compose 组件)

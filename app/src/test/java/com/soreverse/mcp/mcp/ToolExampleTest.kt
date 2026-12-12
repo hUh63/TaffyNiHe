@@ -27,21 +27,22 @@ class ToolExampleTest {
 
     @Test
     fun rendersRequiredByType() {
-        val h = handler("taffy_demo", listOf("path", "dryRun", "limit"), mapOf(
+        // 名字必须各不相同：ToolExample 按工具名缓存 schema，同名会串味
+        val h = handler("taffy_demo_types", listOf("path", "dryRun", "limit"), mapOf(
             "path" to "string", "dryRun" to "boolean", "limit" to "integer",
         ))
-        assertEquals("taffy_demo(path=\"…\", dryRun=false, limit=0)", ToolExample.of(h))
+        assertEquals("taffy_demo_types(path=\"…\", dryRun=false, limit=0)", ToolExample.of(h))
     }
 
     @Test
     fun noRequiredMeansBareName() {
-        val h = handler("taffy_demo", emptyList(), emptyMap())
-        assertEquals("taffy_demo", ToolExample.of(h))
+        val h = handler("taffy_demo_bare", emptyList(), emptyMap())
+        assertEquals("taffy_demo_bare", ToolExample.of(h))
     }
 
     @Test
     fun schemaIsCachedPerTool() {
-        val h = handler("taffy_demo", listOf("path"), mapOf("path" to "string"))
+        val h = handler("taffy_demo_cache", listOf("path"), mapOf("path" to "string"))
         // 同一份对象返回（缓存生效），不是每次新建
         assertEquals(ToolExample.schemaOf(h), ToolExample.schemaOf(h))
         assertEquals(listOf("path"), ToolExample.required(h))

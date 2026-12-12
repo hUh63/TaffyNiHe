@@ -276,6 +276,16 @@ internal object VirtualDisplay {
         return kvJson(m)
     }
 
+    fun longPress(ctx: Context, x: Int, y: Int, pkg: String = ""): JSONObject {
+        if (x < 0 || y < 0) return errorJson("invalid_coordinates")
+        return kvJson(call(ctx, "longpress $x $y" + pkgSuffix(pkg), 25))
+    }
+
+    fun doubleTap(ctx: Context, x: Int, y: Int, pkg: String = ""): JSONObject {
+        if (x < 0 || y < 0) return errorJson("invalid_coordinates")
+        return kvJson(call(ctx, "dtap $x $y" + pkgSuffix(pkg), 25))
+    }
+
     fun key(ctx: Context, keyCode: Int, pkg: String = ""): JSONObject {
         if (keyCode <= 0) return errorJson("invalid_keycode")
         val m = call(ctx, "key $keyCode" + pkgSuffix(pkg), 20)
@@ -297,30 +307,113 @@ internal object VirtualDisplay {
 
     // ── 截图 ──
 
-    /** 截取虚拟屏（或 App 当前所在屏）并回传到 App 私有/工作区目录。 */
-    fun shot(ctx: Context, pkg: String = "", timeoutSec: Long = 120): Shot? {
-        val m = call(ctx, "shot" + pkgSuffix(pkg), timeoutSec)
+    /** 一帧结果：changed=false 表示与上一帧完全相同（脚本已按 md5 去重，没有回传字节）。 */
+    data class Frame(val changed: Boolean, val shot: Shot?)
+
+    /**
+     * 截取虚拟屏（或 App 当前所在屏）。
+     *
+     * force=false 时设备侧按 md5 去重：画面与上一张完全相同只回 `UNCHANGED=1`，
+     * 不产生整帧 base64 回传 —— 自动刷新时绝大多数帧是静止的。
+     */
+    fun shot(ctx: Context, pkg: String = "", force: Boolean = false, timeoutSec: Long = 120): Frame? {
+        // force 是 $3，必须显式给 $2 占位（空包名也要传 ''），否则 1 会被当成包名
+        val args = "shot " + shq(pkg) + (if (force) " 1" else "")
+        val m = call(ctx, args, timeoutSec)
         if (m["OK"] == "false") return null
+        if (m["UNCHANGED"] == "1") return Frame(false, null)
+        val shot = downloadShot(ctx, m) ?: return null
+        return Frame(true, shot)
+    }
+
+    /**
+     * 设备侧轮询直到画面变化（「点完按钮等加载」用），只回传变化后的那一帧。
+     *
+     * 比 App 端循环 shot 少 N 次 binder 往返与 N 次整帧传输，是这里最省钱的一步。
+     */
+    fun waitFrame(ctx: Context, pkg: String = "", timeoutSec: Int = 20): Frame? {
+        val t = timeoutSec.coerceIn(2, 30)
+        val m = call(ctx, "wait $t" + pkgSuffix(pkg), (t + 45).toLong())
+        if (m["OK"] == "false") return null
+        if (m["CHANGED"] != "1") return Frame(false, null)
+        val shot = downloadShot(ctx, m) ?: return null
+        return Frame(true, shot)
+    }
+
+    private fun downloadShot(ctx: Context, m: Map<String, String>): Shot? {
         val path = m["SHOT"] ?: return null
-        if (path.isBlank() || !path.startsWith(BASE)) return null
         val size = m["SIZE"]?.toLongOrNull() ?: 0L
+        val saved = saveRemote(ctx, path, size, "png") ?: return null
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(saved.second, 0, saved.second.size, opts)
+        return Shot(
+            saved.first,
+            opts.outWidth.coerceAtLeast(0),
+            opts.outHeight.coerceAtLeast(0),
+            saved.second.size.toLong(),
+            m["DISPLAY"]?.toIntOrNull() ?: -1,
+        )
+    }
+
+    /** 把设备侧文件取回并落盘（取完即从设备删除），返回 (本地文件, 字节)。 */
+    private fun saveRemote(ctx: Context, path: String, size: Long, ext: String): Pair<File, ByteArray>? {
+        if (path.isBlank() || !path.startsWith(BASE)) return null
         val bytes = readRemote(path, size) ?: run {
             exec("rm -f $path", 15)
             return null
         }
         exec("rm -f $path", 15)
         val dir = shotDir(ctx)
-        val f = File(dir, "shot-" + System.currentTimeMillis() + "-" + (100..999).random() + ".png")
-        runCatching {
+        val f = File(dir, "cap-" + System.currentTimeMillis() + "-" + (100..999).random() + "." + ext)
+        val okWrite = runCatching {
             val tmp = File(dir, f.name + ".tmp")
             tmp.writeBytes(bytes)
-            if (!tmp.renameTo(f)) { f.writeBytes(bytes); tmp.delete() }
-        }.onFailure { return null }
+            if (!tmp.renameTo(f)) {
+                f.writeBytes(bytes)
+                tmp.delete()
+            }
+        }.isSuccess
+        if (!okWrite) return null
         pruneShots(dir)
-        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-        return Shot(f, opts.outWidth.coerceAtLeast(0), opts.outHeight.coerceAtLeast(0), bytes.size.toLong(),
-            m["DISPLAY"]?.toIntOrNull() ?: -1)
+        return f to bytes
+    }
+
+    // ── 任务栈 ──
+
+    data class TaskRow(val taskId: Int, val pkg: String, val visible: Boolean)
+
+    /** 虚拟屏上的任务（可见的排前面）。 */
+    fun tasks(ctx: Context): List<TaskRow> {
+        val m = call(ctx, "tasks", 20)
+        val out = ArrayList<TaskRow>()
+        for ((k, v) in m) {
+            if (!k.startsWith("TASK")) continue
+            val p = v.split('|')
+            if (p.size < 2) continue
+            val id = p[0].toIntOrNull() ?: continue
+            out.add(TaskRow(id, p[1], p.getOrNull(2) == "1"))
+        }
+        out.sortByDescending { it.visible }
+        return out
+    }
+
+    fun parkTask(ctx: Context, taskId: Int): JSONObject {
+        if (taskId <= 0) return errorJson("invalid_task")
+        return kvJson(call(ctx, "parktask $taskId", 25))
+    }
+
+    // ── 录屏 ──
+
+    fun recordStart(ctx: Context, seconds: Int = 60, bitRate: Int = 4_000_000): JSONObject =
+        kvJson(call(ctx, "record start ${seconds.coerceIn(5, 180)} ${bitRate.coerceIn(500_000, 20_000_000)}", 25))
+
+    /** 停止录屏并取回 mp4（设备侧文件删除）。 */
+    fun recordStop(ctx: Context): File? {
+        val m = call(ctx, "record stop", 90)
+        if (m["OK"] == "false") return null
+        val path = m["FILE"] ?: return null
+        val size = m["SIZE"]?.toLongOrNull() ?: 0L
+        return saveRemote(ctx, path, size, "mp4")?.first
     }
 
     private fun readRemote(path: String, size: Long): ByteArray? {
@@ -342,7 +435,7 @@ internal object VirtualDisplay {
         return out.toByteArray()
     }
 
-    /** 截图目录：配了工作区就放 `<工作区>/taffy-out/vdisplay`，否则应用私有目录。 */
+    /** 截图/录制目录：配了工作区就放 `<工作区>/taffy-out/vdisplay`，否则应用私有目录。 */
     fun shotDir(ctx: Context): File {
         val app = ctx.applicationContext
         val ws = runCatching { WorkspacePolicy.workDirPath(app) }.getOrNull()
@@ -354,7 +447,7 @@ internal object VirtualDisplay {
 
     private fun pruneShots(dir: File) {
         runCatching {
-            val files = dir.listFiles { f -> f.isFile && f.name.startsWith("shot-") && f.name.endsWith(".png") }
+            val files = dir.listFiles { f -> f.isFile && (f.name.startsWith("cap-") || f.name.startsWith("shot-")) }
                 ?: return
             if (files.size <= MAX_SHOTS) return
             files.sortedBy { it.lastModified() }.take(files.size - MAX_SHOTS).forEach { it.delete() }

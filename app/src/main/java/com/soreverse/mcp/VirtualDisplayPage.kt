@@ -8,10 +8,13 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.rememberTransformableState
+import androidx.compose.foundation.gestures.transformable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,6 +36,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -59,6 +63,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
@@ -70,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.soreverse.mcp.core.VirtualDisplay
 import com.soreverse.mcp.core.safeLaunch
 import kotlinx.coroutines.Dispatchers
@@ -106,6 +114,10 @@ internal fun VirtualDisplayPage(t: UiText, onOpenPermissions: () -> Unit = {}) {
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     var apps by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var autoShot by rememberSaveable { mutableStateOf(false) }
+    var tasks by remember { mutableStateOf<List<VirtualDisplay.TaskRow>>(emptyList()) }
+    var fullView by remember { mutableStateOf(false) }
+    var recording by remember { mutableStateOf(false) }
+    var recPath by remember { mutableStateOf("") }
     val appFg = rememberAppForeground()
 
     val running = status?.optBoolean("running", false) == true
@@ -139,10 +151,17 @@ internal fun VirtualDisplayPage(t: UiText, onOpenPermissions: () -> Unit = {}) {
         busy = "shot"
         if (!auto) error = ""
         scope.safeLaunch {
-            val s = withContext(Dispatchers.IO) { VirtualDisplay.shot(ctx, pkg) }
-            if (s == null) {
+            // 自动刷新不强制：设备侧会按 md5 去重，静止画面直接返回 changed=false，
+            // 既省一次整帧传输，也省一次解码与重组（画面没变就什么都不用做）。
+            val frame = withContext(Dispatchers.IO) { VirtualDisplay.shot(ctx, pkg, force = !auto) }
+            if (frame == null) {
                 busy = ""
                 if (!auto) error = if (zh) "截图失败（锁屏/息屏或该画面无法截取）" else "Screenshot failed"
+                return@safeLaunch
+            }
+            val s = frame.shot
+            if (!frame.changed || s == null) {
+                busy = ""
                 return@safeLaunch
             }
             val bmp = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(s.file.absolutePath) }
@@ -188,11 +207,20 @@ internal fun VirtualDisplayPage(t: UiText, onOpenPermissions: () -> Unit = {}) {
         if (!appFg) return@LaunchedEffect
         refreshStatusNow()
         if (status?.optBoolean("running", false) == true && bitmap == null) takeShot(auto = true)
-        // 轻量轮询：只为更新「运行状态/已运行时长/当前应用」。2.5s 一次，
-        // 切到后台就停（App 在后台时没必要每 2.5s 起一次特权 shell）。
+        // 轻量轮询：只为更新「运行状态/已运行时长/当前应用」。
+        // 运行中 2.5s 一次；已停止 8s 一次（停止时没有可看的变化，没必要高频探测）。
         while (isActive) {
-            delay(2500)
+            delay(if (status?.optBoolean("running", false) == true) 2500 else 8000)
             runCatching { refreshStatusNow() }
+        }
+    }
+
+    // 虚拟屏上的任务列表：6s 一次（比状态轮询稀，且只在运行+前台时跑）
+    LaunchedEffect(running, appFg) {
+        if (!running || !appFg) { tasks = emptyList(); return@LaunchedEffect }
+        while (isActive) {
+            tasks = withContext(Dispatchers.IO) { runCatching { VirtualDisplay.tasks(ctx) }.getOrDefault(emptyList()) }
+            delay(6000)
         }
     }
 
@@ -455,6 +483,33 @@ internal fun VirtualDisplayPage(t: UiText, onOpenPermissions: () -> Unit = {}) {
                 }
             }
 
+            if (tasks.isNotEmpty()) {
+                item("tasks") {
+                    GlassGroup(title = if (zh) "虚拟屏任务" else "Tasks on the display") {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            tasks.forEach { tr ->
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        tr.pkg + "  #" + tr.taskId,
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        color = if (tr.visible) MaterialTheme.colorScheme.onSurface
+                                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    TextButton(
+                                        onClick = { perform("parktask") { VirtualDisplay.parkTask(ctx, tr.taskId) } },
+                                        enabled = busy.isEmpty(),
+                                    ) { Text(if (zh) "停放" else "Park", style = MaterialTheme.typography.labelSmall) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             item("screen") {
                 GlassGroup(title = if (zh) "画面" else "Screen") {
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -540,40 +595,78 @@ internal fun VirtualDisplayPage(t: UiText, onOpenPermissions: () -> Unit = {}) {
                             }
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            OutlinedButton(
-                                onClick = { perform("key") { VirtualDisplay.key(ctx, 4, pkg) } },
-                                enabled = busy.isEmpty() && running,
-                            ) {
-                                Icon(Icons.Default.ChevronLeft, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(2.dp))
-                                Text(if (zh) "返回" else "Back")
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            RemoteKey(if (zh) "返回" else "Back", Icons.Default.ChevronLeft, busy.isEmpty() && running) {
+                                perform("key") { VirtualDisplay.key(ctx, 4, pkg) }
                             }
-                            OutlinedButton(
-                                onClick = { perform("key") { VirtualDisplay.key(ctx, 3, pkg) } },
-                                enabled = busy.isEmpty() && running,
-                            ) {
-                                Icon(Icons.Default.Home, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(2.dp))
-                                Text("Home")
+                            RemoteKey("Home", Icons.Default.Home, busy.isEmpty() && running) {
+                                perform("key") { VirtualDisplay.key(ctx, 3, pkg) }
                             }
-                            OutlinedButton(
-                                onClick = { showText = true },
-                                enabled = busy.isEmpty() && running,
-                            ) {
-                                Icon(Icons.Default.Create, null, Modifier.size(16.dp))
-                                Spacer(Modifier.width(2.dp))
-                                Text(if (zh) "输入" else "Text")
+                            RemoteKey(if (zh) "最近" else "Recents", Icons.Default.List, busy.isEmpty() && running) {
+                                perform("key") { VirtualDisplay.key(ctx, 187, pkg) }
                             }
-                            Spacer(Modifier.weight(1f))
+                            RemoteKey(if (zh) "电源" else "Power", Icons.Default.PowerSettingsNew, busy.isEmpty() && running) {
+                                perform("key") { VirtualDisplay.key(ctx, 26, pkg) }
+                            }
+                            RemoteKey(if (zh) "输入" else "Text", Icons.Default.Create, busy.isEmpty() && running) {
+                                showText = true
+                            }
+                            // 设备侧等画面变化：一次往返 + 只回传变化后的那一帧
+                            RemoteKey(if (zh) "等变化" else "Wait", null, busy.isEmpty() && running) {
+                                perform("wait") {
+                                    val f = VirtualDisplay.waitFrame(ctx, pkg, 20)
+                                    val s2 = f?.shot
+                                    if (s2 != null) {
+                                        bitmap = BitmapFactory.decodeFile(s2.file.absolutePath)
+                                        shot = s2
+                                    }
+                                    JSONObject().put("ok", f != null).put("changed", f?.changed ?: false)
+                                }
+                            }
+                            RemoteKey(if (zh) "全屏" else "Zoom", null, bitmap != null) { fullView = true }
+                            RemoteKey(
+                                if (recording) (if (zh) "停止录制" else "Stop rec") else (if (zh) "录制" else "Rec"),
+                                null,
+                                busy.isEmpty() && running,
+                            ) {
+                                perform("record") {
+                                    if (!recording) {
+                                        val r = VirtualDisplay.recordStart(ctx, 60, 4_000_000)
+                                        if (r.optBoolean("ok", false)) {
+                                            recording = true
+                                            recPath = r.optString("file")
+                                        }
+                                        r
+                                    } else {
+                                        val f = VirtualDisplay.recordStop(ctx)
+                                        recording = false
+                                        if (f != null) recPath = f.absolutePath
+                                        JSONObject().put("ok", f != null).put("file", f?.absolutePath ?: "")
+                                    }
+                                }
+                            }
+                        }
+                        val meta = buildString {
                             if (shot != null) {
-                                Text(
-                                    "${shot!!.width}×${shot!!.height} · ${shot!!.bytes / 1024}KB",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontFamily = FontFamily.Monospace,
-                                )
+                                append(shot!!.width).append('×').append(shot!!.height)
+                                append(" · ").append(shot!!.bytes / 1024).append("KB")
                             }
+                            if (recPath.isNotBlank()) {
+                                if (isNotEmpty()) append("  ·  ")
+                                append(if (recording) (if (zh) "录制中" else "recording") else recPath.substringAfterLast('/'))
+                            }
+                        }
+                        if (meta.isNotBlank()) {
+                            Text(
+                                meta,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 2,
+                            )
                         }
                     }
                 }
@@ -606,6 +699,46 @@ internal fun VirtualDisplayPage(t: UiText, onOpenPermissions: () -> Unit = {}) {
                             maxLines = 16,
                             overflow = TextOverflow.Ellipsis,
                         )
+                    }
+                }
+            }
+        }
+    }
+
+    if (fullView && bitmap != null) {
+        val bmp = bitmap!!
+        Dialog(
+            onDismissRequest = { fullView = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            var scale by remember { mutableStateOf(1f) }
+            var pan by remember { mutableStateOf(Offset.Zero) }
+            val ts = rememberTransformableState { zoom, panChange, _ ->
+                scale = (scale * zoom).coerceIn(1f, 8f)
+                pan += panChange
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .padding(8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = null,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer(scaleX = scale, scaleY = scale, translationX = pan.x, translationY = pan.y)
+                        .transformable(ts),
+                    contentScale = ContentScale.Fit,
+                )
+                Row(Modifier.align(Alignment.TopEnd)) {
+                    TextButton(onClick = { scale = 1f; pan = Offset.Zero }) {
+                        Text(if (zh) "复位" else "Reset", color = Color.White)
+                    }
+                    IconButton(onClick = { fullView = false }) {
+                        Icon(Icons.Default.Close, null, tint = Color.White)
                     }
                 }
             }
@@ -715,6 +848,27 @@ internal fun VirtualDisplayPage(t: UiText, onOpenPermissions: () -> Unit = {}) {
  * 不用 detectTapGestures + detectDragGestures 叠加（同一次 down 会被两个 detector
  * 抢，表现为「点一下也滑一下」），这里只有一个手势循环，判定权在本地。
  */
+/** 遥控按键（紧凑的一行 chip 式按钮；icon 为 null 时只显示文字）。 */
+@Composable
+private fun RemoteKey(
+    label: String,
+    icon: ImageVector?,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        if (icon != null) {
+            Icon(icon, null, Modifier.size(15.dp))
+            Spacer(Modifier.width(3.dp))
+        }
+        Text(label, style = MaterialTheme.typography.labelSmall)
+    }
+}
+
 private suspend fun PointerInputScope.remoteTouch(
     onTap: (Offset) -> Unit,
     onSwipe: (Offset, Offset, Int) -> Unit,

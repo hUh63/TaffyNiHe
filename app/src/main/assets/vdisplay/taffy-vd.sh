@@ -242,6 +242,28 @@ swipe)
     echo "OK=false"; echo "ERROR=input_failed"; echo "DISPLAY=$D"; exit 1
   fi
   ;;
+# 长按：同点 swipe 800ms（等价 long press，不需要 root 注入库）
+longpress)
+  D=$(cur_disp "$4")
+  [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
+  if input -d "$D" swipe "$2" "$3" "$2" "$3" 800 2>/dev/null; then
+    echo "OK=true"; echo "DISPLAY=$D"
+  else
+    echo "OK=false"; echo "ERROR=input_failed"; echo "DISPLAY=$D"; exit 1
+  fi
+  ;;
+# 双击：两次 tap 之间 120ms（设备侧连发，省一次往返）
+dtap)
+  D=$(cur_disp "$4")
+  [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
+  input -d "$D" tap "$2" "$3" 2>/dev/null
+  sleep 0.12
+  if input -d "$D" tap "$2" "$3" 2>/dev/null; then
+    echo "OK=true"; echo "DISPLAY=$D"
+  else
+    echo "OK=false"; echo "ERROR=input_failed"; echo "DISPLAY=$D"; exit 1
+  fi
+  ;;
 key)
   D=$(cur_disp "$3")
   [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
@@ -261,18 +283,127 @@ text)
   fi
   ;;
 shot)
-  # 参数只有可选包名：路径固定落在 /data/local/tmp/.vs（MediaStore 不扫描），
-  # 调用方取走后立即删除，避免把截图写进相册。
+  # shot [pkg] [force]
+  #  - 路径固定落在 /data/local/tmp/.vs（MediaStore 不扫描），调用方取走后立即删除；
+  #  - 默认按 md5 去重：画面与上一张完全相同就只回 UNCHANGED=1（自动刷新时 90% 的帧是静止的，
+  #    省掉整帧 base64 回传）；force=1 时强制返回画面。
   mkdir -p "$SHOT_DIR" 2>/dev/null
   P=$SHOT_DIR/vd-$$-$(date +%s).png
   D=$(cur_disp "$2")
+  FORCE=$3
   [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
   rm -f "$P"
-  if shot_disp "$D" "$P"; then
-    SZ=$(stat -c %s "$P" 2>/dev/null || echo 0)
-    echo "OK=true"; echo "SHOT=$P"; echo "SIZE=$SZ"; echo "DISPLAY=$D"
-  else
+  if ! shot_disp "$D" "$P"; then
     echo "OK=false"; echo "ERROR=shot_failed"; echo "DISPLAY=$D"; exit 1
+  fi
+  SZ=$(stat -c %s "$P" 2>/dev/null || echo 0)
+  NEW=$(md5sum "$P" 2>/dev/null | cut -d' ' -f1)
+  OLD=$(cat "$SHOT_DIR/last-$D.md5" 2>/dev/null)
+  if [ "$FORCE" != "1" ] && [ -n "$OLD" ] && [ "$OLD" = "$NEW" ]; then
+    rm -f "$P"
+    echo "OK=true"; echo "UNCHANGED=1"; echo "MD5=$NEW"; echo "SIZE=$SZ"; echo "DISPLAY=$D"
+    exit 0
+  fi
+  [ -n "$NEW" ] && echo "$NEW" > "$SHOT_DIR/last-$D.md5"
+  echo "OK=true"; echo "SHOT=$P"; echo "SIZE=$SZ"; echo "MD5=$NEW"; echo "DISPLAY=$D"
+  ;;
+# 等到画面发生变化（设备侧轮询，避免 App 反复往返）：
+#   wait [timeoutSec] [pkg]
+wait)
+  T=${2:-20}
+  [ "$T" -gt 30 ] 2>/dev/null && T=30
+  [ "$T" -lt 2 ] 2>/dev/null && T=2
+  D=$(cur_disp "$3")
+  [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
+  A=$SHOT_DIR/w-$D-a.png
+  B=$SHOT_DIR/w-$D-b.png
+  if ! shot_disp "$D" "$A"; then echo "OK=false"; echo "ERROR=shot_failed"; exit 1; fi
+  H1=$(md5sum "$A" 2>/dev/null | cut -d' ' -f1)
+  EL=0
+  while [ $EL -lt $((T * 1000)) ]; do
+    sleep 0.4
+    EL=$((EL + 400))
+    if ! shot_disp "$D" "$B"; then break; fi
+    H2=$(md5sum "$B" 2>/dev/null | cut -d' ' -f1)
+    if [ "$H1" != "$H2" ]; then
+      echo "OK=true"; echo "CHANGED=1"; echo "SHOT=$B"
+      echo "SIZE=$(stat -c %s "$B" 2>/dev/null || echo 0)"
+      echo "WAITED=$EL"; echo "DISPLAY=$D"
+      rm -f "$A"
+      exit 0
+    fi
+  done
+  rm -f "$A" "$B"
+  echo "OK=true"; echo "CHANGED=0"; echo "WAITED=$EL"; echo "DISPLAY=$D"
+  ;;
+# 列出虚拟屏上的任务：TASK<n>=<taskId>|<pkg>|<visible>
+tasks)
+  D=$(kv display)
+  [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
+  echo "OK=true"; echo "DISPLAY=$D"
+  dumpsys activity activities 2>/dev/null | awk -v want="$D" '
+    /^Display #/ { cur = substr($2, 2); next }
+    cur != want { next }
+    /^  \* Task\{/ {
+      if (id != "") printf "TASK%d=%s|%s|%s\n", n, id, pkg, vis
+      n++; id=""; pkg=""; vis="0"
+      if (match($0, /#[0-9]+/)) id = substr($0, RSTART+1, RLENGTH-1)
+      if (match($0, /A=[0-9]+:[^ }]+/)) { pkg = substr($0, RSTART, RLENGTH); sub(/^A=[0-9]+:/, "", pkg) }
+      if ($0 ~ /visible=true/) vis="1"
+    }
+    END { if (id != "") printf "TASK%d=%s|%s|%s\n", n, id, pkg, vis }'
+  ;;
+# 把单个任务搬到主屏（其余任务留在虚拟屏）
+parktask)
+  T=$2
+  [ -z "$T" ] && { echo "OK=false"; echo "ERROR=task_required"; exit 1; }
+  cmd activity display move-stack "$T" 0 >/dev/null 2>&1 || am display move-stack "$T" 0 >/dev/null 2>&1
+  sleep 1
+  echo "OK=true"; echo "MOVED=$T"
+  ;;
+# 录屏（虚拟屏），默认 60s / 4Mbps；stop 时返回文件路径
+record)
+  SUB=$2
+  mkdir -p "$SHOT_DIR" 2>/dev/null
+  if [ "$SUB" = "stop" ]; then
+    PIDF=$SHOT_DIR/rec.pid
+    if [ -f "$PIDF" ]; then
+      PID=$(cat "$PIDF" 2>/dev/null)
+      [ -n "$PID" ] && kill -INT "$PID" 2>/dev/null
+      sleep 1
+      rm -f "$PIDF"
+    fi
+    F=$(ls -t "$SHOT_DIR"/rec-*.mp4 2>/dev/null | head -1)
+    if [ -n "$F" ]; then
+      echo "OK=true"; echo "FILE=$F"
+      echo "SIZE=$(stat -c %s "$F" 2>/dev/null || echo 0)"
+    else
+      echo "OK=false"; echo "ERROR=no_recording"
+    fi
+    exit 0
+  fi
+  D=$(kv display)
+  [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
+  if ! command -v screenrecord >/dev/null 2>&1; then
+    echo "OK=false"; echo "ERROR=screenrecord_missing"; exit 1
+  fi
+  TL=${3:-60}
+  [ "$TL" -gt 180 ] 2>/dev/null && TL=180
+  BR=${4:-4000000}
+  keep=$(ls -t "$SHOT_DIR"/rec-*.mp4 2>/dev/null | head -1)
+  for old in $(ls -t "$SHOT_DIR"/rec-*.mp4 2>/dev/null); do
+    [ "$old" = "$keep" ] && continue
+    rm -f "$old"
+  done
+  P=$SHOT_DIR/rec-$(date +%s).mp4
+  rm -f "$P"
+  ( screenrecord --display-id "$D" --time-limit "$TL" --bit-rate "$BR" "$P" > "$SHOT_DIR/rec.log" 2>&1 & echo $! > "$SHOT_DIR/rec.pid" )
+  sleep 0.6
+  if [ -f "$SHOT_DIR/rec.pid" ]; then
+    echo "OK=true"; echo "FILE=$P"; echo "PID=$(cat "$SHOT_DIR/rec.pid" 2>/dev/null)"
+  else
+    echo "OK=false"; echo "ERROR=record_start_failed"
+    tail -n 3 "$SHOT_DIR/rec.log" 2>/dev/null | sed 's/^/LN=/'
   fi
   ;;
 # 把虚拟屏任务搬到主屏「后台」：不抢前台，尽量保留用户正在用的 App
@@ -323,7 +454,7 @@ takeover)
   ;;
 *)
   echo "ERROR=unknown_action"
-  echo "USAGE=start|stop|status|info|diag|log|launch <pkg> [activity]|where [pkg]|tap x y [pkg]|swipe x1 y1 x2 y2 [ms] [pkg]|key CODE [pkg]|text S [pkg]|shot [pkg]|park|takeover"
+  echo "USAGE=start|stop|status|info|diag|log|launch <pkg> [activity]|where [pkg]|tasks|tap x y [pkg]|longpress x y [pkg]|dtap x y [pkg]|swipe x1 y1 x2 y2 [ms] [pkg]|key CODE [pkg]|text S [pkg]|shot [pkg] [force]|wait [sec] [pkg]|park|parktask <taskId>|takeover|record start [sec] [bps]|record stop"
   exit 1
   ;;
 esac

@@ -34,9 +34,10 @@ object VirtualDisplayTool {
         ) {
             objectSchema(props {
                 "action".oneOf(
-                    "status (默认) | start | stop | open | launch | tap | swipe | key | text | shot | park | takeover | where | apps | info | diag | log | deploy（open = 启动+投放+等首帧+截图，一步到位）",
+                    "status (默认) | start | stop | open | launch | tap | swipe | key | text | shot | park | takeover | where | apps | info | diag | log | deploy | tasks | parktask | longpress | doubletap | wait | record（open = 启动+投放+等首帧+截图；wait = 设备侧等画面变化；tasks = 列虚拟屏任务；record = 录屏）",
                     "status", "start", "stop", "launch", "tap", "swipe", "key", "text",
                     "shot", "park", "takeover", "where", "apps", "info", "diag", "log", "deploy", "open",
+                    "tasks", "parktask", "longpress", "doubletap", "wait", "record",
                 )
                 "pkg" str "包名（launch/where/tap/swipe/key/text/shot 的可选目标；给出时会自动跟随该应用当前所在的显示器）"
                 "activity" str "launch: Activity 类名（不含包名）；留空则解析 launcher"
@@ -54,6 +55,11 @@ object VirtualDisplayTool {
                 "query" str "apps: 按包名/应用名过滤"
                 "limit" int "apps: 返回条数（默认 60）"
                 "settleMs" int "open: 投放后等待首帧的毫秒数（默认 800）"
+                "force" bool "shot: 跳过 md5 去重，强制返回画面（默认 false）"
+                "taskId" int "parktask: 要搬回主屏的任务 id（来自 tasks）"
+                "mode" oneOf("record: start (默认) | stop", "start", "stop")
+                "timeoutSec" int "wait: 最多等多少秒（默认 20，上限 30）；record: 录制时长秒数（默认 60，上限 180）"
+                "bitRate" int "record: 码率（默认 4000000）"
             })
         }
 
@@ -97,6 +103,12 @@ object VirtualDisplayTool {
                     ok(VirtualDisplay.text(ctx.context, t, pkg))
                 }
                 "shot" -> shot(ctx, args, pkg)
+                "wait" -> wait(ctx, args, pkg)
+                "tasks" -> ok(tasksJson(ctx))
+                "parktask" -> ok(VirtualDisplay.parkTask(ctx.context, args.optInt("taskId", -1)))
+                "longpress" -> ok(VirtualDisplay.longPress(ctx.context, args.optInt("x", -1), args.optInt("y", -1), pkg))
+                "doubletap" -> ok(VirtualDisplay.doubleTap(ctx.context, args.optInt("x", -1), args.optInt("y", -1), pkg))
+                "record" -> record(ctx, args)
                 "park" -> ok(VirtualDisplay.park(ctx.context))
                 "takeover" -> ok(VirtualDisplay.takeover(ctx.context))
                 "apps" -> ok(listApps(ctx, args.optString("query", ""), args.optInt("limit", 60)))
@@ -105,14 +117,75 @@ object VirtualDisplayTool {
         }
 
         private fun shot(ctx: ToolContext, args: JSONObject, pkg: String): JSONObject {
-            val shot = VirtualDisplay.shot(ctx.context, pkg)
+            val frame = VirtualDisplay.shot(ctx.context, pkg, args.optBoolean("force", false))
                 ?: return err(
                     "SHOT_FAILED",
                     "截图失败：显示器未运行、或该应用位于无法截取的显示器（锁屏/息屏时也会失败）",
                     "pkg", pkg,
                 )
+            val s = frame.shot
+            if (!frame.changed || s == null) {
+                val o = JSONObject()
+                o.put("unchanged", true)
+                o.put("hint", "画面与上一帧完全相同（设备侧 md5 去重，未回传字节）。需要强制取图请传 force=true。")
+                return ok(o)
+            }
+            return ok(shotJson(s, args.optBoolean("inline", false)))
+        }
+
+        /**
+         * 设备侧等待画面变化。AI 端「点一下 → 等加载完 → 看结果」原本是
+         * shot / sleep / shot 多次往返，这里一次调用搞定，且只回传变化后的那一帧。
+         */
+        private fun wait(ctx: ToolContext, args: JSONObject, pkg: String): JSONObject {
+            val t = args.optInt("timeoutSec", 20)
+            val frame = VirtualDisplay.waitFrame(ctx.context, pkg, t)
+                ?: return err("WAIT_FAILED", "等待失败：显示器未运行或截图不可用", "pkg", pkg)
+            val o = JSONObject()
+            o.put("changed", frame.changed)
+            o.put("timeoutSec", t.coerceIn(2, 30))
+            val s = frame.shot
+            if (s != null) {
+                o.put("shot", shotJson(s, args.optBoolean("inline", false)))
+            } else {
+                o.put("hint", "超时内画面没有变化（可能是静态页，或操作没生效）")
+            }
+            return ok(o)
+        }
+
+        private fun tasksJson(ctx: ToolContext): JSONObject {
+            val rows = VirtualDisplay.tasks(ctx.context)
+            val arr = JSONArray()
+            for (r in rows) {
+                val o = JSONObject()
+                o.put("taskId", r.taskId)
+                o.put("package", r.pkg)
+                o.put("visible", r.visible)
+                arr.put(o)
+            }
+            val o = JSONObject()
+            o.put("count", rows.size)
+            o.put("tasks", arr)
+            return o
+        }
+
+        private fun record(ctx: ToolContext, args: JSONObject): JSONObject {
+            val mode = args.optString("mode", "start").ifBlank { "start" }
+            if (mode == "stop") {
+                val f = VirtualDisplay.recordStop(ctx.context)
+                    ?: return err("RECORD_STOP_FAILED", "没有正在进行的录制，或取回失败")
+                val o = JSONObject()
+                o.put("file", f.absolutePath)
+                o.put("bytes", f.length())
+                return ok(o)
+            }
+            val secs = args.optInt("timeoutSec", 60).coerceIn(5, 180)
+            return ok(VirtualDisplay.recordStart(ctx.context, secs, args.optInt("bitRate", 4_000_000)))
+        }
+
+        private fun shotJson(shot: VirtualDisplay.Shot, inline: Boolean): JSONObject {
             val o = shot.toJson()
-            if (args.optBoolean("inline", false)) {
+            if (inline) {
                 // 内联只给「够小」的图，避免把 MCP 响应撑爆（服务端自带上限）
                 runCatching {
                     val bytes = shot.file.readBytes()
@@ -123,88 +196,7 @@ object VirtualDisplayTool {
                     }
                 }
             }
-            return ok(o)
-        }
-
-        /**
-         * 一步到位：必要时启屏 → 投放 → 等首帧 → 截图。
-         *
-         * AI 客户端原本要 start/launch/shot 三次往返（每次几百毫秒到数秒），
-         * 这里合成一次调用，并把每段结果都带回去便于定位卡在哪一步。
-         */
-        private fun open(ctx: ToolContext, args: JSONObject): JSONObject {
-            val pkg = args.optString("pkg", "")
-            if (pkg.isBlank()) return err("ARGUMENT_REQUIRED", "open 需要 pkg", "pkg", pkg)
-            if (!VirtualDisplay.available()) return noChannel()
-            val dep = VirtualDisplay.deploy(ctx.context)
-            if (dep["OK"] != "true") {
-                return err("DEPLOY_FAILED", "宿主部署失败", "deploy", dep)
-            }
-            val st = VirtualDisplay.status(ctx.context)
-            var started = false
-            if (!st.optBoolean("running", false)) {
-                val s = VirtualDisplay.start(ctx.context)
-                if (!s.optBoolean("ok", false)) {
-                    return ok(JSONObject().put("stage", "start").put("result", s))
-                }
-                started = true
-            }
-            val l = VirtualDisplay.launch(ctx.context, pkg, args.optString("activity", ""))
-            if (!l.optBoolean("ok", false)) {
-                return ok(JSONObject().put("stage", "launch").put("result", l))
-            }
-            runCatching { Thread.sleep(args.optInt("settleMs", 800).coerceIn(0, 8000).toLong()) }
-            val shot = VirtualDisplay.shot(ctx.context, pkg)
-            val o = JSONObject()
-            o.put("stage", "shot")
-            o.put("started", started)
-            o.put("launch", l)
-            if (shot == null) {
-                o.put("shotFailed", true)
-                o.put("hint", "起屏与投放成功，但截图失败（可能仍在冷启动、或该画面不可截取）")
-            } else {
-                o.put("shot", shot.toJson())
-                if (args.optBoolean("inline", false)) {
-                    runCatching {
-                        val bytes = shot.file.readBytes()
-                        if (bytes.size <= 512 * 1024) o.put("base64", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
-                    }
-                }
-            }
-            return ok(o)
-        }
-
-        /**
-         * 可启动应用清单（5 分钟进程内缓存）。
-         *
-         * queryIntentActivities 在装了两三百个应用的机器上要几十毫秒到上百毫秒，
-         * 而 AI 端经常连问几次「有哪些应用」—— 缓存掉这段重复解析。
-         */
-        @Volatile private var appsCacheAt = 0L
-        @Volatile private var appsCache: List<Triple<String, String, String>> = emptyList()
-        private val appsLock = Any()
-
-        private fun allApps(ctx: ToolContext): List<Triple<String, String, String>> {
-            val now = System.currentTimeMillis()
-            if (now - appsCacheAt < 300_000L && appsCache.isNotEmpty()) return appsCache
-            synchronized(appsLock) {
-                if (now - appsCacheAt < 300_000L && appsCache.isNotEmpty()) return appsCache
-                val pm = ctx.context.packageManager
-                val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                val rs = runCatching { pm.queryIntentActivities(intent, PackageManager.MATCH_ALL) }
-                    .getOrDefault(emptyList())
-                val out = ArrayList<Triple<String, String, String>>(rs.size)
-                for (ri in rs) {
-                    val ai = ri.activityInfo ?: continue
-                    val p = ai.packageName ?: continue
-                    if (p == ctx.context.packageName) continue
-                    val label = runCatching { ai.loadLabel(pm)?.toString() ?: p }.getOrDefault(p)
-                    out.add(Triple(label, p, ai.name ?: ""))
-                }
-                appsCache = out.distinctBy { it.second }.sortedBy { it.first.lowercase() }
-                appsCacheAt = now
-                return appsCache
-            }
+            return o
         }
 
         private fun listApps(ctx: ToolContext, query: String, limit: Int): JSONObject {

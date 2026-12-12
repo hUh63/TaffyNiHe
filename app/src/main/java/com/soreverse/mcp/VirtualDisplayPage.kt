@@ -1,7 +1,6 @@
 package com.soreverse.mcp
 
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
@@ -238,12 +237,14 @@ internal fun VirtualDisplayPage(t: UiText, onOpenPermissions: () -> Unit = {}) {
         apps = withContext(Dispatchers.IO) {
             val pm = ctx.packageManager
             val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val rs = runCatching { pm.queryIntentActivities(intent, PackageManager.MATCH_ALL) }
+            // 0（而不是 MATCH_ALL）：MATCH_ALL 会把被停用的组件也列出来，选中后启动必然失败
+            val rs = runCatching { pm.queryIntentActivities(intent, 0) }
                 .getOrDefault(emptyList())
             rs.mapNotNull { ri ->
                 val ai = ri.activityInfo ?: return@mapNotNull null
                 val p = ai.packageName ?: return@mapNotNull null
                 if (p == ctx.packageName) return@mapNotNull null
+                if (!ai.enabled) return@mapNotNull null
                 val label = runCatching { ai.loadLabel(pm)?.toString() ?: p }.getOrDefault(p)
                 label to p
             }.distinctBy { it.second }.sortedBy { it.first.lowercase() }.take(400)

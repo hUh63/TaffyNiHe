@@ -51,17 +51,34 @@ MCP 客户端调 `taffy_vdisplay`：
 
 ```json
 {"action":"start"}
-{"action":"launch","pkg":"com.tencent.mm"}
-{"action":"shot"}                       // 返回本地文件路径
-{"action":"shot","inline":true}         // 同时返回 base64（≤512KB）
+{"action":"open","pkg":"com.tencent.mm"}          // 一步：启屏 + 投放 + 等首帧 + 截图
+{"action":"launch","pkg":"com.tencent.mm"}        // 单独投放
+{"action":"shot"}                                 // 返回本地文件路径
+{"action":"shot","force":true,"inline":true}      // 跳过去重 + 同时返回 base64（≤512KB）
 {"action":"tap","x":360,"y":732}
+{"action":"longpress","x":360,"y":732}
+{"action":"doubletap","x":360,"y":732}
 {"action":"swipe","x1":360,"y1":1200,"x2":360,"y2":400,"durationMs":300}
 {"action":"text","text":"hello"}
 {"action":"key","keyCode":4}
+{"action":"wait","timeoutSec":15}                 // 设备侧等画面变化后才返回
+{"action":"tasks"}                                // 虚拟屏上的任务列表
+{"action":"parktask","taskId":3105}
+{"action":"record","mode":"start","timeoutSec":30}
+{"action":"record","mode":"stop"}                 // 返回取回的 mp4 路径
 {"action":"park"}
 {"action":"takeover"}
 {"action":"status"}
 ```
+
+### 省流量/省往返的两个关键点
+
+1. **截图 md5 去重**：`shot` 默认比较「上一帧的 md5」，画面完全相同就只回
+   `{"unchanged":true}`，不产生整帧回传。自动刷新时绝大多数帧是静止的 —— 一帧
+   1~1.5MB，去重后静止画面几乎零传输。需要强制取图时传 `force:true`。
+2. **设备侧等变化**：`wait` 在设备上轮询（400ms 一次）直到画面变化，只回传变化后
+   的那一帧。AI 端「点一下 → 等加载 → 看结果」从 `shot / sleep / shot` 多次往返
+   变成一次调用。上限 30s，超时返回 `changed:false`（说明操作没生效或页面是静态的）。
 
 `pkg` 作为可选尾参时，输入注入会**自动跟随**该应用当前所在的显示器（用户把
 App 接到主屏后，后续操作自动打在主屏上，不需要重新配置）。

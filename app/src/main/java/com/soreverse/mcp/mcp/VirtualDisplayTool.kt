@@ -1,7 +1,6 @@
 package com.soreverse.mcp.mcp
 
 import android.content.Intent
-import android.content.pm.PackageManager
 import com.soreverse.mcp.core.VirtualDisplay
 import com.soreverse.mcp.core.err
 import com.soreverse.mcp.core.ok
@@ -57,7 +56,7 @@ object VirtualDisplayTool {
                 "settleMs" int "open: 投放后等待首帧的毫秒数（默认 800）"
                 "force" bool "shot: 跳过 md5 去重，强制返回画面（默认 false）"
                 "taskId" int "parktask: 要搬回主屏的任务 id（来自 tasks）"
-                "mode" oneOf("record: start (默认) | stop", "start", "stop")
+                "mode".oneOf("record: start (默认) | stop", "start", "stop")
                 "timeoutSec" int "wait: 最多等多少秒（默认 20，上限 30）；record: 录制时长秒数（默认 60，上限 180）"
                 "bitRate" int "record: 码率（默认 4000000）"
             })

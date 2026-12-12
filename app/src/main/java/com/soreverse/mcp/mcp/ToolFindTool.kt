@@ -7,7 +7,6 @@ import com.soreverse.mcp.core.ok
 import com.soreverse.mcp.core.str
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 工具发现（tool discovery）。
@@ -32,44 +31,7 @@ object ToolFindTool {
         return if (t.length <= max) t else t.take(max - 1) + "…"
     }
 
-    // schema 构造要走一遍 builder；find 每次最多回 100 条，连续检索时没必要重建。
-    // 同一份缓存喂给 required / example / inputSchema 三处，避免各算一遍。
-    private val schemaCache = ConcurrentHashMap<String, JSONObject>()
-
-    private fun schemaOf(handler: ToolHandler): JSONObject =
-        schemaCache.getOrPut(handler.meta.name) {
-            runCatching { handler.meta.schemaBuilder(SchemaBuilder) }.getOrNull() ?: JSONObject()
-        }
-
-    private fun requiredArgs(handler: ToolHandler): List<String> {
-        val arr = schemaOf(handler).optJSONArray("required") ?: return emptyList()
-        return (0 until arr.length()).mapNotNull { arr.optString(it).takeIf(String::isNotBlank) }
-    }
-
-    private fun placeholder(type: String): String = when (type) {
-        "integer", "number" -> "0"
-        "boolean" -> "false"
-        "array" -> "[]"
-        "object" -> "{}"
-        else -> "\"…\""
-    }
-
-    /**
-     * 一条可直接照抄的调用骨架（`name(必填参数=占位)`）。
-     *
-     * 「先发现再调用」的最后一步是参数名：只给 required 列表，模型仍可能写错键名/类型。
-     * 给一条骨架，等于把这一步也做薄了。
-     */
-    private fun exampleOf(handler: ToolHandler): String {
-        val req = requiredArgs(handler)
-        if (req.isEmpty()) return handler.meta.name
-        val props = schemaOf(handler).optJSONObject("properties")
-        val args = req.joinToString(", ") { key ->
-            val t = props?.optJSONObject(key)?.optString("type").orEmpty()
-            key + "=" + placeholder(t)
-        }
-        return handler.meta.name + "(" + args + ")"
-    }
+    // schema / required / example 统一走 ToolExample（与 App 内工具详情同一份实现）
 
     private fun clsName(handler: ToolHandler): String = when (handler.meta.cls) {
         ToolClass.CORE -> "core"
@@ -211,10 +173,10 @@ object ToolFindTool {
                     .put("class", clsName(h))
                     .put("heavy", m.heavy)
                     .put("advertised", advertisedOf(h))
-                    .put("required", JSONArray(requiredArgs(h)))
+                    .put("required", JSONArray(ToolExample.required(h)))
                     .put("summary", brief(m.zh.ifBlank { m.en }))
-                item.put("example", exampleOf(h))
-                if (includeSchema) item.put("inputSchema", schemaOf(h))
+                item.put("example", ToolExample.of(h))
+                if (includeSchema) item.put("inputSchema", ToolExample.schemaOf(h))
                 if (includeUsage) {
                     val u = usageOf(h)
                     item.put("calls", u?.calls ?: 0L)

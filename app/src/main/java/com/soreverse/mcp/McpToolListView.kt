@@ -632,6 +632,39 @@ private fun ToolDetailDialog(
                         )
                     }
                 }
+                // 调用骨架：把「复制 → 粘给模型/终端」的距离缩到 0，比只给参数表更省事
+                val example = remember(handler) { com.soreverse.mcp.mcp.ToolExample.of(handler) }
+                Surface(shape = RoundedCornerShape(AppShape.sm), color = cs.surfaceContainerHigh) {
+                    Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                if (zh) "调用骨架" else "Call shape",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = AppText.label,
+                                color = cs.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(
+                                onClick = {
+                                    runCatching {
+                                        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                        cm.setPrimaryClip(android.content.ClipData.newPlainText("taffy-example", example))
+                                        Toast.makeText(context, if (zh) "已复制调用骨架" else "Call shape copied", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                            ) { Text(if (zh) "复制" else "Copy", fontSize = AppText.label) }
+                        }
+                        Text(
+                            example,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = AppText.label,
+                            modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                        )
+                    }
+                }
                 GroupDivider()
                 Text(
                     if (zh) "参数" else "Parameters",

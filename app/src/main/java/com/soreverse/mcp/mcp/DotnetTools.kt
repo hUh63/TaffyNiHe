@@ -73,161 +73,6 @@ object DotnetTools {
 
     // ── .NET 分析 ──
 
-    val dotnetDetect = BinaryEngineToolHandler(
-        ToolMeta("taffy_dotnet_detect",
-            "检测 .NET/Mono 程序集并返回诊断信息（MZ/PE/CLR 头、BSJB 签名、流信息）",
-            "Detect .NET/Mono assembly and return diagnostics: MZ/PE/CLR headers, BSJB signature, stream info.",
-            "dotnet", ToolClass.CORE, heavy = true,
-        ) { objectSchema(props {
-            "workspaceId" str "工作区 ID"
-            "editSessionId" str "编辑会话 ID（可选）"
-        }) }
-    ) { e, a, _ -> e.dotnetDetect(a.str("workspaceId"), a.str("editSessionId").ifBlank { null }) }
-
-    val dotnetListTypes = BinaryEngineToolHandler(
-        ToolMeta("taffy_dotnet_list_types",
-            "列出 .NET 程序集中的所有类型（类名/命名空间/类型标记）",
-            "List all .NET types in the assembly (class name, namespace, type token).",
-            "dotnet", ToolClass.CORE, heavy = true,
-        ) { objectSchema(props {
-            "workspaceId" str "工作区 ID"
-            "editSessionId" str "编辑会话 ID（可选）"
-        }) }
-    ) { e, a, _ -> e.dotnetListTypes(a.str("workspaceId"), a.str("editSessionId").ifBlank { null }) }
-
-    val dotnetListMethods = BinaryEngineToolHandler(
-        ToolMeta("taffy_dotnet_list_methods",
-            "列出 .NET 类型的方法（方法名/标记/IL 偏移/RVA）",
-            "List .NET methods (name, token, IL offset, RVA). Use typeFilter to narrow to a specific type token.",
-            "dotnet", ToolClass.CORE, heavy = true,
-        ) { objectSchema(props {
-            "workspaceId" str "工作区 ID"
-            "editSessionId" str "编辑会话 ID（可选）"
-            "typeFilter" int "过滤方法的类型令牌（0 = 所有类型）"
-        }) }
-    ) { e, a, _ -> e.dotnetListMethods(a.str("workspaceId"), a.str("editSessionId").ifBlank { null }, a.intValue("typeFilter", 0)) }
-
-    val dotnetListStrings = BinaryEngineToolHandler(
-        ToolMeta("taffy_dotnet_list_strings",
-            "列出 .NET 用户字符串（US 堆内容）",
-            "List .NET user strings from the #US heap.",
-            "dotnet", ToolClass.CORE, heavy = true,
-        ) { objectSchema(props {
-            "workspaceId" str "工作区 ID"
-            "editSessionId" str "编辑会话 ID（可选）"
-            "maxCount" int "返回字符串数量上限（默认 5000，最大 10000）"
-        }) }
-    ) { e, a, _ -> e.dotnetListStrings(a.str("workspaceId"), a.str("editSessionId").ifBlank { null }, a.intValue("maxCount", 5000)) }
-
-    val dotnetDumpIl = BinaryEngineToolHandler(
-        ToolMeta("taffy_dotnet_dump_il",
-            "转储 .NET 方法的 IL 字节码（hex + 操作码解析）",
-            "Dump IL bytecode for a .NET method (hex bytes + opcode disassembly).",
-            "dotnet", ToolClass.CORE, heavy = true,
-        ) { objectSchema(props {
-            "workspaceId" str "工作区 ID"
-            "editSessionId" str "编辑会话 ID（可选）"
-            "methodToken" str "方法令牌（hex，例如 0x06000001）"
-        }) }
-    ) { e, a, _ ->
-        val tokenStr = a.str("methodToken")
-        val token = parseToken(tokenStr)
-        if (token < 0) {
-            err("INVALID_TOKEN", "Invalid method token: $tokenStr (expected hex like 0x06000001)")
-        } else {
-            e.dotnetDumpIl(a.str("workspaceId"), a.str("editSessionId").ifBlank { null }, token)
-        }
-    }
-
-    val dotnetDisasm = BinaryEngineToolHandler(
-        ToolMeta("taffy_dotnet_disasm",
-            "反汇编 .NET 方法 IL（指令级反汇编 + 可选伪代码）",
-            "Disassemble .NET method IL (instruction-level disassembly + optional pseudocode).",
-            "dotnet", ToolClass.CORE, heavy = true,
-        ) { objectSchema(props {
-            "workspaceId" str "工作区 ID"
-            "editSessionId" str "编辑会话 ID（可选）"
-            "methodToken" str "方法令牌（hex，例如 0x06000001）"
-            "pseudoCode" bool "可用时包含伪代码（默认 false）"
-        }) }
-    ) { e, a, _ ->
-        val tokenStr = a.str("methodToken")
-        val token = parseToken(tokenStr)
-        if (token < 0) {
-            err("INVALID_TOKEN", "Invalid method token: $tokenStr (expected hex like 0x06000001)")
-        } else {
-            e.dotnetDisasm(a.str("workspaceId"), a.str("editSessionId").ifBlank { null }, token, a.bool("pseudoCode", false))
-        }
-    }
-
-    val dotnetResolveToken = BinaryEngineToolHandler(
-        ToolMeta("taffy_dotnet_resolve_token",
-            "解析 .NET 元数据标记（类型/方法/字段/字符串引用）",
-            "Resolve a .NET metadata token to its referenced entity (type/method/field/string).",
-            "dotnet", ToolClass.CORE, heavy = true,
-        ) { objectSchema(props {
-            "workspaceId" str "工作区 ID"
-            "editSessionId" str "编辑会话 ID（可选）"
-            "token" str "元数据令牌（hex，例如 0x06000001）"
-        }) }
-    ) { e, a, _ ->
-        val tokenStr = a.str("token")
-        val token = parseToken(tokenStr)
-        if (token < 0) {
-            err("INVALID_TOKEN", "Invalid token: $tokenStr (expected hex like 0x06000001)")
-        } else {
-            e.dotnetResolveToken(a.str("workspaceId"), a.str("editSessionId").ifBlank { null }, token)
-        }
-    }
-
-    // ── .NET 编辑 ──
-
-    val dotnetEditIl = BinaryEngineToolHandler(
-        ToolMeta("taffy_dotnet_edit_il",
-            "修改 .NET 方法的 IL 字节码（按 IL 偏移写入 hex 补丁）",
-            "Patch IL bytecode of a .NET method at a given IL offset. Requires an edit session.",
-            "dotnet", ToolClass.EXTRA, heavy = true,
-        ) { objectSchema(props {
-            "workspaceId" str "工作区 ID"
-            "editSessionId" str "编辑会话 ID（必填）"
-            "methodToken" str "方法令牌（hex，例如 0x06000001）"
-            "ilOffset" int "方法 IL 体内的字节偏移"
-            "hexData" str "要写入的十六进制字节（例如 2A 表示 ret）"
-            "dryRun" bool "预览而不应用（默认 false）"
-        }) }
-    ) { e, a, _ ->
-        val tokenStr = a.str("methodToken")
-        val token = parseToken(tokenStr)
-        if (token < 0) {
-            err("INVALID_TOKEN", "Invalid method token: $tokenStr (expected hex like 0x06000001)")
-        } else {
-            e.dotnetEditIl(
-                a.str("workspaceId"), a.str("editSessionId"),
-                token, a.intValue("ilOffset", 0),
-                a.str("hexData"), a.bool("dryRun", false)
-            )
-        }
-    }
-
-    val dotnetEditString = BinaryEngineToolHandler(
-        ToolMeta("taffy_dotnet_edit_string",
-            "修改 .NET 用户字符串（US 堆偏移写入新字符串）",
-            "Patch a .NET user string at the given US heap offset. Requires an edit session.",
-            "dotnet", ToolClass.EXTRA, heavy = true,
-        ) { objectSchema(props {
-            "workspaceId" str "工作区 ID"
-            "editSessionId" str "编辑会话 ID（必填）"
-            "usOffset" int "#US 堆中的字节偏移"
-            "newStr" str "新字符串内容（必须能放入原槽位）"
-            "dryRun" bool "预览而不应用（默认 false）"
-        }) }
-    ) { e, a, _ ->
-        e.dotnetEditString(
-            a.str("workspaceId"), a.str("editSessionId"),
-            a.intValue("usOffset", 0), a.str("newStr"), a.bool("dryRun", false)
-        )
-    }
-
     // ── PE 原始编辑（补充 somcp edit_* 仅支持 ELF 的缺口）──
 
     val peEditHex = BinaryEngineToolHandler(
@@ -476,21 +321,45 @@ object DotnetTools {
         }, required = listOf("action")) }
 
         override fun handle(ctx: ToolContext, args: JSONObject): JSONObject {
-            var act = args.str("action", "detect")
-
-            val h: ToolHandler? = when (act) {
-                "detect" -> dotnetDetect
-                "list_types" -> dotnetListTypes
-                "list_methods" -> dotnetListMethods
-                "list_strings" -> dotnetListStrings
-                "dump_il" -> dotnetDumpIl
-                "disasm" -> dotnetDisasm
-                "resolve_token" -> dotnetResolveToken
-                "edit_il" -> dotnetEditIl
-                "edit_string" -> dotnetEditString
-                else -> null
+            // 直接调引擎：原先 9 个「只为分派存在」的 handler 已内联，少一层对象与一份重复 schema
+            val e = ctx.binaryEngine
+                ?: return err("BINARY_ENGINE_UNAVAILABLE", "PE/.NET 引擎未初始化（BinaryEngine 实例缺失），无法执行该操作。")
+            val ws = args.str("workspaceId")
+            val esOpt = args.str("editSessionId").ifBlank { null }
+            val es = args.str("editSessionId")
+            return when (val act = args.str("action", "detect")) {
+                "detect" -> e.dotnetDetect(ws, esOpt)
+                "list_types" -> e.dotnetListTypes(ws, esOpt)
+                "list_methods" -> e.dotnetListMethods(ws, esOpt, args.intValue("typeFilter", 0))
+                "list_strings" -> e.dotnetListStrings(ws, esOpt, args.intValue("maxCount", 5000))
+                "dump_il" -> {
+                    val t = parseToken(args.str("methodToken"))
+                    if (t < 0) err("INVALID_TOKEN", "Invalid method token: ${args.str("methodToken")}")
+                    else e.dotnetDumpIl(ws, esOpt, t)
+                }
+                "disasm" -> {
+                    val t = parseToken(args.str("methodToken"))
+                    if (t < 0) err("INVALID_TOKEN", "Invalid method token: ${args.str("methodToken")}")
+                    else e.dotnetDisasm(ws, esOpt, t, args.bool("pseudoCode", false))
+                }
+                "resolve_token" -> {
+                    val t = parseToken(args.str("token"))
+                    if (t < 0) err("INVALID_TOKEN", "Invalid token: ${args.str("token")}")
+                    else e.dotnetResolveToken(ws, esOpt, t)
+                }
+                "edit_il" -> {
+                    val t = parseToken(args.str("methodToken"))
+                    if (t < 0) err("INVALID_TOKEN", "Invalid method token: ${args.str("methodToken")}")
+                    else e.dotnetEditIl(
+                        ws, es, t, args.intValue("ilOffset", 0),
+                        args.str("hexData"), args.bool("dryRun", false),
+                    )
+                }
+                "edit_string" -> e.dotnetEditString(
+                    ws, es, args.intValue("usOffset", 0), args.str("newStr"), args.bool("dryRun", false),
+                )
+                else -> err("UNKNOWN_ACTION", "Unknown taffy_dotnet action: $act")
             }
-            return h?.handle(ctx, args) ?: err("UNKNOWN_ACTION", "Unknown taffy_dotnet action: $act")
         }
     }
 

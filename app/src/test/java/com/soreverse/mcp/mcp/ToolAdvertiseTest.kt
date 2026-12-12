@@ -63,6 +63,15 @@ class ToolAdvertiseTest {
     }
 
     @Test
+    fun whitelistBeatsLean() {
+        // 用户在白名单里精确点名的工具，即使 generic 也不该被 lean 折叠
+        val util = Fake("taffy_text_convert", category = "device", generic = true)
+        assertTrue(ToolAdvertise.isAdvertised(util, noCats, setOf("taffy_text_convert"), lean = true, disabled = noDisabled))
+        // 未点名的 generic 仍折叠
+        assertFalse(ToolAdvertise.isAdvertised(util, noCats, setOf("taffy_so_open"), lean = true, disabled = noDisabled))
+    }
+
+    @Test
     fun leanHidesGenericOnly() {
         val util = Fake("taffy_device_info", category = "device", generic = true)
         val re = Fake("taffy_so_open")

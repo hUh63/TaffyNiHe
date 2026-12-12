@@ -51,9 +51,11 @@ object ToolAdvertise {
     ): Boolean {
         val m = handler.meta
         if (m.name in disabled) return false
-        if (lean && m.generic) return false
         if (m.cls == ToolClass.META) return true
+        // 白名单是「用户精确点名」：比 lean 的粗筛更具体，必须压过 generic 折叠。
+        // 否则点名了 taffy_text_convert 却仍被 lean 藏起来，看起来像没生效。
         if (names.isNotEmpty()) return m.name in names
+        if (lean && m.generic) return false
         if (cats.isNotEmpty() && m.category !in cats) return false
         return true
     }

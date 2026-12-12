@@ -88,7 +88,7 @@ import org.json.JSONObject
  * 所有特权 IO 都在 IO 线程执行；轮询只在本页可见时进行（离开组合即取消）。
  */
 @Composable
-internal fun VirtualDisplayPage(t: UiText) {
+internal fun VirtualDisplayPage(t: UiText, onOpenPermissions: () -> Unit = {}) {
     val zh = t.zh
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -302,9 +302,13 @@ internal fun VirtualDisplayPage(t: UiText) {
                                 Spacer(Modifier.width(6.dp))
                                 Text(
                                     if (zh) "需要 root 或已授权的 Shizuku" else "Root or granted Shizuku required",
+                                    modifier = Modifier.weight(1f),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.error,
                                 )
+                                TextButton(onClick = onOpenPermissions) {
+                                    Text(if (zh) "去授权" else "Grant", style = MaterialTheme.typography.labelSmall)
+                                }
                             }
                         }
                     }

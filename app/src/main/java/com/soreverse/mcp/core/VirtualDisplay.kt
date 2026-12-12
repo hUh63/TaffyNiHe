@@ -310,7 +310,7 @@ internal object VirtualDisplay {
         }
         exec("rm -f $path", 15)
         val dir = shotDir(ctx)
-        val f = File(dir, "shot-" + System.currentTimeMillis() + ".png")
+        val f = File(dir, "shot-" + System.currentTimeMillis() + "-" + (100..999).random() + ".png")
         runCatching {
             val tmp = File(dir, f.name + ".tmp")
             tmp.writeBytes(bytes)

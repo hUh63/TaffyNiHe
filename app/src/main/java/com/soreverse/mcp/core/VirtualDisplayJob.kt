@@ -200,7 +200,14 @@ internal object VirtualDisplayJob {
      * 启动一次运行（异步）。返回 `{runId, jobId, total}`；正在跑别的脚本时返回
      * `JOB_BUSY` + 当前 runId，调用方可以直接转去轮询那个 run。
      */
-    fun start(ctx: Context, job: Job, maxMs: Long = DEFAULT_MAX_MS, runner: StepRunner): JSONObject {
+    fun start(
+        ctx: Context,
+        job: Job,
+        maxMs: Long = DEFAULT_MAX_MS,
+        retries: Int = 0,
+        overrides: Map<String, String> = emptyMap(),
+        runner: StepRunner,
+    ): JSONObject {
         val arr = runCatching { JSONArray(job.steps) }.getOrNull()
             ?: return err("JOB_INVALID", "脚本步骤不是合法 JSON 数组", "jobId", job.id)
         if (arr.length() == 0) return err("JOB_EMPTY", "脚本没有步骤", "jobId", job.id)
@@ -220,7 +227,7 @@ internal object VirtualDisplayJob {
         current = run
         logAt(run, 0, "run", true, 0, "开始执行「${job.name}」共 ${expanded.length()} 步")
         val app = ctx.applicationContext
-        exec.execute { execute(app, job, expanded, run, maxMs, runner) }
+        exec.execute { execute(app, job, expanded, run, maxMs, retries.coerceIn(0, 3), overrides, runner) }
         return JSONObject()
             .put("ok", true)
             .put("runId", run.runId)
@@ -229,96 +236,36 @@ internal object VirtualDisplayJob {
             .put("total", run.total)
     }
 
-    private fun execute(ctx: Context, job: Job, steps: JSONArray, run: Run, maxMs: Long, runner: StepRunner) {
-        var failedAt = -1
-        val vars = LinkedHashMap<String, String>()
-        runCatching {
-            val o = JSONObject(job.vars)
-            for (k in o.keys()) vars[k] = o.optString(k)
-        }
+    private fun execute(
+        ctx: Context,
+        job: Job,
+        steps: JSONArray,
+        run: Run,
+        maxMs: Long,
+        retries: Int,
+        overrides: Map<String, String>,
+        runner: StepRunner,
+    ) {
         val deadline = run.startedAt + maxMs.coerceIn(30_000L, 60 * 60 * 1000L)
-        var lastOk = true
+        var attempt = 0
         try {
-            for (i in 0 until steps.length()) {
+            while (true) {
+                val passed = attemptOnce(ctx, job, steps, run, deadline, overrides, runner)
+                if (passed) {
+                    run.status = "done"
+                    break
+                }
+                attempt++
                 if (run.stop) {
                     run.status = "stopped"
-                    logAt(run, i, "stop", true, 0, "已停止（第 ${i} 步之前）")
                     break
                 }
-                if (System.currentTimeMillis() > deadline) {
-                    run.status = "failed"
-                    run.failedAt = i
-                    logAt(run, i, "timeout", false, 0, "超过总时长上限（${maxMs / 1000}s）")
-                    break
-                }
-                val raw = steps.optJSONObject(i) ?: JSONObject().put("action", "status")
-                // 系统变量每步刷新：{{now}} / {{date}} / {{lastShot}} / {{lastOk}} / {{last}}
-                vars["now"] = System.currentTimeMillis().toString()
-                vars["date"] = VirtualDisplayReport.nowText()
-                val step = VirtualDisplayScript.substitute(raw, vars)
-                val action = step.optString("action", "status").ifBlank { "status" }
-                val t0 = System.currentTimeMillis()
-                // set / assert / expect 由编排层直接处理：不产生特权调用，也不受通道可用性影响
-                val r: JSONObject = when (action) {
-                    "set" -> {
-                        val n = step.optString("name")
-                        if (n.isBlank()) {
-                            err("ARGUMENT_REQUIRED", "set 需要 name", "name", "")
-                        } else {
-                            vars[n] = step.optString("value")
-                            JSONObject().put("ok", true).put("value", step.optString("value"))
-                        }
-                    }
-                    "assert" -> {
-                        val (okA, msgA) = VirtualDisplayScript.evalAssert(step, VirtualDisplay.shotDir(ctx))
-                        if (okA) {
-                            JSONObject().put("ok", true).put("detail", msgA)
-                        } else {
-                            err("ASSERT_FAILED", msgA, "path", step.optString("path"))
-                        }
-                    }
-                    "expect" -> {
-                        val want = step.optString("want", "ok").ifBlank { "ok" }
-                        val wantOk = want == "ok" || want == "success"
-                        if (wantOk == lastOk) {
-                            JSONObject().put("ok", true).put("detail", "上一步符合预期（$want）")
-                        } else {
-                            err(
-                                "EXPECT_FAILED",
-                                "上一步结果不符合预期（期望 $want，实际 ${if (lastOk) "ok" else "fail"}）",
-                                "want", want,
-                            )
-                        }
-                    }
-                    else -> try {
-                        runner.run(step)
-                    } catch (e: Throwable) {
-                        JSONObject().put("ok", false)
-                            .put("error", JSONObject().put("code", "STEP_THREW").put("message", e.message ?: ""))
-                    }
-                }
-                val ms = System.currentTimeMillis() - t0
-                val okStep = r.optBoolean("ok", false)
-                run.index = i + 1
-                val msg = if (okStep) detail(r) else errText(r)
-                logAt(run, i, action, okStep, ms, msg)
-                lastOk = okStep
-                vars["lastOk"] = if (okStep) "1" else "0"
-                vars["last"] = msg
-                r.optJSONObject("shot")?.optString("name")?.takeIf { it.isNotBlank() }?.let { vars["lastShot"] = it }
-                (r.optString("file").ifBlank { r.optString("path") }).takeIf { it.isNotBlank() }?.let {
-                    vars["lastFile"] = it
-                }
-                if (!okStep && failedAt < 0) {
-                    failedAt = i
-                    run.failedAt = i
-                    run.status = "failed"
-                    // 单步失败立即终止：后续步骤几乎必然建立在「上一步成功」的前提上，
-                    // 继续跑只会在错误状态上做更多错误操作。
-                    break
-                }
+                if (attempt > retries) break
+                if (System.currentTimeMillis() > deadline) break
+                logAt(run, run.index, "retry", true, 0, "重试第 $attempt 次（共 ${retries + 1} 次尝试）")
+                run.index = 0
+                run.status = "running"
             }
-            if (run.status == "running") run.status = "done"
         } catch (e: Throwable) {
             run.status = "failed"
             logAt(run, run.index, "exception", false, 0, e.message ?: "执行异常")
@@ -335,6 +282,100 @@ internal object VirtualDisplayJob {
             last = run
             if (current === run) current = null
         }
+    }
+
+    /**
+     * 跑一遍所有步骤。返回 true 表示全部成功；失败/停止/超时时 [Run.status] 已经设置好。
+     *
+     * 拆出来是为了「整段重试」：重试要重置变量与进度，但保留同一个 runId 与日志
+     * （用户看到的是一次运行里的两次尝试，而不是两条互不相关的记录）。
+     */
+    private fun attemptOnce(
+        ctx: Context,
+        job: Job,
+        steps: JSONArray,
+        run: Run,
+        deadline: Long,
+        overrides: Map<String, String>,
+        runner: StepRunner,
+    ): Boolean {
+        val vars = LinkedHashMap<String, String>()
+        runCatching {
+            val o = JSONObject(job.vars)
+            for (k in o.keys()) vars[k] = o.optString(k)
+        }
+        vars.putAll(overrides)
+        var lastOk = true
+        for (i in 0 until steps.length()) {
+            if (run.stop) {
+                run.status = "stopped"
+                logAt(run, i, "stop", true, 0, "已停止（第 ${i} 步之前）")
+                return false
+            }
+            if (System.currentTimeMillis() > deadline) {
+                run.status = "failed"
+                run.failedAt = i
+                logAt(run, i, "timeout", false, 0, "超过总时长上限")
+                return false
+            }
+            val raw = steps.optJSONObject(i) ?: JSONObject().put("action", "status")
+            // 系统变量每步刷新：{{now}} / {{date}} / {{lastShot}} / {{lastOk}} / {{last}}
+            vars["now"] = System.currentTimeMillis().toString()
+            vars["date"] = VirtualDisplayReport.nowText()
+            val step = VirtualDisplayScript.substitute(raw, vars)
+            val action = step.optString("action", "status").ifBlank { "status" }
+            val t0 = System.currentTimeMillis()
+            // set / expect 由编排层直接处理：不产生特权调用，也不受通道可用性影响
+            val r: JSONObject = when (action) {
+                "set" -> {
+                    val n = step.optString("name")
+                    if (n.isBlank()) {
+                        err("ARGUMENT_REQUIRED", "set 需要 name", "name", "")
+                    } else {
+                        vars[n] = step.optString("value")
+                        JSONObject().put("ok", true).put("value", step.optString("value"))
+                    }
+                }
+                "expect" -> {
+                    val want = step.optString("want", "ok").ifBlank { "ok" }
+                    val wantOk = want == "ok" || want == "success"
+                    if (wantOk == lastOk) {
+                        JSONObject().put("ok", true).put("detail", "上一步符合预期（$want）")
+                    } else {
+                        err(
+                            "EXPECT_FAILED",
+                            "上一步结果不符合预期（期望 $want，实际 ${if (lastOk) "ok" else "fail"}）",
+                            "want", want,
+                        )
+                    }
+                }
+                else -> try {
+                    runner.run(step)
+                } catch (e: Throwable) {
+                    JSONObject().put("ok", false)
+                        .put("error", JSONObject().put("code", "STEP_THREW").put("message", e.message ?: ""))
+                }
+            }
+            val ms = System.currentTimeMillis() - t0
+            val okStep = r.optBoolean("ok", false)
+            run.index = i + 1
+            val msg = if (okStep) detail(r) else errText(r)
+            logAt(run, i, action, okStep, ms, msg)
+            lastOk = okStep
+            vars["lastOk"] = if (okStep) "1" else "0"
+            vars["last"] = msg
+            r.optJSONObject("shot")?.optString("name")?.takeIf { it.isNotBlank() }?.let { vars["lastShot"] = it }
+            (r.optString("file").ifBlank { r.optString("path") }).takeIf { it.isNotBlank() }?.let {
+                vars["lastFile"] = it
+            }
+            if (!okStep) {
+                run.failedAt = i
+                run.status = "failed"
+                // 单步失败立即终止本遍：后续步骤几乎必然建立在「上一步成功」的前提上。
+                return false
+            }
+        }
+        return true
     }
 
     /** 把一次运行写盘（步骤结果 + 日志尾部），供事后追溯。 */

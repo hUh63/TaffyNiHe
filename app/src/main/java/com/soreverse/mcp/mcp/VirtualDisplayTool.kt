@@ -43,7 +43,7 @@ object VirtualDisplayTool {
                     "tasks", "parktask", "longpress", "doubletap", "wait", "record",
                     "snapshot", "screenon", "wake", "ime", "flow", "until",
                     "jobsave", "jobs", "jobget", "jobrun", "jobstatus", "joblog", "jobstop", "jobrm", "templates",
-                    "jobreport",
+                    "jobreport", "assert", "ui",
                 )
                 "pkg" str "包名（launch/where/tap/swipe/key/text/shot 的可选目标；给出时会自动跟随该应用当前所在的显示器）"
                 "activity" str "launch: Activity 类名（不含包名）；留空则解析 launcher"
@@ -79,6 +79,13 @@ object VirtualDisplayTool {
                 "waitSec" int "jobrun: 同步等待秒数（默认 0=立即返回 runId，异步后台跑）"
                 "template" str "jobrun: 直接用内置模板跑（probe | triage | cold-start），需同时给 pkg"
                 "autoStop" bool "jobrun: 脚本结束后自动 stop 虚拟屏（释放屏与保持亮屏，默认 false）"
+                "retry" int "jobrun: 整段失败后重试次数（0~3，默认 0）。失败常常是冷启动慢"
+                "type".oneOf("assert: file (默认) | size | text | pixel | notBlack | luma | ui", "file", "size", "text", "pixel", "notBlack", "luma", "ui")
+                "contains" str "assert type=text/ui: 要匹配的文本"
+                "color" str "assert type=pixel: 期望颜色 RRGGBB"
+                "tolerance" int "assert type=pixel: 颜色容差（默认 24）"
+                "minBytes" int "assert type=size: 最小字节数"
+                "minLuma" num "assert type=luma: 最小亮度均值（默认 10）"
                 "vars" str "jobsave: 脚本变量（JSON 对象文本，键值都是字符串）。步骤里用 {{name}} 引用，另有内置 {{now}} {{date}} {{lastShot}} {{last}} {{lastOk}}"
             })
         }
@@ -188,6 +195,11 @@ object VirtualDisplayTool {
                     )
                 }
                 "tool" -> runStep(ctx, args)
+                "assert" -> assertStep(ctx, args)
+                "ui" -> {
+                    val n = args.optString("contains", "").ifBlank { args.optString("text", "") }
+                    ok(VirtualDisplay.uiContains(ctx.context, n))
+                }
                 "park" -> ok(VirtualDisplay.park(ctx.context))
                 "takeover" -> ok(VirtualDisplay.takeover(ctx.context))
                 "apps" -> ok(listApps(ctx, args.optString("query", ""), args.optInt("limit", 60)))
@@ -226,6 +238,46 @@ object VirtualDisplayTool {
                     ok(o)
                 }
                 else -> err("UNKNOWN_UNTIL", "until 只支持 change / stable / activity", "until", what)
+            }
+        }
+
+        /**
+         * 断言：本地判据（file/size/text/pixel/notBlack/luma）走 [VirtualDisplayScript]，
+         * `ui` 需要设备侧 dump（`uiautomator`），所以放在工具层。
+         */
+        /**
+         * 失败现场：自动补一张截图（截图本身失败就忽略），事后能直接看出卡在哪一屏，
+         * 而不是只有一行错误码。截图类步骤失败不需要再截（本来就是截不到）。
+         */
+        private fun withCrashShot(ctx: ToolContext, r: JSONObject, action: String = ""): JSONObject {
+            if (r.optBoolean("ok", false)) return r
+            if (action in setOf("shot", "status", "snapshot", "tasks", "log", "ui")) return r
+            runCatching {
+                VirtualDisplay.shot(ctx.context, "", force = true)?.shot?.let {
+                    r.put("shot", shotJson(it, false))
+                }
+            }
+            return r
+        }
+
+        private fun assertStep(ctx: ToolContext, step: JSONObject): JSONObject {
+            val type = step.optString("type", "file").ifBlank { "file" }
+            if (type.equals("ui", true)) {
+                val needle = step.optString("contains").ifBlank { step.optString("text") }
+                if (needle.isBlank()) return err("ARGUMENT_REQUIRED", "ui 断言需要 contains", "contains", "")
+                val r = VirtualDisplay.uiContains(ctx.context, needle)
+                if (!r.optBoolean("ok", true)) return err("UI_DUMP_FAILED", "界面层级 dump 失败（部分 ROM 不支持）", "pkg", step.optString("pkg"))
+                return if (r.optBoolean("found", false)) {
+                    ok(JSONObject().put("detail", "界面含「${needle.take(40)}」"))
+                } else {
+                    err("ASSERT_FAILED", "界面未找到「${needle.take(40)}」", "contains", needle)
+                }
+            }
+            val (okA, msgA) = VirtualDisplayScript.evalAssert(step, VirtualDisplay.shotDir(ctx.context))
+            return if (okA) {
+                ok(JSONObject().put("detail", msgA))
+            } else {
+                err("ASSERT_FAILED", msgA, "path", step.optString("path"))
             }
         }
 
@@ -280,10 +332,23 @@ object VirtualDisplayTool {
             } else {
                 job
             }
+            val overrides = LinkedHashMap<String, String>()
+            val varsObj = args.optJSONObject("vars")
+            if (varsObj != null) {
+                for (k in varsObj.keys()) overrides[k] = varsObj.optString(k)
+            } else {
+                runCatching {
+                    val o = JSONObject(args.optString("vars").ifBlank { "{}" })
+                    for (k in o.keys()) overrides[k] = o.optString(k)
+                }
+            }
+            args.optString("pkg").takeIf { it.isNotBlank() }?.let { overrides.putIfAbsent("pkg", it) }
             val r = VirtualDisplayJob.start(
                 ctx.context,
                 effJob,
                 args.optInt("maxSec", 600).coerceIn(30, 3600) * 1000L,
+                args.optInt("retry", 0),
+                overrides,
             ) { step -> runStep(ctx, step) }
             if (!r.optBoolean("ok", false)) return r
             val runId = r.optString("runId")
@@ -323,24 +388,15 @@ object VirtualDisplayTool {
                 val handler = ToolCatalog.byName[name]
                     ?: return err("TOOL_NOT_FOUND", "没有这个工具：$name", "name", name)
                 val sub = step.optJSONObject("args") ?: JSONObject()
-                return runCatching { handler.handle(ctx, sub) }.getOrElse {
+                val r = runCatching { handler.handle(ctx, sub) }.getOrElse {
                     err("TOOL_STEP_FAILED", it.message ?: "工具步骤失败", "name", name)
                 }
+                return withCrashShot(ctx, r)
             }
             if (a == "jobrun" || a == "jobstop" || a == "jobsave" || a == "jobrm" || a == "jobs") {
                 return err("STEP_FORBIDDEN", "脚本步骤不能调用 $a", "action", a)
             }
-            val r = handle(ctx, step)
-            // 失败现场：自动补一张截图（截图本身失败就忽略），事后能直接看出卡在哪一屏，
-            // 而不是只有一行错误码。截图类步骤失败不需要再截。
-            if (!r.optBoolean("ok", false) && a !in setOf("shot", "status", "snapshot", "tasks", "log")) {
-                runCatching {
-                    VirtualDisplay.shot(ctx.context, "", force = true)?.shot?.let {
-                        r.put("shot", shotJson(it, false))
-                    }
-                }
-            }
-            return r
+            return withCrashShot(ctx, handle(ctx, step), a)
         }
 
         private fun shot(ctx: ToolContext, args: JSONObject, pkg: String): JSONObject {

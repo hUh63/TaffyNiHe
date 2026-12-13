@@ -423,6 +423,33 @@ waitstable)
   rm -f "$A" "$B"
   echo "OK=true"; echo "STABLE=0"; echo "WAITED=$EL"; echo "DISPLAY=$D"
   ;;
+# 无障碍层级里是否含某段文字（断言「按钮/标题真的在」）：
+#   ui <needle>
+# 只把「有没有命中」回传（FOUND=1/0），XML 本身不出设备 —— dump 一次要 1~3s、
+# 层级动辄几百 KB，回传给 App 纯属浪费。dump 失败时明确回 ERROR=dump_failed，
+# 不假装「没找到」（那是两件完全不同的事）。
+ui)
+  NK=$2
+  [ -z "$NK" ] && { echo "OK=false"; echo "ERROR=needle_required"; exit 1; }
+  mkdir -p "$SHOT_DIR" 2>/dev/null
+  F=$SHOT_DIR/ui-$$-$(date +%s).xml
+  if ! uiautomator dump --compressed "$F" >/dev/null 2>&1; then
+    rm -f "$F"
+    echo "OK=false"; echo "ERROR=dump_failed"
+    echo "HINT=uiautomator 需要系统可用的 Accessibility；部分 ROM 在虚拟屏上无法 dump"
+    exit 1
+  fi
+  if [ ! -s "$F" ]; then
+    rm -f "$F"; echo "OK=false"; echo "ERROR=dump_empty"; exit 1
+  fi
+  SZ=$(stat -c %s "$F" 2>/dev/null || echo 0)
+  if grep -qF -- "$NK" "$F" 2>/dev/null; then
+    echo "OK=true"; echo "FOUND=1"; echo "SIZE=$SZ"
+  else
+    echo "OK=true"; echo "FOUND=0"; echo "SIZE=$SZ"
+  fi
+  rm -f "$F"
+  ;;
 # 状态 + 任务一次取回（UI 每轮只起一次特权 shell，而不是两次）
 snapshot)
   state_dump

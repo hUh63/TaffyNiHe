@@ -477,6 +477,21 @@ internal object VirtualDisplay {
     /** 当前输入法（判断能否走 ADBKeyboard 输入非 ASCII）。 */
     fun currentIme(ctx: Context): String = call(ctx, "ime", 15)["IME"].orEmpty()
 
+    /**
+     * 无障碍层级里是否含某段文字（「按钮/标题真的在」）。
+     *
+     * dump 在设备侧做、匹配也在设备侧做，只回 `FOUND=1/0` —— XML 动辄几百 KB，
+     * 回传给 App 再 grep 一遍纯属浪费。dump 失败会明确回 `ERROR=dump_failed`
+     * （和「没找到」是两件完全不同的事，不能混）。
+     */
+    fun uiContains(ctx: Context, needle: String): JSONObject {
+        if (needle.isBlank()) return errorJson("needle_required")
+        val m = call(ctx, "ui " + shq(needle), 30)
+        val o = kvJson(m)
+        o.put("found", m["FOUND"] == "1")
+        return o
+    }
+
     fun parkTask(ctx: Context, taskId: Int): JSONObject {
         if (taskId <= 0) return errorJson("invalid_task")
         return kvJson(call(ctx, "parktask $taskId", 25))

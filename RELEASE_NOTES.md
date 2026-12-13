@@ -1,3 +1,47 @@
+## 塔菲逆核 v1.8.34 —— 断言到「界面文字」+ 整段重试 + 运行期变量
+
+### `assert type=ui`：断言界面里真有这段文字
+
+前三种画面判据看的是像素，遇到「按钮文案对不对」就无能为力。这一版接了设备侧
+`uiautomator dump`：
+
+```json
+[{"action":"until","until":"activity","pkg":"com.x","value":"MainActivity"},
+ {"action":"assert","type":"ui","contains":"设置"}]
+```
+
+- **匹配在设备侧做**，只回 `FOUND=1/0`（层级 XML 几百 KB，回传再 grep 是浪费）；
+- dump 失败明确报 `UI_DUMP_FAILED`（`uiautomator` 需要可用的 Accessibility，
+  部分 ROM 在虚拟屏上不支持）—— 和「没找到」是两件不同的事，不能混；
+- 单次 dump 约 1~3s，适合放在 `until stable` 之后当「最终校验」，不要每步都用。
+
+### 整段重试（`jobrun(retry=N)`）
+
+失败往往是冷启动慢/动画没结束，重跑一次就好了。现在可以让脚本自己重来：
+
+- `retry` 0~3，**整段重跑**但保留同一个 `runId` 与日志（用户看到的是一次运行里的两次尝试）；
+- 日志里有 `retry 第 N 次`，报告里也能看到，不会被误当成「一次就成功」。
+
+### 运行期变量覆盖（`jobrun(vars={...})`）
+
+保存时的 `vars` 作默认值，运行时可以覆盖：
+
+```json
+{"action":"jobrun","jobId":"abc","vars":{"pkg":"com.other.app"}}
+```
+
+同一个脚本跑多个包，不用重存一份。`pkg` 参数也会自动注入为变量（不覆盖显式 `vars`）。
+
+### 失败现场统一
+
+`tool` 步骤失败原来不补截图，现在与普通步骤一致：失败自动截一张附在结果里
+（`shot` / `ui` / `log` / `status` 这类本身没有画面意义的步骤除外）。
+
+### 工具面
+
+`taffy_vdisplay` 共 33 个 action（新增 `assert` / `ui`）。`assert` 的 7 种类型里，
+`file/size/text/pixel/notBlack/luma` 全在本地判定（零特权调用），只有 `ui` 走设备。
+
 ## 塔菲逆核 v1.8.33 —— 脚本能「看见」了：画面断言 + 首页后台状态
 
 ### 画面断言（真正验证「页面变了」）

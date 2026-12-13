@@ -143,7 +143,7 @@ App 接到主屏后，后续操作自动打在主屏上，不需要重新配置�
 | 变量 | `jobsave(vars={"pkg":"com.x"})`，步骤里 `{{pkg}}`；内置 `{{now}} {{date}} {{lastShot}} {{last}} {{lastOk}}` |
 | 赋值 | `{"action":"set","name":"dir","value":"{{lastFile}}"}` |
 | 循环 | `{"action":"repeat","count":3,"steps":[...]}`（执行前展开，最多两层、总步数 ≤200） |
-| 断言 | `{"action":"assert","type":"file\|size\|text\|pixel\|notBlack\|luma","path":"...","minBytes":100,"contains":"...","x":10,"y":20,"color":"1E9E5A","tolerance":24,"minLuma":10}` |
+| 断言 | `{"action":"assert","type":"file\|size\|text\|pixel\|notBlack\|luma\|ui","path":"...","minBytes":100,"contains":"...","x":10,"y":20,"color":"1E9E5A","tolerance":24,"minLuma":10}` |
 | 期望失败 | `{"action":"expect","want":"fail"}`（断言上一步应该失败，用于「点不存在的按钮」这类反例） |
 
 `assert` / `expect` / `set` 由编排层直接处理，**不产生特权调用**：判定失败即整段脚本失败，
@@ -160,6 +160,17 @@ App 接到主屏后，后续操作自动打在主屏上，不需要重新配置�
 
 `path` 给文件名（如 `{{lastShot}}`）时按截图目录解析。判据实现统一在 `core/ScreenLuma`
 （界面层的「黑屏提示」与脚本断言共用同一套阈值）。
+
+`type=ui` 走设备侧 `uiautomator dump`：**匹配也在设备侧做**，只回 `FOUND=1/0`
+（XML 几百 KB，回传再 grep 纯属浪费）。dump 失败会明确报 `UI_DUMP_FAILED`，
+不会伪装成「没找到」——这两件事在自动化里必须分开：一个是环境不支持，一个是断言不成立。
+
+### 重跑与参数覆盖
+
+| 参数 | 作用 |
+|---|---|
+| `jobrun(retry=1)` | 整段失败后重跑（0~3）。多数失败是冷启动慢，重跑一次比人工盯着有用；日志里会记 `retry 第 N 次`，仍是同一个 runId |
+| `jobrun(vars={...})` | 运行期覆盖脚本变量（保存时的 `vars` 作默认值）。同一个脚本跑多个包，不用重存 |
 
 ### 运行报告
 

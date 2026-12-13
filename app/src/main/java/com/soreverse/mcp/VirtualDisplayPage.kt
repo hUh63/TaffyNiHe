@@ -426,6 +426,32 @@ internal fun VirtualDisplayPage(t: UiText, onOpenPermissions: () -> Unit = {}) {
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                if (!running) {
+                    TextButton(
+                        onClick = {
+                            // 一键演示：部署 + 启屏 + 打开系统设置 + 截图，让第一次使用就能看到效果
+                            perform("demo") {
+                                val dep = VirtualDisplay.deploy(ctx)
+                                if (dep["OK"] != "true") {
+                                    return@perform JSONObject().put("ok", false)
+                                        .put("error", dep["ERROR"] ?: "deploy_failed")
+                                }
+                                val s = VirtualDisplay.start(ctx)
+                                if (!s.optBoolean("ok", false)) return@perform s
+                                val l = VirtualDisplay.launch(ctx, "com.android.settings")
+                                delay(1600)
+                                val sh = VirtualDisplay.shot(ctx, "com.android.settings", force = true)?.shot
+                                if (sh != null) {
+                                    bitmap = BitmapFactory.decodeFile(sh.file.absolutePath)
+                                    shot = sh
+                                }
+                                JSONObject().put("ok", l.optBoolean("ok", false)).put("launch", l)
+                            }
+                        },
+                        enabled = busy.isEmpty(),
+                    ) { Text(if (zh) "试一下" else "Try") }
+                }
+
                 TextButton(
                     onClick = { perform("deploy") { jsonOf(VirtualDisplay.deploy(ctx, force = true)) } },
                     enabled = busy.isEmpty(),

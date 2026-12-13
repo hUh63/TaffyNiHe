@@ -198,6 +198,82 @@ object VirtualDisplayTool {
             return o
         }
 
+        /**
+         * 一步到位：必要时启屏 → 投放 → 等首帧 → 截图。
+         *
+         * AI 客户端原本要 start/launch/shot 三次往返（每次几百毫秒到数秒），
+         * 这里合成一次调用，并把每段结果都带回去便于定位卡在哪一步。
+         */
+        private fun open(ctx: ToolContext, args: JSONObject): JSONObject {
+            val pkg = args.optString("pkg", "")
+            if (pkg.isBlank()) return err("ARGUMENT_REQUIRED", "open 需要 pkg", "pkg", pkg)
+            if (!VirtualDisplay.available()) return noChannel()
+            val dep = VirtualDisplay.deploy(ctx.context)
+            if (dep["OK"] != "true") return err("DEPLOY_FAILED", "宿主部署失败", "deploy", dep)
+            val st = VirtualDisplay.status(ctx.context)
+            var started = false
+            if (!st.optBoolean("running", false)) {
+                val s = VirtualDisplay.start(ctx.context)
+                if (!s.optBoolean("ok", false)) {
+                    return ok(JSONObject().put("stage", "start").put("result", s))
+                }
+                started = true
+            }
+            val l = VirtualDisplay.launch(ctx.context, pkg, args.optString("activity", ""))
+            if (!l.optBoolean("ok", false)) {
+                return ok(JSONObject().put("stage", "launch").put("result", l))
+            }
+            runCatching { Thread.sleep(args.optInt("settleMs", 800).coerceIn(0, 8000).toLong()) }
+            val shot = VirtualDisplay.shot(ctx.context, pkg, force = true)?.shot
+            val o = JSONObject()
+            o.put("stage", "shot")
+            o.put("started", started)
+            o.put("launch", l)
+            if (shot == null) {
+                o.put("shotFailed", true)
+                o.put("hint", "起屏与投放成功，但截图失败（可能仍在冷启动、或该画面不可截取）")
+            } else {
+                o.put("shot", shotJson(shot, args.optBoolean("inline", false)))
+            }
+            return ok(o)
+        }
+
+        /**
+         * 可启动应用清单（5 分钟进程内缓存）。
+         *
+         * queryIntentActivities 在装了两三百个应用的机器上要几十到上百毫秒，
+         * 而 AI 端经常连问几次「有哪些应用」—— 缓存掉这段重复解析。
+         * 不传 MATCH_ALL：它会把被停用（disabled）的组件也列出来，用户选了「启动」
+         * 只会得到 ActivityNotFound。
+         */
+        @Volatile private var appsCacheAt = 0L
+        @Volatile private var appsCache: List<Triple<String, String, String>> = emptyList()
+        private val appsLock = Any()
+
+        private fun allApps(ctx: ToolContext): List<Triple<String, String, String>> {
+            val now = System.currentTimeMillis()
+            if (now - appsCacheAt < 300_000L && appsCache.isNotEmpty()) return appsCache
+            synchronized(appsLock) {
+                if (now - appsCacheAt < 300_000L && appsCache.isNotEmpty()) return appsCache
+                val pm = ctx.context.packageManager
+                val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                val rs = runCatching { pm.queryIntentActivities(intent, 0) }
+                    .getOrDefault(emptyList())
+                val out = ArrayList<Triple<String, String, String>>(rs.size)
+                for (ri in rs) {
+                    val ai = ri.activityInfo ?: continue
+                    val p = ai.packageName ?: continue
+                    if (p == ctx.context.packageName) continue
+                    if (!ai.enabled) continue
+                    val label = runCatching { ai.loadLabel(pm)?.toString() ?: p }.getOrDefault(p)
+                    out.add(Triple(label, p, ai.name ?: ""))
+                }
+                appsCache = out.distinctBy { it.second }.sortedBy { it.first.lowercase() }
+                appsCacheAt = now
+                return appsCache
+            }
+        }
+
         private fun listApps(ctx: ToolContext, query: String, limit: Int): JSONObject {
             val q = query.trim().lowercase()
             val cap = limit.coerceIn(1, 300)

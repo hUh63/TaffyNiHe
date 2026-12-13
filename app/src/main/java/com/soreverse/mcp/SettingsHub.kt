@@ -322,7 +322,11 @@ internal fun SettingsHub(
                 }
             }
             SettingsDest.VirtualDisplay -> ToolPageScaffold(settingsTitle(t, dest), onBack = onBack) {
-                VirtualDisplayPage(t, onOpenPermissions = { onDest(SettingsDest.Permissions) })
+                VirtualDisplayPage(
+                    t,
+                    onOpenPermissions = { onDest(SettingsDest.Permissions) },
+                    onDest = onDest,
+                )
             }
             SettingsDest.Root -> Unit
         }

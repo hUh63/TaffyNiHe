@@ -182,8 +182,20 @@ internal object VirtualDisplay {
 
     // ── 状态 ──
 
-    fun status(ctx: Context): JSONObject {
-        val m = call(ctx, "status", 20)
+    fun status(ctx: Context): JSONObject = statusFrom(call(ctx, "status", 20))
+
+    /**
+     * 状态 + 任务一次取回。
+     *
+     * UI 每轮轮询原本要起两次特权 shell（status 一次、tasks 一次），合并成一次
+     * exec 后轮询成本直接减半 —— 这是「减少负载」里最直接的一处。
+     */
+    fun snapshot(ctx: Context): Pair<JSONObject, List<TaskRow>> {
+        val m = call(ctx, "snapshot", 25)
+        return statusFrom(m) to tasksFrom(m)
+    }
+
+    private fun statusFrom(m: Map<String, String>): JSONObject {
         val state = m["STATE"] ?: "UNKNOWN"
         val o = JSONObject()
         o.put("available", available())
@@ -299,9 +311,24 @@ internal object VirtualDisplay {
     fun text(ctx: Context, value: String, pkg: String = ""): JSONObject {
         if (value.isEmpty()) return errorJson("empty_text")
         val ascii = value.all { it.code in 32..126 }
-        val m = call(ctx, "text " + shq(value) + pkgSuffix(pkg), 20)
-        val o = kvJson(m)
-        if (!ascii) o.put("hint", "input text 仅支持 ASCII；中文请用 intent 直达或改用 ADBKeyboard 方案")
+        if (ascii) return kvJson(call(ctx, "text " + shq(value) + pkgSuffix(pkg), 20))
+        // 非 ASCII：`input text` 会静默失败。若当前输入法就是 ADBKeyboard，
+        // 改走它的 base64 广播（UTF-8），这是 Android 上唯一不需要 root 的中文注入口。
+        val ime = currentIme(ctx)
+        if (ime.contains("adbkeyboard", true)) {
+            val b64 = Base64.encodeToString(value.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            val o = kvJson(call(ctx, "textb64 $b64", 25))
+            o.put("via", "adbkeyboard")
+            o.put("hint", "已通过 ADBKeyboard 广播输入；若没收到，请确认焦点在虚拟屏上的输入框")
+            return o
+        }
+        val o = errorJson("NON_ASCII_INPUT_UNSUPPORTED")
+        o.put("ime", ime)
+        o.put(
+            "hint",
+            "input text 只接受 ASCII，且当前输入法不是 ADBKeyboard。装上 ADBKeyboard 并把当前输入法切成它，" +
+                "之后中文会自动走广播输入；也可以改用应用自身的 intent/深链直达目标页。",
+        )
         return o
     }
 
@@ -383,8 +410,9 @@ internal object VirtualDisplay {
     data class TaskRow(val taskId: Int, val pkg: String, val visible: Boolean)
 
     /** 虚拟屏上的任务（可见的排前面）。 */
-    fun tasks(ctx: Context): List<TaskRow> {
-        val m = call(ctx, "tasks", 20)
+    fun tasks(ctx: Context): List<TaskRow> = tasksFrom(call(ctx, "tasks", 20))
+
+    private fun tasksFrom(m: Map<String, String>): List<TaskRow> {
         val out = ArrayList<TaskRow>()
         for ((k, v) in m) {
             if (!k.startsWith("TASK")) continue
@@ -396,6 +424,24 @@ internal object VirtualDisplay {
         out.sortByDescending { it.visible }
         return out
     }
+
+    // ── 绕开锁屏 / 息屏限制 ──
+
+    /**
+     * 保持亮屏（可选，默认关）。
+     *
+     * 虚拟屏在锁屏/息屏时会被 Keyguard 盖住，抓到的只有锁屏时钟。打开这个开关后
+     * 会 `svc power stayon true` + 临时拉长息屏时间（原值记录在设备侧，off 或
+     * stop 时自动恢复），并唤醒 + 尝试 `wm dismiss-keyguard`（无密码时有效）。
+     */
+    fun screenOn(ctx: Context, enable: Boolean): JSONObject =
+        kvJson(call(ctx, "screenon " + (if (enable) "on" else "off"), 25))
+
+    /** 唤醒屏幕并尝试解除锁屏。 */
+    fun wake(ctx: Context): JSONObject = kvJson(call(ctx, "wake", 20))
+
+    /** 当前输入法（判断能否走 ADBKeyboard 输入非 ASCII）。 */
+    fun currentIme(ctx: Context): String = call(ctx, "ime", 15)["IME"].orEmpty()
 
     fun parkTask(ctx: Context, taskId: Int): JSONObject {
         if (taskId <= 0) return errorJson("invalid_task")

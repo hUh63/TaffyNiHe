@@ -95,7 +95,11 @@ import org.json.JSONObject
  * 所有特权 IO 都在 IO 线程执行；轮询只在本页可见时进行（离开组合即取消）。
  */
 @Composable
-internal fun VirtualDisplayPage(t: UiText, onOpenPermissions: () -> Unit = {}) {
+internal fun VirtualDisplayPage(
+    t: UiText,
+    onOpenPermissions: () -> Unit = {},
+    onDest: (SettingsDest) -> Unit = {},
+) {
     val zh = t.zh
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -117,6 +121,8 @@ internal fun VirtualDisplayPage(t: UiText, onOpenPermissions: () -> Unit = {}) {
     var fullView by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
     var recPath by remember { mutableStateOf("") }
+    var stayOn by remember { mutableStateOf(false) }
+    var blackHint by remember { mutableStateOf(false) }
     val appFg = rememberAppForeground()
 
     val running = status?.optBoolean("running", false) == true
@@ -133,15 +139,20 @@ internal fun VirtualDisplayPage(t: UiText, onOpenPermissions: () -> Unit = {}) {
             "shot_failed" -> if (zh) "截图失败（锁屏/息屏或 DRM 画面无法截取）" else "Screenshot failed"
             "package_required", "invalid_package" -> if (zh) "包名不合法" else "Invalid package"
             "invalid_coordinates" -> if (zh) "坐标不合法" else "Invalid coordinates"
+            "NON_ASCII_INPUT_UNSUPPORTED", "non_ascii_input_unsupported" ->
+                if (zh) "input text 只支持 ASCII；装 ADBKeyboard 并设为当前输入法后可自动输入中文"
+                else "input text only supports ASCII; install ADBKeyboard and set it as the current IME"
             else -> e.ifBlank { r.optString("RAW").ifBlank { if (zh) "操作失败" else "Failed" } }
         }
     }
 
     suspend fun refreshStatusNow() {
-        val s = withContext(Dispatchers.IO) { VirtualDisplay.status(ctx) }
-        status = s
-        if (s.optBoolean("running") && s.optString("pkg").isNotBlank()) {
-            if (pkg.isBlank()) pkg = s.optString("pkg")
+        // snapshot = status + tasks 一次取回：轮询从「两次特权 shell」降到一次
+        val (st, ts) = withContext(Dispatchers.IO) { VirtualDisplay.snapshot(ctx) }
+        status = st
+        tasks = ts
+        if (st.optBoolean("running") && st.optString("pkg").isNotBlank() && pkg.isBlank()) {
+            pkg = st.optString("pkg")
         }
     }
 
@@ -167,6 +178,7 @@ internal fun VirtualDisplayPage(t: UiText, onOpenPermissions: () -> Unit = {}) {
             busy = ""
             shot = s
             bitmap = bmp
+            blackHint = bmp != null && looksBlack(bmp)
             if (bmp == null) error = if (zh) "截图解码失败" else "Decode failed"
         }
     }
@@ -211,15 +223,6 @@ internal fun VirtualDisplayPage(t: UiText, onOpenPermissions: () -> Unit = {}) {
         while (isActive) {
             delay(if (status?.optBoolean("running", false) == true) 2500 else 8000)
             runCatching { refreshStatusNow() }
-        }
-    }
-
-    // 虚拟屏上的任务列表：6s 一次（比状态轮询稀，且只在运行+前台时跑）
-    LaunchedEffect(running, appFg) {
-        if (!running || !appFg) { tasks = emptyList(); return@LaunchedEffect }
-        while (isActive) {
-            tasks = withContext(Dispatchers.IO) { runCatching { VirtualDisplay.tasks(ctx) }.getOrDefault(emptyList()) }
-            delay(6000)
         }
     }
 
@@ -319,6 +322,24 @@ internal fun VirtualDisplayPage(t: UiText, onOpenPermissions: () -> Unit = {}) {
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                        if (running) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (zh) "保持亮屏（锁屏时虚拟屏会被 Keyguard 盖住）" else "Keep screen on (Keyguard covers the virtual display)",
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Switch(
+                                    checked = stayOn,
+                                    onCheckedChange = { v ->
+                                        stayOn = v
+                                        perform("screenon") { VirtualDisplay.screenOn(ctx, v) }
+                                    },
+                                    enabled = busy.isEmpty(),
+                                )
+                            }
                         }
                         if (!s.optBoolean("available", true)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -506,6 +527,17 @@ internal fun VirtualDisplayPage(t: UiText, onOpenPermissions: () -> Unit = {}) {
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OutlinedButton(onClick = { onDest(SettingsDest.Capture) }, enabled = busy.isEmpty()) {
+                                Text(if (zh) "抓包" else "Capture", style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedButton(onClick = { onDest(SettingsDest.LogcatViewer) }, enabled = busy.isEmpty()) {
+                                Text(if (zh) "该 App 日志" else "Logcat", style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedButton(onClick = { onDest(SettingsDest.DexExplorer) }, enabled = busy.isEmpty()) {
+                                Text(if (zh) "DEX / APK" else "DEX", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
                     }
                 }
             }
@@ -540,6 +572,18 @@ internal fun VirtualDisplayPage(t: UiText, onOpenPermissions: () -> Unit = {}) {
             item("screen") {
                 GlassGroup(title = if (zh) "画面" else "Screen") {
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (blackHint) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Warning, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.error)
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    if (zh) "画面几乎全黑：视频 / 游戏 / DRM 内容在虚拟屏上通常不渲染，建议改到前台操作"
+                                    else "Screen is nearly black: video/games/DRM usually do not render on a virtual display",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 if (zh) "点击 = 点按 · 拖动 = 滑动" else "Tap = click · drag = swipe",
@@ -875,6 +919,39 @@ internal fun VirtualDisplayPage(t: UiText, onOpenPermissions: () -> Unit = {}) {
  * 不用 detectTapGestures + detectDragGestures 叠加（同一次 down 会被两个 detector
  * 抢，表现为「点一下也滑一下」），这里只有一个手势循环，判定权在本地。
  */
+/**
+ * 极低成本的「黑屏/未渲染」判定：按 32×32 网格采样，算亮度均值与方差。
+ *
+ * 为什么需要它：视频、Unity/UE 游戏、DRM 内容在普通 VirtualDisplay 上不会渲染
+ * （secure content 只走 secure display），用户看到的是全黑画面，但系统一切正常。
+ * 这里不假装能修，只负责把「这不是你操作错了」说清楚。
+ */
+private fun looksBlack(bmp: Bitmap): Boolean {
+    if (bmp.width <= 0 || bmp.height <= 0) return false
+    val stepX = maxOf(1, bmp.width / 32)
+    val stepY = maxOf(1, bmp.height / 32)
+    var sum = 0.0
+    var sum2 = 0.0
+    var n = 0
+    var y = 0
+    while (y < bmp.height) {
+        var x = 0
+        while (x < bmp.width) {
+            val c = bmp.getPixel(x, y)
+            val lum = (c shr 16 and 0xFF) * 0.299 + (c shr 8 and 0xFF) * 0.587 + (c and 0xFF) * 0.114
+            sum += lum
+            sum2 += lum * lum
+            n++
+            x += stepX
+        }
+        y += stepY
+    }
+    if (n == 0) return false
+    val mean = sum / n
+    val variance = (sum2 / n - mean * mean).coerceAtLeast(0.0)
+    return mean < 10.0 && variance < 40.0
+}
+
 /** 遥控按键（紧凑的一行 chip 式按钮；icon 为 null 时只显示文字）。 */
 @Composable
 private fun RemoteKey(

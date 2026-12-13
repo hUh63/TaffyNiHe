@@ -92,6 +92,16 @@ internal object AgentOrchestrator {
                 )
             )
         }
+        if (on("runtime")) {
+            nodes.add(
+                AgentNode(
+                    "n6-runtime",
+                    "runtime",
+                    "在隐藏虚拟屏上跑起目标应用：启屏 → 投放 → 操作（点击/滑动/输入）→ 截图验证，并用日志与抓包解释看到的行为。",
+                    dependsOn = listOfNotNull(reconId),
+                )
+            )
+        }
         nodes.add(
             AgentNode(
                 "n9-report",

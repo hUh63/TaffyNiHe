@@ -152,6 +152,13 @@ stop)
   fi
   sleep 0.5
   rm -f "$S" "$B/vdisplay.stop"
+  # 恢复被「保持亮屏」改动过的屏幕设置（原值存在 .orig_timeout）
+  svc power stayon false >/dev/null 2>&1
+  if [ -f "$B/.orig_timeout" ]; then
+    OT=$(cat "$B/.orig_timeout" 2>/dev/null)
+    [ -n "$OT" ] && settings put system screen_off_timeout "$OT" >/dev/null 2>&1
+    rm -f "$B/.orig_timeout"
+  fi
   # 销毁显示会触发焦点重算，可能把已停放的任务重新顶到前台 —— 补一次恢复
   if [ -f "$B/.restore" ]; then
     RG=$(cat "$B/.restore" 2>/dev/null)
@@ -336,6 +343,67 @@ wait)
   rm -f "$A" "$B"
   echo "OK=true"; echo "CHANGED=0"; echo "WAITED=$EL"; echo "DISPLAY=$D"
   ;;
+# 状态 + 任务一次取回（UI 每轮只起一次特权 shell，而不是两次）
+snapshot)
+  state_dump
+  D=$(kv display)
+  if [ -n "$D" ]; then
+    dumpsys activity activities 2>/dev/null | awk -v want="$D" '
+      /^Display #/ { cur = substr($2, 2); next }
+      cur != want { next }
+      /^  \* Task\{/ {
+        if (id != "") printf "TASK%d=%s|%s|%s\n", n, id, pkg, vis
+        n++; id=""; pkg=""; vis="0"
+        if (match($0, /#[0-9]+/)) id = substr($0, RSTART+1, RLENGTH-1)
+        if (match($0, /A=[0-9]+:[^ }]+/)) { pkg = substr($0, RSTART, RLENGTH); sub(/^A=[0-9]+:/, "", pkg) }
+        if ($0 ~ /visible=true/) vis="1"
+      }
+      END { if (id != "") printf "TASK%d=%s|%s|%s\n", n, id, pkg, vis }'
+  fi
+  ;;
+# 保持亮屏：绕过「锁屏/息屏时虚拟屏失效」。
+# 记录原始 screen_off_timeout，off/stop 时恢复（不留副作用）。
+screenon)
+  MODE=$2
+  if [ "$MODE" = "off" ]; then
+    svc power stayon false >/dev/null 2>&1
+    if [ -f "$B/.orig_timeout" ]; then
+      OT=$(cat "$B/.orig_timeout" 2>/dev/null)
+      [ -n "$OT" ] && settings put system screen_off_timeout "$OT" >/dev/null 2>&1
+      rm -f "$B/.orig_timeout"
+    fi
+    echo "OK=true"; echo "STAYON=0"
+    exit 0
+  fi
+  if [ ! -f "$B/.orig_timeout" ]; then
+    settings get system screen_off_timeout > "$B/.orig_timeout" 2>/dev/null
+  fi
+  svc power stayon true >/dev/null 2>&1
+  settings put system screen_off_timeout 2147483647 >/dev/null 2>&1
+  input keyevent KEYCODE_WAKEUP >/dev/null 2>&1
+  wm dismiss-keyguard >/dev/null 2>&1
+  echo "OK=true"; echo "STAYON=1"
+  ;;
+# 唤醒 + 尝试解除锁屏（有密码/图案时只能到解锁界面）
+wake)
+  input keyevent KEYCODE_WAKEUP >/dev/null 2>&1
+  wm dismiss-keyguard >/dev/null 2>&1
+  W=$(dumpsys power 2>/dev/null | sed -n 's/.*mWakefulness=\([A-Za-z]*\).*/\1/p' | head -1)
+  echo "OK=true"; echo "WAKE=${W:-unknown}"
+  ;;
+# 当前输入法（判断能否用 ADBKeyboard 输入非 ASCII）
+ime)
+  echo "IME=$(settings get secure default_input_method 2>/dev/null)"
+  ;;
+# ADBKeyboard 广播输入（UTF-8 base64），用于中文等非 ASCII 文本。
+# 前提：装了 ADBKeyboard 且当前输入法是它 —— 否则广播会被忽略或打到别处。
+textb64)
+  if am broadcast -a ADB_INPUT_B64 --es msg "$2" >/dev/null 2>&1; then
+    echo "OK=true"; echo "VIA=adbkeyboard"
+  else
+    echo "OK=false"; echo "ERROR=b64_input_failed"
+  fi
+  ;;
 # 列出虚拟屏上的任务：TASK<n>=<taskId>|<pkg>|<visible>
 tasks)
   D=$(kv display)
@@ -454,7 +522,7 @@ takeover)
   ;;
 *)
   echo "ERROR=unknown_action"
-  echo "USAGE=start|stop|status|info|diag|log|launch <pkg> [activity]|where [pkg]|tasks|tap x y [pkg]|longpress x y [pkg]|dtap x y [pkg]|swipe x1 y1 x2 y2 [ms] [pkg]|key CODE [pkg]|text S [pkg]|shot [pkg] [force]|wait [sec] [pkg]|park|parktask <taskId>|takeover|record start [sec] [bps]|record stop"
+  echo "USAGE=start|stop|status|snapshot|info|diag|log|launch <pkg> [activity]|where [pkg]|tasks|tap x y [pkg]|longpress x y [pkg]|dtap x y [pkg]|swipe x1 y1 x2 y2 [ms] [pkg]|key CODE [pkg]|text S [pkg]|textb64 B64|ime|shot [pkg] [force]|wait [sec] [pkg]|screenon on|off|wake|park|parktask <taskId>|takeover|record start [sec] [bps]|record stop"
   exit 1
   ;;
 esac

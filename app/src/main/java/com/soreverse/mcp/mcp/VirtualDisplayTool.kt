@@ -33,10 +33,11 @@ object VirtualDisplayTool {
         ) {
             objectSchema(props {
                 "action".oneOf(
-                    "status (默认) | start | stop | open | launch | tap | swipe | key | text | shot | park | takeover | where | apps | info | diag | log | deploy | tasks | parktask | longpress | doubletap | wait | record（open = 启动+投放+等首帧+截图；wait = 设备侧等画面变化；tasks = 列虚拟屏任务；record = 录屏）",
+                    "status (默认) | start | stop | open | launch | tap | swipe | key | text | shot | park | takeover | where | apps | info | diag | log | deploy | tasks | parktask | longpress | doubletap | wait | record | snapshot | screenon | wake | ime | flow（open=启动+投放+等首帧+截图；wait=设备侧等画面变化；snapshot=状态+任务一次取；screenon=保持亮屏绕过锁屏；flow=一次调用执行多步）",
                     "status", "start", "stop", "launch", "tap", "swipe", "key", "text",
                     "shot", "park", "takeover", "where", "apps", "info", "diag", "log", "deploy", "open",
                     "tasks", "parktask", "longpress", "doubletap", "wait", "record",
+                    "snapshot", "screenon", "wake", "ime", "flow",
                 )
                 "pkg" str "包名（launch/where/tap/swipe/key/text/shot 的可选目标；给出时会自动跟随该应用当前所在的显示器）"
                 "activity" str "launch: Activity 类名（不含包名）；留空则解析 launcher"
@@ -59,6 +60,8 @@ object VirtualDisplayTool {
                 "mode".oneOf("record: start (默认) | stop", "start", "stop")
                 "timeoutSec" int "wait: 最多等多少秒（默认 20，上限 30）；record: 录制时长秒数（默认 60，上限 180）"
                 "bitRate" int "record: 码率（默认 4000000）"
+                "stayOn" bool "screenon: true 保持亮屏（默认），false 恢复系统设置"
+                "steps" arr "flow: 步骤数组，每项是一个参数对象（含 action 与参数），最多 20 步，串行执行"
             })
         }
 
@@ -108,6 +111,21 @@ object VirtualDisplayTool {
                 "longpress" -> ok(VirtualDisplay.longPress(ctx.context, args.optInt("x", -1), args.optInt("y", -1), pkg))
                 "doubletap" -> ok(VirtualDisplay.doubleTap(ctx.context, args.optInt("x", -1), args.optInt("y", -1), pkg))
                 "record" -> record(ctx, args)
+                "snapshot" -> {
+                    val (st, ts) = VirtualDisplay.snapshot(ctx.context)
+                    val arr = JSONArray()
+                    for (r in ts) {
+                        arr.put(JSONObject().put("taskId", r.taskId).put("package", r.pkg).put("visible", r.visible))
+                    }
+                    val o = JSONObject()
+                    o.put("status", st)
+                    o.put("tasks", arr)
+                    ok(o)
+                }
+                "screenon" -> ok(VirtualDisplay.screenOn(ctx.context, args.optBoolean("stayOn", true)))
+                "wake" -> ok(VirtualDisplay.wake(ctx.context))
+                "ime" -> ok(JSONObject().put("ime", VirtualDisplay.currentIme(ctx.context)))
+                "flow" -> flow(ctx, args)
                 "park" -> ok(VirtualDisplay.park(ctx.context))
                 "takeover" -> ok(VirtualDisplay.takeover(ctx.context))
                 "apps" -> ok(listApps(ctx, args.optString("query", ""), args.optInt("limit", 60)))
@@ -196,6 +214,64 @@ object VirtualDisplayTool {
                 }
             }
             return o
+        }
+
+        /**
+         * 批量步骤：一次调用串行执行多步（最多 20 步）。
+         *
+         * 这是「减少往返」最有效的一条：AI 端原本每一步都要一次 HTTP 往返
+         * （每次几百毫秒到数秒），现在「点一下 → 等加载 → 截图 → 再点」可以一次发完。
+         *
+         * 单步失败不中断（AI 需要看到到底是哪一步没生效），返回里带 failedAt。
+         */
+        private fun flow(ctx: ToolContext, args: JSONObject): JSONObject {
+            val steps = args.optJSONArray("steps")
+                ?: return err("ARGUMENT_REQUIRED", "flow 需要 steps 数组", "steps", null)
+            val n = steps.length().coerceAtMost(20)
+            if (n <= 0) return err("ARGUMENT_REQUIRED", "flow 的 steps 不能为空", "steps", null)
+            val results = JSONArray()
+            var failedAt = -1
+            for (i in 0 until n) {
+                val step = steps.optJSONObject(i)
+                if (step == null) {
+                    failedAt = i
+                    results.put(JSONObject().put("index", i).put("ok", false).put("error", "invalid_step"))
+                    continue
+                }
+                if (step.optString("action", "status") == "flow") {
+                    failedAt = i
+                    results.put(JSONObject().put("index", i).put("ok", false).put("error", "nested_flow_forbidden"))
+                    continue
+                }
+                val r = runCatching { handle(ctx, step) }.getOrElse {
+                    JSONObject().put("ok", false).put("error", it.message ?: "step failed")
+                }
+                val item = JSONObject()
+                item.put("index", i)
+                item.put("action", step.optString("action", "status"))
+                val okStep = r.optBoolean("ok", false)
+                item.put("ok", okStep)
+                if (!okStep) {
+                    if (failedAt < 0) failedAt = i
+                    val eObj = r.optJSONObject("error")
+                    if (eObj != null) {
+                        item.put("error", eObj.optString("code"))
+                        item.put("message", eObj.optString("message"))
+                    } else {
+                        r.optString("error").takeIf { it.isNotBlank() }?.let { item.put("error", it) }
+                    }
+                }
+                // 把每步的关键结果带回去（截图/unchanged 等），避免 AI 再补一次查询
+                r.optJSONObject("shot")?.let { item.put("shot", it) }
+                if (r.has("changed")) item.put("changed", r.optBoolean("changed"))
+                if (r.has("unchanged")) item.put("unchanged", r.optBoolean("unchanged"))
+                results.put(item)
+            }
+            val o = JSONObject()
+            o.put("steps", results)
+            o.put("count", results.length())
+            if (failedAt >= 0) o.put("failedAt", failedAt)
+            return ok(o)
         }
 
         /**

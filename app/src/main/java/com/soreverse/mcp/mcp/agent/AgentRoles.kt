@@ -120,6 +120,26 @@ internal object AgentRoles {
         evidenceHint = listOf("vendor", "confidence", "evidence", "nextStep"),
     )
 
+    /** 运行时：在隐藏虚拟屏上跑 App、注入操作、看画面与日志。 */
+    val RUNTIME = AgentRole(
+        id = "runtime",
+        nameZh = "运行时",
+        nameEn = "Runtime",
+        goalZh = "在隐藏虚拟屏上真实跑起目标应用：启屏、投放、点击/滑动/输入、截图验证，并结合日志与抓包解释看到的界面行为。",
+        goalEn = "Run the target app on a hidden virtual display: start it, launch, inject taps/swipes/text, verify with screenshots, and explain the observed UI behaviour with logcat and capture evidence.",
+        toolNames = listOf(
+            "taffy_vdisplay",
+            "taffy_capture",
+            "taffy_logcat_collect",
+            "taffy_logcat_crash",
+            "taffy_app_info",
+            "taffy_device_info",
+            "taffy_file",
+        ),
+        suggestedSteps = 12,
+        evidenceHint = listOf("changed", "shot", "tasks", "error"),
+    )
+
     /** 汇总：没有工具，只做交叉印证与结论写作。 */
     val REPORT = AgentRole(
         id = "report",
@@ -132,7 +152,7 @@ internal object AgentRoles {
         evidenceHint = listOf("conclusion", "openQuestions"),
     )
 
-    val ALL: List<AgentRole> = listOf(RECON, STRINGS, CODE, FLOW, PACKER, REPORT)
+    val ALL: List<AgentRole> = listOf(RECON, STRINGS, CODE, FLOW, PACKER, RUNTIME, REPORT)
 
     private val byId: Map<String, AgentRole> = ALL.associateBy { it.id }
 

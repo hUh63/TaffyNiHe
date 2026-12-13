@@ -83,6 +83,25 @@ MCP 客户端调 `taffy_vdisplay`：
 `pkg` 作为可选尾参时，输入注入会**自动跟随**该应用当前所在的显示器（用户把
 App 接到主屏后，后续操作自动打在主屏上，不需要重新配置）。
 
+## 绕开限制（能绕的绕，绕不了的说清楚）
+
+| 限制 | 处理 |
+|---|---|
+| 锁屏 / 息屏时虚拟屏被 Keyguard 盖住 | **可绕**：`screenon`（= `svc power stayon true` + 临时拉长息屏时间，原值记录在设备侧，off/stop 自动恢复）+ `wake`（唤醒并尝试 `wm dismiss-keyguard`，仅无密码时生效）。页面上的「保持亮屏」开关就是它，默认关。 |
+| 视频 / 游戏 / DRM 黑屏 | **不可绕**（secure content 只走 secure display）。App 侧做**自动识别**：截图按 32×32 网格采样算亮度均值与方差，几乎全黑时直接提示「建议改前台操作」，避免用户以为是自己点错了。 |
+| `input text` 只支持 ASCII | **可绕**：检测当前输入法，若是 ADBKeyboard 则改用 `ADB_INPUT_B64` 广播（UTF-8 base64）；否则返回 `NON_ASCII_INPUT_UNSUPPORTED` 并给出可执行的两条替代路径（ADBKeyboard / 应用深链）。 |
+| 每一步都要一次往返 | **可绕**：`snapshot`（状态 + 任务一次取回）、`flow`（一次调用串行执行 ≤20 步），配合上游的 `wait` 与 md5 去重，「点 → 等 → 看」压到 1~2 次往返。 |
+| 一份数据、同一账号（不是隔离环境） | **不可绕**，这条不打算绕：涉及支付/发送/删除的动作必须先确认。 |
+
+## 与其它功能的衔接
+
+虚拟屏页里选定应用后，直接有「抓包 / 该 App 日志 / DEX·APK」三个入口 ——
+一个 App 的运行时行为（虚拟屏）+ 网络（抓包）+ 日志（logcat）+ 静态（DEX）在同一个上下文里闭环。
+
+多智能体编排新增 **runtime 角色**（工具：`taffy_vdisplay` / `taffy_capture` /
+`taffy_logcat_collect` / `taffy_logcat_crash` / `taffy_app_info` / `taffy_device_info` / `taffy_file`），
+可以直接把「在虚拟屏里跑起来看看」作为编排中的一环。
+
 ## 已知限制（不隐瞒）
 
 - **锁屏/息屏时完全失效**：Keyguard 会盖住虚拟屏，截到的只有锁屏时钟。适合

@@ -133,6 +133,8 @@ internal fun AutomationCard(
                     o.optString("name"),
                     o.optString("pkg"),
                     o.optInt("stepCount", 0),
+                    o.optString("lastStatus", ""),
+                    o.optLong("lastRunAt", 0L),
                 ),
             )
         }
@@ -380,11 +382,23 @@ internal fun AutomationCard(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
+                            val sub = buildString {
+                                append(if (j.pkg.isBlank()) (if (zh) "未绑定应用" else "No package") else j.pkg)
+                                append("  ·  ")
+                                append(if (zh) "${j.steps} 步" else "${j.steps} steps")
+                                if (j.lastRunAt > 0) {
+                                    append("  ·  ")
+                                    append(if (zh) "上次" else "last ")
+                                    append(statusLabel(j.lastStatus, zh))
+                                    append(' ')
+                                    append(agoText(j.lastRunAt, zh))
+                                }
+                            }
                             Text(
-                                (if (j.pkg.isBlank()) (if (zh) "未绑定应用" else "No package") else j.pkg) +
-                                    "  ·  " + (if (zh) "${j.steps} 步" else "${j.steps} steps"),
+                                sub,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (j.lastStatus == "failed") MaterialTheme.colorScheme.error
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -616,7 +630,14 @@ internal fun AutomationCard(
     }
 }
 
-private data class ScriptRow(val id: String, val name: String, val pkg: String, val steps: Int)
+private data class ScriptRow(
+    val id: String,
+    val name: String,
+    val pkg: String,
+    val steps: Int,
+    val lastStatus: String = "",
+    val lastRunAt: Long = 0L,
+)
 
 private data class TemplateRow(val id: String, val name: String, val en: String)
 
@@ -626,6 +647,16 @@ private fun fmtLine(e: JSONObject): String {
     val ms = e.optLong("ms", 0)
     val msg = e.optString("msg")
     return "${if (ok) "·" else "✗"} ${e.optInt("i", 0) + 1} $action ${if (ms > 0) "${ms}ms" else ""} $msg".trim()
+}
+
+private fun agoText(at: Long, zh: Boolean): String {
+    val d = System.currentTimeMillis() - at
+    if (d < 60_000) return if (zh) "刚刚" else "just now"
+    val min = d / 60_000
+    if (min < 60) return if (zh) "${min}分钟前" else "${min}m ago"
+    val hr = min / 60
+    if (hr < 24) return if (zh) "${hr}小时前" else "${hr}h ago"
+    return if (zh) "${hr / 24}天前" else "${hr / 24}d ago"
 }
 
 private fun statusLabel(st: String, zh: Boolean): String = when (st) {

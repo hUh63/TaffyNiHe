@@ -52,6 +52,9 @@ internal object VirtualDisplayJob {
         val createdAt: Long,
         /** 脚本自带变量（JSON 对象文本），运行时 `{{name}}` 会被替换。 */
         val vars: String = "{}",
+        /** 上次运行状态（done/failed/stopped）与时间，0 表示从未运行。 */
+        val lastStatus: String = "",
+        val lastRunAt: Long = 0L,
     ) {
         fun toJson(): JSONObject = JSONObject()
             .put("id", id)
@@ -60,6 +63,8 @@ internal object VirtualDisplayJob {
             .put("stepCount", runCatching { JSONArray(steps).length() }.getOrDefault(0))
             .put("createdAt", createdAt)
             .put("vars", runCatching { JSONObject(vars) }.getOrDefault(JSONObject()))
+            .put("lastStatus", lastStatus)
+            .put("lastRunAt", lastRunAt)
     }
 
     class Run internal constructor(
@@ -118,6 +123,8 @@ internal object VirtualDisplayJob {
                     o.optString("steps", "[]"),
                     o.optLong("createdAt"),
                     o.optString("vars", "{}"),
+                    o.optString("lastStatus", ""),
+                    o.optLong("lastRunAt", 0L),
                 ),
             )
         }
@@ -135,6 +142,8 @@ internal object VirtualDisplayJob {
             o.optString("steps", "[]"),
             o.optLong("createdAt"),
             o.optString("vars", "{}"),
+            o.optString("lastStatus", ""),
+            o.optLong("lastRunAt", 0L),
         )
     }
 
@@ -321,6 +330,7 @@ internal object VirtualDisplayJob {
                 val lines = synchronized(run.lock) { run.log.toList() }
                 VirtualDisplayReport.write(ctx, run.runId, VirtualDisplayReport.markdown(statusOf(run), lines))
             }
+            touchJob(ctx, job.id, run.status, run.endedAt)
             pruneRuns(ctx)
             last = run
             if (current === run) current = null
@@ -343,6 +353,23 @@ internal object VirtualDisplayJob {
                 .put("failedAt", run.failedAt)
                 .put("steps", arr)
             val f = File(runsDir(ctx), "run-${run.runId}.json")
+            f.writeText(o.toString())
+        }
+    }
+
+    /**
+     * 把「上次运行」写回脚本文件。
+     *
+     * 后台自动化的脚本是长期存在的，用户需要一眼看出「上次跑成功没有」——
+     * 而不是每次点开报告才知道。失败现场截图与报告仍留在 runs/ 目录里。
+     */
+    private fun touchJob(ctx: Context, jobId: String, status: String, at: Long) {
+        val f = fileOf(ctx, jobId) ?: return
+        if (!f.isFile) return
+        runCatching {
+            val o = JSONObject(f.readText())
+            o.put("lastStatus", status)
+            o.put("lastRunAt", at)
             f.writeText(o.toString())
         }
     }

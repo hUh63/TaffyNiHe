@@ -133,7 +133,14 @@ internal fun VirtualDisplayPage(
     val running = status?.optBoolean("running", false) == true
 
     fun failText(r: JSONObject): String {
-        val e = r.optString("error")
+        // open/launch 这类「多阶段」动作把失败原因放在 result 里，外层只有 stage——
+        // 之前会退化成「操作失败」，看不出是起屏失败还是投放失败。
+        val inner = r.optJSONObject("result")
+        val stage = r.optString("stage")
+        val e = r.optString("error").ifBlank { inner?.optString("error") ?: "" }
+        if (e.isBlank() && stage.isNotBlank()) {
+            return if (zh) "「$stage」阶段失败（原因见下方日志）" else "Stage $stage failed (see logs)"
+        }
         return when (e) {
             "no_privileged_channel" -> if (zh) "没有 root / Shizuku 权限，无法创建虚拟屏" else "No root/Shizuku channel"
             "jar_missing" -> if (zh) "宿主部署失败（jar 缺失），点「重新部署」重试" else "Deploy failed (jar missing)"
@@ -237,10 +244,10 @@ internal fun VirtualDisplayPage(
         if (!appFg) return@LaunchedEffect
         refreshStatusNow()
         if (status?.optBoolean("running", false) == true && bitmap == null) takeShot(auto = true)
-        // 轻量轮询：只为更新「运行状态/已运行时长/当前应用」。
-        // 运行中 2.5s 一次；已停止 8s 一次（停止时没有可看的变化，没必要高频探测）。
+        // 轻量轮询：只为更新「运行状态/已运行时长/当前应用/后台脚本进度」。
+        // 状态本来就是分钟级变化的事件，2.5s 一次纯属浪费一次特权 shell —— 4s/10s 足够。
         while (isActive) {
-            delay(if (status?.optBoolean("running", false) == true) 2500 else 8000)
+            delay(if (status?.optBoolean("running", false) == true) 4000 else 10000)
             runCatching { refreshStatusNow() }
         }
     }

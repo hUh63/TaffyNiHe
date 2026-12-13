@@ -222,6 +222,8 @@ internal fun VirtualDisplayPage(
     /** 录制：只记「用户真的做了的操作」，重放时再走同一套注入逻辑。 */
     fun rec(step: JSONObject) {
         if (!recordOn) return
+        // 空包名的 launch 重放必然失败，不记（否则脚本一跑就停在这一步）
+        if (step.optString("action") == "launch" && step.optString("pkg").isBlank()) return
         recSteps = recSteps + step
     }
 

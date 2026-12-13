@@ -1,3 +1,81 @@
+## 塔菲逆核 v1.8.30 —— 虚拟屏「后台自动化」：不再需要看得见
+
+### 核心变化：脚本化 + 后台执行
+
+虚拟屏现在可以不看了。一整段操作可以存成**脚本**，在后台串行跑完：
+
+| action | 作用 |
+|---|---|
+| `jobsave` | 存脚本（1~200 步；`jobId` 给了就是覆盖） |
+| `jobrun` | **后台执行**，立即返回 `runId`（页面关掉、App 退后台都继续跑）；`waitSec` 可同步等、`template` 直跑模板、`autoStop` 跑完自动停屏 |
+| `jobstatus` / `joblog` | 进度与**增量**日志（`sinceSeq`，只传新增） |
+| `jobstop` / `jobs` / `jobget` / `jobrm` | 停止（步骤之间生效）/ 列表 / 详情 / 删除 |
+
+脚本两种写法：
+
+```json
+[{"action":"start"},
+ {"action":"launch","pkg":"com.x"},
+ {"action":"until","until":"activity","pkg":"com.x","timeoutSec":20},
+ {"action":"until","until":"stable"},
+ {"action":"shot","force":true}]
+```
+
+```json
+[{"action":"tool","name":"taffy_capture","args":{"action":"sniff_start"}},
+ {"action":"launch","pkg":"com.x"},
+ {"action":"tool","name":"taffy_logcat_crash","args":{"lines":60}}]
+```
+
+`action=tool` 是融合的关键：脚本里能调**任何**工具（日志 / 抓包 / 文件 / 导出），
+所以「起屏 → 开抓包 → 跑一会儿 → 收包 → 拉崩溃日志」是一条脚本，而不是五轮对话。
+
+### 条件等待：一次调用替掉「sleep + 截图 + 再看」
+
+| `until` | 判据 | 成本 |
+|---|---|---|
+| `activity` | `dumpsys activity` 里该包成为前台（可指定 Activity 尾名） | 30~60ms/次 |
+| `stable` | 连续相同帧累计 ≥ `stableMs`（默认 700） | 一次截图/轮 |
+| `change` | 画面开始变化 | 一次截图/轮 |
+
+设备侧新增 `waitact` / `waitstable`（`taffy-vd.sh`），轮询在 shell 里做，
+App 侧不再反复起 shell。加载慢时不误判、加载快时不多等。
+
+### 内置模板（`templates`）
+
+- **probe**：起屏 → 启动 → 等前台 → 等稳定 → 截图 → 启动日志
+- **triage**：开抓包 → 启动 → 截图 → 系统日志 → 崩溃日志 → 收包
+- **cold-start**：停屏 → 起屏 → 启动 → 等前台 → 截图
+
+模板里的 `{{pkg}}` 由调用方替换，`jobrun(template=..., pkg=...)` 一句就能跑。
+
+### 界面
+
+虚拟屏页新增「后台自动化」卡片：
+
+- **录制我的操作** → 手动点几下 → 保存成脚本 → 一键重放（录制状态放进程内，切页不丢）
+- **脚本列表**：编辑（直接改步骤 JSON）/ 运行 / 删除
+- **模板按钮**：选好应用后一键跑
+- 运行进度 + 实时日志（最近 8 条），页面顶部状态条也会显示「脚本 3/8」
+
+### 修复
+
+- **首帧截图拿不到**：设备侧 md5 缓存跨进程保留，App 重启后第一张如果恰好和上一轮
+  最后一张相同会被判 `UNCHANGED`。改为进程内首帧强制取图。
+- **自动化卡片只在「运行中」显示**：未起屏时也能管理脚本与模板。
+- **步骤失败只给错误码**：现在自动补一张失败现场截图，事后能看出卡在哪一屏。
+- **`JOB_BUSY`**：已有脚本在跑时直接接管那个 run，不再只丢一个错误码。
+
+### 深度融合
+
+- AI 深度分析（`DEEP_TOOL_NAMES`）加入 `taffy_vdisplay`：分析结论能直接在隐藏屏上验证。
+- 多智能体 runtime 角色补 `taffy_logcat_capture`，并明确「可以先 jobsave 再 jobrun 后台跑」。
+- 文档 `docs/virtual-display.md` 全部重写这一层。
+
+### 工具面
+
+`taffy_vdisplay` 现共 30 个 action。新增单元测试覆盖模板占位符替换与工具步骤。
+
 ## 塔菲逆核 v1.8.29 —— 虚拟屏：绕过限制 + 与抓包 / 日志 / DEX / 编排融合
 
 ### 绕过限制（能绕的绕，绕不了的说清楚）

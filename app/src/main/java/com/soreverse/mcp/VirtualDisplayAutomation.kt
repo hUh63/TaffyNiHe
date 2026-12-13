@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
@@ -103,6 +104,10 @@ internal fun AutomationCard(
     var error by remember { mutableStateOf("") }
     var showSave by remember { mutableStateOf(false) }
     var nameDraft by remember { mutableStateOf("") }
+    var editRow by remember { mutableStateOf<ScriptRow?>(null) }
+    var editNew by remember { mutableStateOf(false) }
+    var editText by remember { mutableStateOf("") }
+    var editErr by remember { mutableStateOf("") }
 
     fun call(action: String, extra: JSONObject = JSONObject()): JSONObject {
         val h = ToolCatalog.byName["taffy_vdisplay"]
@@ -341,11 +346,27 @@ internal fun AutomationCard(
 
             // ── 我的脚本 ──
             if (jobs.isNotEmpty()) {
-                Text(
-                    if (zh) "我的脚本" else "My scripts",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (zh) "我的脚本" else "My scripts",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onClick = {
+                        editRow = null
+                        editNew = true
+                        editErr = ""
+                        editText = """[
+                          { "action": "start" },
+                          { "action": "launch", "pkg": "$pkg" },
+                          { "action": "until", "until": "stable" },
+                          { "action": "shot", "force": true }
+                        ]"""
+                    }) {
+                        Text(if (zh) "新建" else "New", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
                 for (j in jobs) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
@@ -383,6 +404,27 @@ internal fun AutomationCard(
                         IconButton(
                             onClick = {
                                 bg.launch {
+                                    val r = call("jobget", JSONObject().put("jobId", j.id))
+                                    val arr = r.optJSONArray("steps")
+                                    editErr = ""
+                                    editNew = false
+                                    editRow = j
+                                    editText = arr?.toString(2) ?: "[]"
+                                    if (arr == null) editErr = errOf(r)
+                                }
+                            },
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.Edit,
+                                null,
+                                Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                bg.launch {
                                     call("jobrm", JSONObject().put("jobId", j.id))
                                     reloadJobs()
                                 }
@@ -411,6 +453,73 @@ internal fun AutomationCard(
                 Text(error, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
             }
         }
+    }
+
+    if (editRow != null || editNew) {
+        AlertDialog(
+            onDismissRequest = { editRow = null; editNew = false },
+            title = {
+                Text(
+                    if (editNew) (if (zh) "新建脚本" else "New script")
+                    else (if (zh) "编辑「${editRow?.name ?: ""}」" else "Edit script"),
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        if (zh) "步骤是 JSON 数组。每一步一个 action：tap/swipe/key/text/launch、until（等变化/稳定/前台）、shot、log、tool（调其它工具，如 taffy_logcat_crash）。"
+                        else "Steps are a JSON array; each item has an action.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = editText,
+                        onValueChange = { editText = it; editErr = "" },
+                        textStyle = androidx.compose.ui.text.TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 160.dp, max = 300.dp),
+                    )
+                    if (editErr.isNotBlank()) {
+                        Text(editErr, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val arr = runCatching { JSONArray(editText) }.getOrNull()
+                    if (arr == null || arr.length() == 0) {
+                        editErr = if (zh) "不是合法的 JSON 数组（或为空）" else "Invalid JSON array"
+                        return@TextButton
+                    }
+                    val row = editRow
+                    bg.launch {
+                        val r = call(
+                            "jobsave",
+                            JSONObject()
+                                .put("jobId", row?.id ?: "")
+                                .put("jobName", row?.name ?: (if (zh) "自定义脚本" else "Custom"))
+                                .put("pkg", if (row?.pkg.isNullOrBlank()) pkg else row!!.pkg)
+                                .put("steps", arr),
+                        )
+                        if (!r.optBoolean("ok", false)) {
+                            withContext(Dispatchers.Main) { editErr = errOf(r) }
+                        } else {
+                            reloadJobs()
+                            withContext(Dispatchers.Main) { editRow = null; editNew = false }
+                        }
+                    }
+                }) { Text(if (zh) "保存" else "Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editRow = null; editNew = false }) {
+                    Text(if (zh) "取消" else "Cancel")
+                }
+            },
+        )
     }
 
     if (showSave) {

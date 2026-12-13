@@ -14,9 +14,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
@@ -108,6 +110,8 @@ internal fun AutomationCard(
     var editNew by remember { mutableStateOf(false) }
     var editText by remember { mutableStateOf("") }
     var editErr by remember { mutableStateOf("") }
+    var showReport by remember { mutableStateOf(false) }
+    var reportMd by remember { mutableStateOf("") }
 
     fun call(action: String, extra: JSONObject = JSONObject()): JSONObject {
         val h = ToolCatalog.byName["taffy_vdisplay"]
@@ -404,6 +408,26 @@ internal fun AutomationCard(
                         IconButton(
                             onClick = {
                                 bg.launch {
+                                    val r = call("jobreport")
+                                    val md = r.optString("markdown")
+                                    withContext(Dispatchers.Main) {
+                                        reportMd = md.ifBlank { errOf(r) }
+                                        showReport = true
+                                    }
+                                }
+                            },
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.Description,
+                                null,
+                                Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                bg.launch {
                                     val r = call("jobget", JSONObject().put("jobId", j.id))
                                     val arr = r.optJSONArray("steps")
                                     editErr = ""
@@ -455,6 +479,31 @@ internal fun AutomationCard(
         }
     }
 
+    if (showReport) {
+        AlertDialog(
+            onDismissRequest = { showReport = false },
+            title = { Text(if (zh) "最近一次运行报告" else "Last run report") },
+            text = {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        reportMd,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 10.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showReport = false }) { Text(if (zh) "关闭" else "Close") }
+            },
+        )
+    }
+
     if (editRow != null || editNew) {
         AlertDialog(
             onDismissRequest = { editRow = null; editNew = false },
@@ -467,8 +516,8 @@ internal fun AutomationCard(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        if (zh) "步骤是 JSON 数组。每一步一个 action：tap/swipe/key/text/launch、until（等变化/稳定/前台）、shot、log、tool（调其它工具，如 taffy_logcat_crash）。"
-                        else "Steps are a JSON array; each item has an action.",
+                        if (zh) "步骤是 JSON 数组。action：tap/swipe/key/text/launch、until（等变化/稳定/前台）、shot、log、tool（调其它工具）、set（定义变量）、assert（file/size/text 断言）、expect（断言上一步 ok/fail）、repeat（count+steps 循环）。变量写 {{name}}。"
+                        else "JSON array of steps: tap/swipe/key/text/launch, until, shot, log, tool, set, assert, expect, repeat. Use {{name}} for variables.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

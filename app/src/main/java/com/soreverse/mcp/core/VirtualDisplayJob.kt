@@ -50,6 +50,8 @@ internal object VirtualDisplayJob {
         val pkg: String,
         val steps: String,
         val createdAt: Long,
+        /** 脚本自带变量（JSON 对象文本），运行时 `{{name}}` 会被替换。 */
+        val vars: String = "{}",
     ) {
         fun toJson(): JSONObject = JSONObject()
             .put("id", id)
@@ -57,6 +59,7 @@ internal object VirtualDisplayJob {
             .put("pkg", pkg)
             .put("stepCount", runCatching { JSONArray(steps).length() }.getOrDefault(0))
             .put("createdAt", createdAt)
+            .put("vars", runCatching { JSONObject(vars) }.getOrDefault(JSONObject()))
     }
 
     class Run internal constructor(
@@ -107,7 +110,16 @@ internal object VirtualDisplayJob {
             val o = runCatching { JSONObject(f.readText()) }.getOrNull() ?: continue
             val id = o.optString("id")
             if (!validId(id)) continue
-            out.add(Job(id, o.optString("name", id), o.optString("pkg"), o.optString("steps", "[]"), o.optLong("createdAt")))
+            out.add(
+                Job(
+                    id,
+                    o.optString("name", id),
+                    o.optString("pkg"),
+                    o.optString("steps", "[]"),
+                    o.optLong("createdAt"),
+                    o.optString("vars", "{}"),
+                ),
+            )
         }
         return out.sortedByDescending { it.createdAt }
     }
@@ -116,22 +128,37 @@ internal object VirtualDisplayJob {
         val f = fileOf(ctx, id) ?: return null
         if (!f.isFile) return null
         val o = runCatching { JSONObject(f.readText()) }.getOrNull() ?: return null
-        return Job(id, o.optString("name", id), o.optString("pkg"), o.optString("steps", "[]"), o.optLong("createdAt"))
+        return Job(
+            id,
+            o.optString("name", id),
+            o.optString("pkg"),
+            o.optString("steps", "[]"),
+            o.optLong("createdAt"),
+            o.optString("vars", "{}"),
+        )
     }
 
     /**
      * 保存（新建或覆盖同 id）。[stepsJson] 必须是 JSON 数组文本；不合法直接拒绝，
      * 而不是存进去等运行时才发现。
      */
-    fun save(ctx: Context, name: String, pkg: String, stepsJson: String, id: String = ""): Job? {
+    fun save(
+        ctx: Context,
+        name: String,
+        pkg: String,
+        stepsJson: String,
+        id: String = "",
+        varsJson: String = "{}",
+    ): Job? {
         val arr = runCatching { JSONArray(stepsJson) }.getOrNull() ?: return null
         if (arr.length() == 0) return null
         if (arr.length() > MAX_STEPS) return null
+        val vars = runCatching { JSONObject(varsJson) }.getOrElse { JSONObject() }
         val jid = id.ifBlank {
             System.currentTimeMillis().toString(36) + "-" + (100..999).random()
         }
         if (!validId(jid)) return null
-        val job = Job(jid, name.ifBlank { jid }, pkg, arr.toString(), System.currentTimeMillis())
+        val job = Job(jid, name.ifBlank { jid }, pkg, arr.toString(), System.currentTimeMillis(), vars.toString())
         val f = fileOf(ctx, jid) ?: return null
         val tmp = File(f.parentFile, f.name + ".tmp")
         val okWrite = runCatching {
@@ -142,6 +169,7 @@ internal object VirtualDisplayJob {
                     .put("pkg", job.pkg)
                     .put("steps", job.steps)
                     .put("createdAt", job.createdAt)
+                    .put("vars", job.vars)
                     .toString(),
             )
             if (!tmp.renameTo(f)) {
@@ -168,6 +196,8 @@ internal object VirtualDisplayJob {
             ?: return err("JOB_INVALID", "脚本步骤不是合法 JSON 数组", "jobId", job.id)
         if (arr.length() == 0) return err("JOB_EMPTY", "脚本没有步骤", "jobId", job.id)
         if (arr.length() > MAX_STEPS) return err("JOB_TOO_LONG", "步骤数超过上限 $MAX_STEPS", "jobId", job.id)
+        // repeat 在执行前展开：步骤数与耗时上限都能在开始前确定
+        val expanded = VirtualDisplayScript.expand(arr, MAX_STEPS)
         val busy = current
         if (busy != null && busy.running()) {
             return err("JOB_BUSY", "已有脚本在运行", "runId", busy.runId).put("currentRunId", busy.runId)
@@ -176,12 +206,12 @@ internal object VirtualDisplayJob {
             runId = System.currentTimeMillis().toString(36) + "-" + (100..999).random(),
             jobId = job.id,
             name = job.name,
-            total = arr.length(),
+            total = expanded.length(),
         )
         current = run
-        logAt(run, 0, "run", true, 0, "开始执行「${job.name}」共 ${arr.length()} 步")
+        logAt(run, 0, "run", true, 0, "开始执行「${job.name}」共 ${expanded.length()} 步")
         val app = ctx.applicationContext
-        exec.execute { execute(app, job, arr, run, maxMs, runner) }
+        exec.execute { execute(app, job, expanded, run, maxMs, runner) }
         return JSONObject()
             .put("ok", true)
             .put("runId", run.runId)
@@ -192,7 +222,13 @@ internal object VirtualDisplayJob {
 
     private fun execute(ctx: Context, job: Job, steps: JSONArray, run: Run, maxMs: Long, runner: StepRunner) {
         var failedAt = -1
+        val vars = LinkedHashMap<String, String>()
+        runCatching {
+            val o = JSONObject(job.vars)
+            for (k in o.keys()) vars[k] = o.optString(k)
+        }
         val deadline = run.startedAt + maxMs.coerceIn(30_000L, 60 * 60 * 1000L)
+        var lastOk = true
         try {
             for (i in 0 until steps.length()) {
                 if (run.stop) {
@@ -206,19 +242,64 @@ internal object VirtualDisplayJob {
                     logAt(run, i, "timeout", false, 0, "超过总时长上限（${maxMs / 1000}s）")
                     break
                 }
-                val step = steps.optJSONObject(i) ?: JSONObject().put("action", "status")
+                val raw = steps.optJSONObject(i) ?: JSONObject().put("action", "status")
+                // 系统变量每步刷新：{{now}} / {{date}} / {{lastShot}} / {{lastOk}} / {{last}}
+                vars["now"] = System.currentTimeMillis().toString()
+                vars["date"] = VirtualDisplayReport.nowText()
+                val step = VirtualDisplayScript.substitute(raw, vars)
                 val action = step.optString("action", "status").ifBlank { "status" }
                 val t0 = System.currentTimeMillis()
-                val r = try {
-                    runner.run(step)
-                } catch (e: Throwable) {
-                    JSONObject().put("ok", false).put("error", JSONObject().put("code", "STEP_THREW").put("message", e.message ?: ""))
+                // set / assert / expect 由编排层直接处理：不产生特权调用，也不受通道可用性影响
+                val r: JSONObject = when (action) {
+                    "set" -> {
+                        val n = step.optString("name")
+                        if (n.isBlank()) {
+                            err("ARGUMENT_REQUIRED", "set 需要 name", "name", "")
+                        } else {
+                            vars[n] = step.optString("value")
+                            JSONObject().put("ok", true).put("value", step.optString("value"))
+                        }
+                    }
+                    "assert" -> {
+                        val (okA, msgA) = VirtualDisplayScript.evalAssert(step)
+                        if (okA) {
+                            JSONObject().put("ok", true).put("detail", msgA)
+                        } else {
+                            err("ASSERT_FAILED", msgA, "path", step.optString("path"))
+                        }
+                    }
+                    "expect" -> {
+                        val want = step.optString("want", "ok").ifBlank { "ok" }
+                        val wantOk = want == "ok" || want == "success"
+                        if (wantOk == lastOk) {
+                            JSONObject().put("ok", true).put("detail", "上一步符合预期（$want）")
+                        } else {
+                            err(
+                                "EXPECT_FAILED",
+                                "上一步结果不符合预期（期望 $want，实际 ${if (lastOk) "ok" else "fail"}）",
+                                "want", want,
+                            )
+                        }
+                    }
+                    else -> try {
+                        runner.run(step)
+                    } catch (e: Throwable) {
+                        JSONObject().put("ok", false)
+                            .put("error", JSONObject().put("code", "STEP_THREW").put("message", e.message ?: ""))
+                    }
                 }
                 val ms = System.currentTimeMillis() - t0
                 val okStep = r.optBoolean("ok", false)
                 run.index = i + 1
                 val msg = if (okStep) detail(r) else errText(r)
                 logAt(run, i, action, okStep, ms, msg)
+                lastOk = okStep
+                vars["lastOk"] = if (okStep) "1" else "0"
+                vars["last"] = msg
+                r.optJSONObject("shot")?.optString("name")?.takeIf { it.isNotBlank() }?.let { vars["lastShot"] = it }
+                (r.optString("file").ifBlank { r.optString("path") }).takeIf { it.isNotBlank() }?.let {
+                    vars["lastFile"] = it
+                }
                 if (!okStep && failedAt < 0) {
                     failedAt = i
                     run.failedAt = i
@@ -235,6 +316,11 @@ internal object VirtualDisplayJob {
         } finally {
             run.endedAt = System.currentTimeMillis()
             writeRun(ctx, job, run, steps)
+            // 报告：脚本在后台跑完时用户往往不在页面上，给一份能直接打开看的 md
+            runCatching {
+                val lines = synchronized(run.lock) { run.log.toList() }
+                VirtualDisplayReport.write(ctx, run.runId, VirtualDisplayReport.markdown(statusOf(run), lines))
+            }
             pruneRuns(ctx)
             last = run
             if (current === run) current = null
@@ -263,9 +349,15 @@ internal object VirtualDisplayJob {
 
     private fun pruneRuns(ctx: Context) {
         runCatching {
-            val fs = runsDir(ctx).listFiles { f -> f.isFile && f.name.startsWith("run-") } ?: return
+            val dir = runsDir(ctx)
+            // 按 .json 计数（每个 run 同时有 json + md，混在一起数会只保留一半次数）
+            val fs = dir.listFiles { f -> f.isFile && f.name.startsWith("run-") && f.name.endsWith(".json") }
+                ?: return
             if (fs.size <= MAX_RUNS) return
-            fs.sortedByDescending { it.lastModified() }.drop(MAX_RUNS).forEach { it.delete() }
+            fs.sortedByDescending { it.lastModified() }.drop(MAX_RUNS).forEach { f ->
+                f.delete()
+                File(dir, f.name.removeSuffix(".json") + ".md").delete()
+            }
         }
     }
 
@@ -354,6 +446,8 @@ internal object VirtualDisplayJob {
     /** 成功步骤的一句话摘要（不回传整段 payload，日志不膨胀）。 */
     private fun detail(r: JSONObject): String {
         val sb = StringBuilder()
+        r.optString("detail").takeIf { it.isNotBlank() }?.let { sb.append(it) }
+        r.optString("value").takeIf { it.isNotBlank() && sb.isEmpty() }?.let { sb.append("= ").append(it.take(60)) }
         r.optJSONObject("shot")?.let {
             sb.append("shot ").append(it.optString("name"))
         }

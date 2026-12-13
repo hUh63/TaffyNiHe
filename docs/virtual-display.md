@@ -30,8 +30,10 @@ Activity，普通应用 uid 没有这个权力，也没有 `PUBLIC` 需要的特
 | 宿主 | `assets/vdisplay/vd.jar`（第三方，MIT，未修改） | 建屏、把被改投到主屏的任务拉回、供 `screencap` 使用 |
 | 控制面 | `assets/vdisplay/taffy-vd.sh`（本仓库原创） | 启停、投放、输入注入、截图、停放/接管；输出统一 `KEY=VALUE` |
 | 封装 | `core/VirtualDisplay.kt` | 部署（sha 指纹）、命令调用、键值解析、截图分块回传、本地落盘 |
-| 工具 | `mcp/VirtualDisplayTool.kt` | `taffy_vdisplay` 单网关（30 个 action） |
+| 工具 | `mcp/VirtualDisplayTool.kt` | `taffy_vdisplay` 单网关（31 个 action） |
 | 自动化 | `core/VirtualDisplayJob.kt` + `core/VirtualDisplayTemplates.kt` | 脚本持久化、后台串行执行、增量日志、内置模板 |
+| 脚本语言 | `core/VirtualDisplayScript.kt` | 变量替换、`repeat` 展开、`assert` 断言（纯函数，可单测） |
+| 报告 | `core/VirtualDisplayReport.kt` | 每次运行落一份 Markdown（步骤表 + 截图清单） |
 | 界面 | `VirtualDisplayPage.kt` + `VirtualDisplayAutomation.kt` | 设置 → 逆向分析 → 虚拟屏：状态、启停、选应用、**截图当遥控器**、录制/脚本/后台日志 |
 
 `/data/local/tmp` 不是 App 能直接读的目录，所以截图用 `screencap` 落到
@@ -101,12 +103,13 @@ App 接到主屏后，后续操作自动打在主屏上，不需要重新配置�
 
 | action | 作用 |
 |---|---|
-| `jobsave` | 保存脚本（`steps` 数组，1~200 步；`jobId` 给了就是覆盖） |
+| `jobsave` | 保存脚本（`steps` 数组，1~200 步；`jobId` 给了就是覆盖；`vars` 是脚本变量） |
 | `jobs` / `jobget` / `jobrm` | 列出 / 取详情 / 删除 |
 | `jobrun` | **后台执行**，默认立即返回 `runId`（页面关掉、App 退后台都继续跑）；`waitSec` 可同步等；`template` 可直接跑内置模板 |
 | `jobstatus` | 进度（index/total、状态、耗时） |
 | `joblog` | **增量**日志（`sinceSeq`，UI 700ms 拉一次，不重复传） |
 | `jobstop` | 步骤之间停止（不打断正在执行的那一步，避免留下半截状态） |
+| `jobreport` | 取最近一次运行的 Markdown 报告 |
 
 脚本的两种写法：
 
@@ -131,6 +134,25 @@ App 接到主屏后，后续操作自动打在主屏上，不需要重新配置�
 | `activity` | `dumpsys activity` 里该包成为前台（或 activity 尾名命中） | 等页面真的起来（最便宜，30~60ms） |
 | `stable` | 连续相同帧累计 ≥ `stableMs`（默认 700） | 等「加载完就静止」的页面 |
 | `change` | 画面开始变化 | 验证「点下去有没有反应」 |
+
+### 脚本是可编程的
+
+| 能力 | 写法 |
+|---|---|
+| 变量 | `jobsave(vars={"pkg":"com.x"})`，步骤里 `{{pkg}}`；内置 `{{now}} {{date}} {{lastShot}} {{last}} {{lastOk}}` |
+| 赋值 | `{"action":"set","name":"dir","value":"{{lastFile}}"}` |
+| 循环 | `{"action":"repeat","count":3,"steps":[...]}`（执行前展开，最多两层、总步数 ≤200） |
+| 断言 | `{"action":"assert","type":"file\|size\|text","path":"...","minBytes":100,"contains":"..."}` |
+| 期望失败 | `{"action":"expect","want":"fail"}`（断言上一步应该失败，用于「点不存在的按钮」这类反例） |
+
+`assert` / `expect` / `set` 由编排层直接处理，**不产生特权调用**：判定失败即整段脚本失败，
+并自动补一张失败现场截图。变量替换与循环展开是纯函数（`VirtualDisplayScript`），有单测。
+
+### 运行报告
+
+每次 run 结束写一份 Markdown：`files/vd-jobs/runs/run-<runId>.md`（步骤表 + 耗时 + 截图清单）。
+`taffy_vdisplay(action=jobreport)` 取回；UI 脚本行的「文档」按钮直接打开最近一次报告 ——
+脚本在后台跑完时你往往不在页面上，这份报告就是它与编辑器/笔记的衔接。
 
 内置模板（`templates`）：`probe`（快检）、`triage`（截图 + 系统日志 + 崩溃日志 + 抓包）、
 `cold-start`（停屏 → 起屏 → 启动 → 等前台 → 截图）。模板里的 `{{pkg}}` 由调用方替换。

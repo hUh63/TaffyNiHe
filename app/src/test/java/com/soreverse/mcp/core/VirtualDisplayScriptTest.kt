@@ -1,0 +1,86 @@
+package com.soreverse.mcp.core
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class VirtualDisplayScriptTest {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
+
+    @Test
+    fun repeatExpands() {
+        val inner = JSONArray().put(JSONObject().put("action", "tap").put("x", 1)).put(JSONObject().put("action", "key").put("keyCode", 4))
+        val src = JSONArray().put(
+            JSONObject().put("action", "repeat").put("count", 3).put("steps", inner),
+        )
+        val out = VirtualDisplayScript.expand(src, 200)
+        assertEquals(6, out.length())
+        assertEquals("tap", out.getJSONObject(0).getString("action"))
+        assertEquals("key", out.getJSONObject(5).getString("action"))
+    }
+
+    @Test
+    fun expandStopsAtMaxSteps() {
+        val inner = JSONArray().put(JSONObject().put("action", "tap"))
+        val src = JSONArray().put(JSONObject().put("action", "repeat").put("count", 50).put("steps", inner))
+        val out = VirtualDisplayScript.expand(src, 10)
+        assertEquals(10, out.length())
+    }
+
+    @Test
+    fun undefinedPlaceholderIsKept() {
+        assertEquals("a {{missing}} b", VirtualDisplayScript.interpolate("a {{missing}} b", mapOf("pkg" to "com.x")))
+        assertEquals("a com.x b", VirtualDisplayScript.interpolate("a {{pkg}} b", mapOf("pkg" to "com.x")))
+    }
+
+    @Test
+    fun substituteReachesNestedArgs() {
+        val step = JSONObject()
+            .put("action", "tool")
+            .put("name", "taffy_file")
+            .put("args", JSONObject().put("path", "{{dir}}/a.txt").put("hex", "{{pkg}}"))
+        val out = VirtualDisplayScript.substitute(step, mapOf("dir" to "/data/x", "pkg" to "com.y"))
+        assertEquals("/data/x/a.txt", out.getJSONObject("args").getString("path"))
+        assertEquals("com.y", out.getJSONObject("args").getString("hex"))
+        // 原对象不被改动（深拷贝语义）
+        assertEquals("{{dir}}/a.txt", step.getJSONObject("args").getString("path"))
+    }
+
+    @Test
+    fun assertFileSizeAndText() {
+        val f = tmp.newFile("a.log")
+        f.writeText("hello taffy")
+        val okFile = VirtualDisplayScript.evalAssert(JSONObject().put("type", "file").put("path", f.absolutePath))
+        assertTrue(okFile.first)
+
+        val missFile = VirtualDisplayScript.evalAssert(
+            JSONObject().put("type", "file").put("path", tmp.root.resolve("nope").absolutePath),
+        )
+        assertFalse(missFile.first)
+
+        val size = VirtualDisplayScript.evalAssert(
+            JSONObject().put("type", "size").put("path", f.absolutePath).put("minBytes", 5),
+        )
+        assertTrue(size.first)
+        val sizeFail = VirtualDisplayScript.evalAssert(
+            JSONObject().put("type", "size").put("path", f.absolutePath).put("minBytes", 5000),
+        )
+        assertFalse(sizeFail.first)
+
+        val hit = VirtualDisplayScript.evalAssert(
+            JSONObject().put("type", "text").put("path", f.absolutePath).put("contains", "taffy"),
+        )
+        assertTrue(hit.first)
+        val miss = VirtualDisplayScript.evalAssert(
+            JSONObject().put("type", "text").put("path", f.absolutePath).put("contains", "zzz"),
+        )
+        assertFalse(miss.first)
+    }
+}

@@ -3,11 +3,13 @@ package com.soreverse.mcp.mcp
 import android.content.Intent
 import com.soreverse.mcp.core.VirtualDisplay
 import com.soreverse.mcp.core.VirtualDisplayJob
+import com.soreverse.mcp.core.VirtualDisplayReport
 import com.soreverse.mcp.core.VirtualDisplayTemplates
 import com.soreverse.mcp.core.err
 import com.soreverse.mcp.core.ok
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 
 /**
  * 塔菲逆核：隐藏虚拟屏（后台跑 App，不占用户前台）。
@@ -41,6 +43,7 @@ object VirtualDisplayTool {
                     "tasks", "parktask", "longpress", "doubletap", "wait", "record",
                     "snapshot", "screenon", "wake", "ime", "flow", "until",
                     "jobsave", "jobs", "jobget", "jobrun", "jobstatus", "joblog", "jobstop", "jobrm", "templates",
+                    "jobreport",
                 )
                 "pkg" str "包名（launch/where/tap/swipe/key/text/shot 的可选目标；给出时会自动跟随该应用当前所在的显示器）"
                 "activity" str "launch: Activity 类名（不含包名）；留空则解析 launcher"
@@ -76,6 +79,7 @@ object VirtualDisplayTool {
                 "waitSec" int "jobrun: 同步等待秒数（默认 0=立即返回 runId，异步后台跑）"
                 "template" str "jobrun: 直接用内置模板跑（probe | triage | cold-start），需同时给 pkg"
                 "autoStop" bool "jobrun: 脚本结束后自动 stop 虚拟屏（释放屏与保持亮屏，默认 false）"
+                "vars" str "jobsave: 脚本变量（JSON 对象文本，键值都是字符串）。步骤里用 {{name}} 引用，另有内置 {{now}} {{date}} {{lastShot}} {{last}} {{lastOk}}"
             })
         }
 
@@ -168,6 +172,21 @@ object VirtualDisplayTool {
                     ok(JSONObject().put("removed", VirtualDisplayJob.remove(ctx.context, id)))
                 }
                 "templates" -> ok(JSONObject().put("templates", VirtualDisplayTemplates.list()))
+                "jobreport" -> {
+                    val rid = args.optString("runId", "").ifBlank {
+                        VirtualDisplayJob.status("").optString("runId")
+                    }
+                    if (rid.isBlank()) return err("NO_RUN", "还没有运行记录")
+                    val md = VirtualDisplayReport.read(ctx.context, rid)
+                        ?: return err("REPORT_NOT_FOUND", "找不到报告（运行记录可能已被清理）", "runId", rid)
+                    val f = File(ctx.context.filesDir, "vd-jobs/runs/run-$rid.md")
+                    ok(
+                        JSONObject()
+                            .put("runId", rid)
+                            .put("file", f.absolutePath)
+                            .put("markdown", md.take(12000)),
+                    )
+                }
                 "tool" -> runStep(ctx, args)
                 "park" -> ok(VirtualDisplay.park(ctx.context))
                 "takeover" -> ok(VirtualDisplay.takeover(ctx.context))
@@ -219,6 +238,7 @@ object VirtualDisplayTool {
                 pkg,
                 steps.toString(),
                 args.optString("jobId", ""),
+                args.optJSONObject("vars")?.toString() ?: args.optString("vars").ifBlank { "{}" },
             ) ?: return err(
                 "JOB_SAVE_FAILED",
                 "保存失败：steps 必须是 1~${VirtualDisplayJob.MAX_STEPS} 个步骤的 JSON 数组",
@@ -428,9 +448,14 @@ object VirtualDisplayTool {
                     results.put(JSONObject().put("index", i).put("ok", false).put("error", "invalid_step"))
                     continue
                 }
-                if (step.optString("action", "status") == "flow") {
+                val innerAction = step.optString("action", "status")
+                if (innerAction == "flow" || innerAction in setOf("jobrun", "jobstop", "jobsave", "jobrm", "jobs")) {
+                    // 嵌套 flow / 脚本嵌套会把「谁在跑」变成无法解释的状态
                     failedAt = i
-                    results.put(JSONObject().put("index", i).put("ok", false).put("error", "nested_flow_forbidden"))
+                    results.put(
+                        JSONObject().put("index", i).put("ok", false).put("error", "nested_flow_forbidden")
+                            .put("action", innerAction),
+                    )
                     continue
                 }
                 val r = runCatching { handle(ctx, step) }.getOrElse {
@@ -518,9 +543,9 @@ object VirtualDisplayTool {
 
         private fun allApps(ctx: ToolContext): List<Triple<String, String, String>> {
             val now = System.currentTimeMillis()
-            if (now - appsCacheAt < 300_000L && appsCache.isNotEmpty()) return appsCache
+            if (now - appsCacheAt < 1_800_000L && appsCache.isNotEmpty()) return appsCache
             synchronized(appsLock) {
-                if (now - appsCacheAt < 300_000L && appsCache.isNotEmpty()) return appsCache
+                if (now - appsCacheAt < 1_800_000L && appsCache.isNotEmpty()) return appsCache
                 val pm = ctx.context.packageManager
                 val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 val rs = runCatching { pm.queryIntentActivities(intent, 0) }

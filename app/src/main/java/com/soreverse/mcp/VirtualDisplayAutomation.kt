@@ -152,6 +152,12 @@ internal fun AutomationCard(
         busy = ""
         if (!r.optBoolean("ok", false)) {
             error = errOf(r)
+            // JOB_BUSY：直接接管正在跑的那个 run，而不是让用户对着错误码发呆
+            val cur = r.optString("currentRunId")
+            if (cur.isNotBlank()) {
+                runId = cur
+                run = JSONObject().put("running", true)
+            }
             return
         }
         runId = r.optString("runId")

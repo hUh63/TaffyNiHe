@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.soreverse.mcp.core.VirtualDisplay
+import com.soreverse.mcp.core.VirtualDisplayJob
 import com.soreverse.mcp.core.safeLaunch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -125,6 +126,8 @@ internal fun VirtualDisplayPage(
     var recordOn by VirtualDisplayRecord.on
     var recSteps by VirtualDisplayRecord.steps
     var blackHint by remember { mutableStateOf(false) }
+    /** 后台脚本进度（读进程内状态，零特权调用）。 */
+    var jobBadge by remember { mutableStateOf("") }
     val appFg = rememberAppForeground()
 
     val running = status?.optBoolean("running", false) == true
@@ -154,6 +157,10 @@ internal fun VirtualDisplayPage(
         status = st
         tasks = ts
         stayOn = st.optBoolean("stayOn", false)
+        jobBadge = runCatching {
+            val js = VirtualDisplayJob.status()
+            if (js.optBoolean("running", false)) "${js.optInt("index", 0)}/${js.optInt("total", 0)}" else ""
+        }.getOrDefault("")
         if (st.optBoolean("running") && st.optString("pkg").isNotBlank() && pkg.isBlank()) {
             pkg = st.optString("pkg")
         }
@@ -289,6 +296,14 @@ internal fun VirtualDisplayPage(
                             style = MaterialTheme.typography.titleMedium,
                         )
                         Spacer(Modifier.weight(1f))
+                        if (jobBadge.isNotBlank()) {
+                            Text(
+                                if (zh) "脚本 $jobBadge" else "job $jobBadge",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
                         val ch = status?.optString("channel").orEmpty()
                         if (ch.isNotBlank() && ch != "none") {
                             Text(

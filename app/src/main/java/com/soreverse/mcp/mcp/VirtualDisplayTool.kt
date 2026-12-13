@@ -75,6 +75,7 @@ object VirtualDisplayTool {
                 "sinceSeq" int "joblog: 只取该序号之后的新日志（增量拉取，默认 0=全部）"
                 "waitSec" int "jobrun: 同步等待秒数（默认 0=立即返回 runId，异步后台跑）"
                 "template" str "jobrun: 直接用内置模板跑（probe | triage | cold-start），需同时给 pkg"
+                "autoStop" bool "jobrun: 脚本结束后自动 stop 虚拟屏（释放屏与保持亮屏，默认 false）"
             })
         }
 
@@ -251,9 +252,17 @@ object VirtualDisplayTool {
                 }
                 VirtualDisplayJob.list(ctx.context).firstOrNull { it.name == name }
             } ?: return err("JOB_NOT_FOUND", "找不到脚本（先用 jobs 看看有哪些）", "jobId", id)
+            val effJob = if (args.optBoolean("autoStop", false)) {
+                val arr = runCatching { JSONArray(job.steps) }.getOrDefault(JSONArray())
+                val lastAction = arr.optJSONObject(arr.length() - 1)?.optString("action")
+                if (lastAction != "stop") arr.put(JSONObject().put("action", "stop"))
+                job.copy(steps = arr.toString())
+            } else {
+                job
+            }
             val r = VirtualDisplayJob.start(
                 ctx.context,
-                job,
+                effJob,
                 args.optInt("maxSec", 600).coerceIn(30, 3600) * 1000L,
             ) { step -> runStep(ctx, step) }
             if (!r.optBoolean("ok", false)) return r
@@ -301,7 +310,17 @@ object VirtualDisplayTool {
             if (a == "jobrun" || a == "jobstop" || a == "jobsave" || a == "jobrm" || a == "jobs") {
                 return err("STEP_FORBIDDEN", "脚本步骤不能调用 $a", "action", a)
             }
-            return handle(ctx, step)
+            val r = handle(ctx, step)
+            // 失败现场：自动补一张截图（截图本身失败就忽略），事后能直接看出卡在哪一屏，
+            // 而不是只有一行错误码。截图类步骤失败不需要再截。
+            if (!r.optBoolean("ok", false) && a !in setOf("shot", "status", "snapshot", "tasks", "log")) {
+                runCatching {
+                    VirtualDisplay.shot(ctx.context, "", force = true)?.shot?.let {
+                        r.put("shot", shotJson(it, false))
+                    }
+                }
+            }
+            return r
         }
 
         private fun shot(ctx: ToolContext, args: JSONObject, pkg: String): JSONObject {

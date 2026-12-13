@@ -122,6 +122,8 @@ internal fun VirtualDisplayPage(
     var recording by remember { mutableStateOf(false) }
     var recPath by remember { mutableStateOf("") }
     var stayOn by remember { mutableStateOf(false) }
+    var recordOn by VirtualDisplayRecord.on
+    var recSteps by VirtualDisplayRecord.steps
     var blackHint by remember { mutableStateOf(false) }
     val appFg = rememberAppForeground()
 
@@ -210,7 +212,14 @@ internal fun VirtualDisplayPage(
         }
     }
 
+    /** 录制：只记「用户真的做了的操作」，重放时再走同一套注入逻辑。 */
+    fun rec(step: JSONObject) {
+        if (!recordOn) return
+        recSteps = recSteps + step
+    }
+
     fun tapAt(vx: Int, vy: Int) {
+        rec(JSONObject().put("action", "tap").put("x", vx).put("y", vy))
         perform("tap") { VirtualDisplay.tap(ctx, vx, vy, pkg) }
     }
 
@@ -389,6 +398,18 @@ internal fun VirtualDisplayPage(
             }
         }
 
+        item("automation") {
+            AutomationCard(
+                t = t,
+                pkg = pkg,
+                recordOn = recordOn,
+                onToggleRecord = { recordOn = !recordOn },
+                recSteps = recSteps,
+                onClearRecord = { recSteps = emptyList() },
+                onPickPkg = { showApps = true },
+            )
+        }
+
         item("actions") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!running) {
@@ -501,7 +522,10 @@ internal fun VirtualDisplayPage(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
-                                onClick = { perform("launch") { VirtualDisplay.launch(ctx, pkg) } },
+                                onClick = {
+                                    rec(JSONObject().put("action", "launch").put("pkg", pkg))
+                                    perform("launch") { VirtualDisplay.launch(ctx, pkg) }
+                                },
                                 enabled = busy.isEmpty() && pkg.isNotBlank(),
                                 modifier = Modifier.weight(1f),
                             ) { Text(if (zh) "启动到此屏" else "Launch here") }
@@ -650,6 +674,12 @@ internal fun VirtualDisplayPage(
                                                             val y1 = (a.y / boxSize.height * bh).toInt().coerceIn(0, bh - 1)
                                                             val x2 = (b.x / boxSize.width * bw).toInt().coerceIn(0, bw - 1)
                                                             val y2 = (b.y / boxSize.height * bh).toInt().coerceIn(0, bh - 1)
+                                                            rec(
+                                                                JSONObject().put("action", "swipe")
+                                                                    .put("x1", x1).put("y1", y1)
+                                                                    .put("x2", x2).put("y2", y2)
+                                                                    .put("durationMs", ms),
+                                                            )
                                                             perform("swipe") { VirtualDisplay.swipe(ctx, x1, y1, x2, y2, ms, pkg) }
                                                         }
                                                     },
@@ -672,15 +702,19 @@ internal fun VirtualDisplayPage(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             RemoteKey(if (zh) "返回" else "Back", Icons.Default.ChevronLeft, busy.isEmpty() && running) {
+                                rec(JSONObject().put("action", "key").put("keyCode", 4))
                                 perform("key") { VirtualDisplay.key(ctx, 4, pkg) }
                             }
                             RemoteKey("Home", Icons.Default.Home, busy.isEmpty() && running) {
+                                rec(JSONObject().put("action", "key").put("keyCode", 3))
                                 perform("key") { VirtualDisplay.key(ctx, 3, pkg) }
                             }
                             RemoteKey(if (zh) "最近" else "Recents", Icons.Default.List, busy.isEmpty() && running) {
+                                rec(JSONObject().put("action", "key").put("keyCode", 187))
                                 perform("key") { VirtualDisplay.key(ctx, 187, pkg) }
                             }
                             RemoteKey(if (zh) "电源" else "Power", Icons.Default.PowerSettingsNew, busy.isEmpty() && running) {
+                                rec(JSONObject().put("action", "key").put("keyCode", 26))
                                 perform("key") { VirtualDisplay.key(ctx, 26, pkg) }
                             }
                             RemoteKey(if (zh) "输入" else "Text", Icons.Default.Create, busy.isEmpty() && running) {
@@ -860,6 +894,7 @@ internal fun VirtualDisplayPage(
                                 onClick = {
                                     pkg = p
                                     showApps = false
+                                    rec(JSONObject().put("action", "launch").put("pkg", p))
                                     perform("launch") { VirtualDisplay.launch(ctx, p) }
                                 },
                             ) { Text(if (zh) "启动到此屏" else "Launch here") }
@@ -904,6 +939,7 @@ internal fun VirtualDisplayPage(
                         onClick = {
                             val v = textValue
                             showText = false
+                            rec(JSONObject().put("action", "text").put("text", v))
                             perform("text") { VirtualDisplay.text(ctx, v, pkg) }
                         },
                         enabled = textValue.isNotBlank(),
@@ -1006,4 +1042,13 @@ private fun jsonOf(m: Map<String, String>): JSONObject {
     for ((k, v) in m) o.put(k.lowercase(), v)
     o.put("ok", m["OK"] != "false" && m["ERROR"] == null)
     return o
+}
+
+/**
+ * 录制状态放在进程内：设置子页是 `when(dest)` 直接切换，页面组合会被销毁，
+ * `remember` 会丢；而「录到一半切去看了眼别的东西」是很常见的动作。
+ */
+internal object VirtualDisplayRecord {
+    val on = androidx.compose.runtime.mutableStateOf(false)
+    val steps = androidx.compose.runtime.mutableStateOf<List<JSONObject>>(emptyList())
 }

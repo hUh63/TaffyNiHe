@@ -486,6 +486,8 @@ Only after gathering the necessary evidence, return the final Markdown report. D
             "taffy_read_disasm",
             "taffy_read_hexdump",
             "taffy_meta_info",
+            // 运行时可观测：AI 能直接在隐藏虚拟屏上把 App 跑起来验证结论
+            "taffy_vdisplay",
         )
         val REQUIRED_EVIDENCE_TOOLS = listOf(
             "taffy_so_open",

@@ -2,6 +2,8 @@ package com.soreverse.mcp.mcp
 
 import android.content.Intent
 import com.soreverse.mcp.core.VirtualDisplay
+import com.soreverse.mcp.core.VirtualDisplayJob
+import com.soreverse.mcp.core.VirtualDisplayTemplates
 import com.soreverse.mcp.core.err
 import com.soreverse.mcp.core.ok
 import org.json.JSONArray
@@ -25,7 +27,7 @@ object VirtualDisplayTool {
     private val tool: ToolHandler = object : ToolHandler {
         override val meta = ToolMeta(
             "taffy_vdisplay",
-            "【虚拟屏·后台跑 App】在设备上创建一块隐藏虚拟屏（shell/root 身份，VirtualDisplay），把任意应用启动到这块屏上并注入点击/滑动/按键/文本，再把画面截图回传 —— 全程不占用用户正在用的主屏。action=status 查状态；start/stop 启停；launch 投放应用（可指定 Activity，不指定则用 launcher）；tap/swipe/key/text 注入操作（坐标空间与截图一致，等于主屏分辨率）；shot 截图并回传本地文件（inline=true 时同时给 base64）；park 把任务搬回主屏后台、takeover 搬回并置前；where 查某包当前在哪块屏；apps 列出可启动应用；diag/info/log 自检与诊断。需要 root 或已授权的 Shizuku。",
+            "【虚拟屏·后台跑 App】在设备上创建一块隐藏虚拟屏（shell/root 身份，VirtualDisplay），把任意应用启动到这块屏上并注入点击/滑动/按键/文本，再把画面截图回传 —— 全程不占用用户正在用的主屏。action=status 查状态；start/stop 启停；launch 投放应用（可指定 Activity，不指定则用 launcher）；tap/swipe/key/text 注入操作（坐标空间与截图一致，等于主屏分辨率）；shot 截图并回传本地文件；park/takeover 搬回主屏；where/apps/tasks 查询；snapshot=状态+任务一次取；screenon/wake 绕过锁屏息屏；until=等画面变化/等稳定/等某 Activity 成为前台（一次调用替掉多次往返）；flow=一次串行多步。**后台自动化**：jobsave 保存脚本（步骤可含 action=tool 调其它工具，如日志/抓包/文件）、jobs/jobget/jobrm 管理、jobrun 后台执行（默认立即返回 runId，不需要停留在任何页面）、jobstatus/joblog/jobstop 查询与停止、templates 内置模板（probe/triage/cold-start）。虚拟屏不需要被看着：脚本在后台跑，页面关掉也继续。需要 root 或已授权的 Shizuku。",
             "Hidden virtual display: create a shell/root-owned VirtualDisplay, launch any app onto it, inject taps/swipes/keys/text and capture screenshots without touching the user's foreground screen. action=status reports state; start/stop manage the display; launch puts an app (optional explicit activity, else its launcher) on it; tap/swipe/key/text inject input (same coordinate space as screenshots = main display size); shot captures and returns a local file (inline=true also returns base64); park moves the task back to the main display in the background, takeover moves it back and brings it to front; where tells which display a package is on; apps lists launchable apps; diag/info/log are diagnostics. Requires root or granted Shizuku.",
             "runtime",
             ToolClass.EXTRA,
@@ -37,7 +39,8 @@ object VirtualDisplayTool {
                     "status", "start", "stop", "launch", "tap", "swipe", "key", "text",
                     "shot", "park", "takeover", "where", "apps", "info", "diag", "log", "deploy", "open",
                     "tasks", "parktask", "longpress", "doubletap", "wait", "record",
-                    "snapshot", "screenon", "wake", "ime", "flow",
+                    "snapshot", "screenon", "wake", "ime", "flow", "until",
+                    "jobsave", "jobs", "jobget", "jobrun", "jobstatus", "joblog", "jobstop", "jobrm", "templates",
                 )
                 "pkg" str "包名（launch/where/tap/swipe/key/text/shot 的可选目标；给出时会自动跟随该应用当前所在的显示器）"
                 "activity" str "launch: Activity 类名（不含包名）；留空则解析 launcher"
@@ -61,7 +64,17 @@ object VirtualDisplayTool {
                 "timeoutSec" int "wait: 最多等多少秒（默认 20，上限 30）；record: 录制时长秒数（默认 60，上限 180）"
                 "bitRate" int "record: 码率（默认 4000000）"
                 "stayOn" bool "screenon: true 保持亮屏（默认），false 恢复系统设置"
-                "steps" arr "flow: 步骤数组，每项是一个参数对象（含 action 与参数），最多 20 步，串行执行"
+                "steps" arr "flow/jobsave: 步骤数组，每项是一个参数对象（含 action 与参数）。flow 最多 20 步；jobsave 最多 200 步。步骤里 action=tool 可调其它工具（给 name 与 args，如日志/抓包/文件）"
+                "until".oneOf("until: change (默认，等画面变化) | stable (等画面稳定) | activity (等某 Activity 成为前台)", "change", "stable", "activity")
+                "stableMs" int "until=stable: 连续静止多少毫秒算稳定（默认 700）"
+                "value" str "until=activity: 目标 Activity 类名尾段（如 MainActivity）；留空表示只要是该包在前台即可"
+                "jobId" str "jobrun/jobget/jobrm: 脚本 id（jobsave 时给则覆盖同名 id）"
+                "jobName" str "jobsave/jobrun: 脚本名称（jobrun 可用名字代替 id）"
+                "maxSec" int "jobrun: 总时长上限秒（默认 600）"
+                "runId" str "jobstatus/joblog: 运行 id（留空取当前）"
+                "sinceSeq" int "joblog: 只取该序号之后的新日志（增量拉取，默认 0=全部）"
+                "waitSec" int "jobrun: 同步等待秒数（默认 0=立即返回 runId，异步后台跑）"
+                "template" str "jobrun: 直接用内置模板跑（probe | triage | cold-start），需同时给 pkg"
             })
         }
 
@@ -126,11 +139,169 @@ object VirtualDisplayTool {
                 "wake" -> ok(VirtualDisplay.wake(ctx.context))
                 "ime" -> ok(JSONObject().put("ime", VirtualDisplay.currentIme(ctx.context)))
                 "flow" -> flow(ctx, args)
+                "until" -> until(ctx, args, pkg)
+                "jobsave" -> jobSave(ctx, args, pkg)
+                "jobs" -> {
+                    val arr = JSONArray()
+                    for (j in VirtualDisplayJob.list(ctx.context)) arr.put(j.toJson())
+                    ok(JSONObject().put("count", arr.length()).put("jobs", arr))
+                }
+                "jobget" -> {
+                    val j = VirtualDisplayJob.get(ctx.context, args.optString("jobId", ""))
+                        ?: return err("JOB_NOT_FOUND", "找不到脚本", "jobId", args.optString("jobId", ""))
+                    ok(j.toJson().put("steps", JSONArray(j.steps)).put("pkg", j.pkg))
+                }
+                "jobrun" -> jobRun(ctx, args)
+                "jobstatus" -> ok(VirtualDisplayJob.status(args.optString("runId", "")))
+                "joblog" -> ok(
+                    VirtualDisplayJob.logs(
+                        args.optString("runId", ""),
+                        args.optLong("sinceSeq", 0L),
+                        args.optInt("limit", 120),
+                    ),
+                )
+                "jobstop" -> ok(JSONObject().put("stopped", VirtualDisplayJob.stop()))
+                "jobrm" -> {
+                    val id = args.optString("jobId", "")
+                    if (id.isBlank()) return err("ARGUMENT_REQUIRED", "jobrm 需要 jobId", "jobId", id)
+                    ok(JSONObject().put("removed", VirtualDisplayJob.remove(ctx.context, id)))
+                }
+                "templates" -> ok(JSONObject().put("templates", VirtualDisplayTemplates.list()))
+                "tool" -> runStep(ctx, args)
                 "park" -> ok(VirtualDisplay.park(ctx.context))
                 "takeover" -> ok(VirtualDisplay.takeover(ctx.context))
                 "apps" -> ok(listApps(ctx, args.optString("query", ""), args.optInt("limit", 60)))
                 else -> err("UNKNOWN_ACTION", "未知 action: $action", "action", action)
             }
+        }
+
+        /**
+         * 条件等待：把「操作 → sleep → 截图 → 再看一眼」压成一次调用。
+         *
+         * 三种判据各有适用面：
+         *  - activity：等某个页面真的成为前台（dumpsys 一次 30~60ms，最便宜）；
+         *  - stable：等画面不再变化（截图 md5 比对，适合「加载完就静止」的页面）；
+         *  - change：等画面**开始**变化（点完按钮验证「有没有反应」）。
+         */
+        private fun until(ctx: ToolContext, args: JSONObject, pkg: String): JSONObject {
+            val what = args.optString("until", "change").ifBlank { "change" }
+            val t = args.optInt("timeoutSec", 12)
+            val inline = args.optBoolean("inline", false)
+            return when (what) {
+                "activity" -> VirtualDisplay.waitAct(ctx.context, pkg, args.optString("value", ""), t)
+                "stable" -> {
+                    val f = VirtualDisplay.waitStable(ctx.context, pkg, t, args.optInt("stableMs", 700))
+                        ?: return err("WAIT_FAILED", "等待失败：显示器未运行或截图不可用", "pkg", pkg)
+                    val o = JSONObject().put("stable", f.changed)
+                    f.shot?.let { o.put("shot", shotJson(it, inline)) }
+                    if (!f.changed) o.put("hint", "超时内画面一直在变（仍有动画/视频），可加大 timeoutSec 或改用 until=activity")
+                    ok(o)
+                }
+                "change" -> {
+                    val f = VirtualDisplay.waitFrame(ctx.context, pkg, t)
+                        ?: return err("WAIT_FAILED", "等待失败：显示器未运行或截图不可用", "pkg", pkg)
+                    val o = JSONObject().put("changed", f.changed)
+                    f.shot?.let { o.put("shot", shotJson(it, inline)) }
+                    if (!f.changed) o.put("hint", "超时内画面没有变化（可能是静态页，或操作没生效）")
+                    ok(o)
+                }
+                else -> err("UNKNOWN_UNTIL", "until 只支持 change / stable / activity", "until", what)
+            }
+        }
+
+        private fun jobSave(ctx: ToolContext, args: JSONObject, pkg: String): JSONObject {
+            val steps = args.optJSONArray("steps")
+                ?: return err("ARGUMENT_REQUIRED", "jobsave 需要 steps 数组", "steps", null)
+            val job = VirtualDisplayJob.save(
+                ctx.context,
+                args.optString("jobName", ""),
+                pkg,
+                steps.toString(),
+                args.optString("jobId", ""),
+            ) ?: return err(
+                "JOB_SAVE_FAILED",
+                "保存失败：steps 必须是 1~${VirtualDisplayJob.MAX_STEPS} 个步骤的 JSON 数组",
+                "steps", null,
+            )
+            return ok(job.toJson())
+        }
+
+        /**
+         * 后台执行脚本。
+         *
+         * 默认立即返回 runId（异步）—— 虚拟屏不需要被看着，页面可以关、App 可以退到后台，
+         * 脚本继续跑。需要「这一轮等它跑完」时才传 waitSec。
+         */
+        private fun jobRun(ctx: ToolContext, args: JSONObject): JSONObject {
+            val tpl = args.optString("template", "")
+            val id = args.optString("jobId", "")
+            val job = if (tpl.isNotBlank()) {
+                val tPkg = args.optString("pkg", "")
+                if (tPkg.isBlank()) return err("ARGUMENT_REQUIRED", "template 需要同时给 pkg", "pkg", tPkg)
+                val steps = VirtualDisplayTemplates.materialize(tpl, tPkg)
+                    ?: return err("TEMPLATE_NOT_FOUND", "没有这个模板：$tpl", "template", tpl)
+                VirtualDisplayJob.save(ctx.context, "模板·$tpl", tPkg, steps.toString(), "tpl-$tpl")
+                    ?: return err("JOB_SAVE_FAILED", "模板脚本保存失败", "template", tpl)
+            } else if (id.isNotBlank()) {
+                VirtualDisplayJob.get(ctx.context, id)
+            } else {
+                val name = args.optString("jobName", "")
+                if (name.isBlank()) {
+                    return err("ARGUMENT_REQUIRED", "jobrun 需要 jobId 或 jobName", "jobId", id)
+                }
+                VirtualDisplayJob.list(ctx.context).firstOrNull { it.name == name }
+            } ?: return err("JOB_NOT_FOUND", "找不到脚本（先用 jobs 看看有哪些）", "jobId", id)
+            val r = VirtualDisplayJob.start(
+                ctx.context,
+                job,
+                args.optInt("maxSec", 600).coerceIn(30, 3600) * 1000L,
+            ) { step -> runStep(ctx, step) }
+            if (!r.optBoolean("ok", false)) return r
+            val runId = r.optString("runId")
+            val waitSec = args.optInt("waitSec", 0)
+            if (waitSec <= 0) return ok(r.put("hint", "已转入后台执行。用 jobstatus / joblog 轮询，jobstop 停止。"))
+            val deadline = System.currentTimeMillis() + waitSec.coerceIn(1, 120) * 1000L
+            while (System.currentTimeMillis() < deadline) {
+                val st = VirtualDisplayJob.status(runId)
+                if (!st.optBoolean("running", false)) {
+                    return ok(
+                        st.put("waited", true)
+                            .put("log", VirtualDisplayJob.logs(runId, 0L, 60).optJSONArray("lines")),
+                    )
+                }
+                runCatching { Thread.sleep(400) }
+            }
+            return ok(
+                VirtualDisplayJob.status(runId).put("waited", false)
+                    .put("hint", "等待超时但脚本仍在后台运行；用 jobstatus/joblog 继续查，或 jobstop 停止。"),
+            )
+        }
+
+        /**
+         * 执行单个步骤。执行器在 core 层（[VirtualDisplayJob]），这里负责「步骤语义」：
+         *  - `action=tool`：转发给别的工具（日志/抓包/文件/导出），这是「脚本驱动整个工具集」的入口；
+         *  - 其它 action：就是本工具的普通 action，直接递归 [handle]。
+         * 禁止在步骤里再启动脚本（自嵌套会让「谁在跑」变得无法解释）。
+         */
+        private fun runStep(ctx: ToolContext, step: JSONObject): JSONObject {
+            val a = step.optString("action", "status").ifBlank { "status" }
+            if (a == "tool") {
+                val name = step.optString("name", "")
+                if (name.isBlank()) return err("ARGUMENT_REQUIRED", "tool 步骤需要 name", "name", name)
+                if (name == "taffy_vdisplay" || name == "taffy_agent_run") {
+                    return err("STEP_FORBIDDEN", "脚本步骤里不能再调用 $name", "name", name)
+                }
+                val handler = ToolCatalog.byName[name]
+                    ?: return err("TOOL_NOT_FOUND", "没有这个工具：$name", "name", name)
+                val sub = step.optJSONObject("args") ?: JSONObject()
+                return runCatching { handler.handle(ctx, sub) }.getOrElse {
+                    err("TOOL_STEP_FAILED", it.message ?: "工具步骤失败", "name", name)
+                }
+            }
+            if (a == "jobrun" || a == "jobstop" || a == "jobsave" || a == "jobrm" || a == "jobs") {
+                return err("STEP_FORBIDDEN", "脚本步骤不能调用 $a", "action", a)
+            }
+            return handle(ctx, step)
         }
 
         private fun shot(ctx: ToolContext, args: JSONObject, pkg: String): JSONObject {

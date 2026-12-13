@@ -51,6 +51,9 @@ internal object VirtualDisplay {
     /** 已部署资产的指纹（进程内缓存，重启后首次调用会远程校验一次）。 */
     @Volatile private var deployedStamp: String = ""
 
+    /** 本进程是否已经取过帧（首帧强制绕开设备侧 md5 去重）。 */
+    @Volatile private var shotSeen: Boolean = false
+
     data class Shot(
         val file: File,
         val width: Int,
@@ -346,8 +349,12 @@ internal object VirtualDisplay {
      * 不产生整帧 base64 回传 —— 自动刷新时绝大多数帧是静止的。
      */
     fun shot(ctx: Context, pkg: String = "", force: Boolean = false, timeoutSec: Long = 120): Frame? {
+        // 设备侧 md5 缓存在 /data/local/tmp 跨进程保留：App 重启后第一张如果恰好与「上一轮
+        // 最后一次截图」相同，会被判成 UNCHANGED 而拿不到画面。所以推模式首帧强制取图。
+        val effForce = force || !shotSeen
+        shotSeen = true
         // force 是 $3，必须显式给 $2 占位（空包名也要传 ''），否则 1 会被当成包名
-        val args = "shot " + shq(pkg) + (if (force) " 1" else "")
+        val args = "shot " + shq(pkg) + (if (effForce) " 1" else "")
         val m = call(ctx, args, timeoutSec)
         if (m["OK"] == "false") return null
         if (m["UNCHANGED"] == "1") return Frame(false, null)
@@ -366,6 +373,31 @@ internal object VirtualDisplay {
         if (m["OK"] == "false") return null
         if (m["CHANGED"] != "1") return Frame(false, null)
         val shot = downloadShot(ctx, m) ?: return null
+        return Frame(true, shot)
+    }
+
+    /** 等到目标包（或当前虚拟屏）的前台 activity 命中 [activityTail]；超时返回 found=false（不是错误）。 */
+    fun waitAct(ctx: Context, pkg: String = "", activityTail: String = "", timeoutSec: Int = 15): JSONObject {
+        val t = timeoutSec.coerceIn(2, 30)
+        var arg = "waitact $t"
+        if (pkg.isNotBlank() || activityTail.isNotBlank()) arg += " " + shq(pkg)
+        if (activityTail.isNotBlank()) arg += " " + shq(activityTail)
+        val m = call(ctx, arg, (t + 30).toLong())
+        if (m["OK"] == "false") return kvJson(m)
+        val o = kvJson(m)
+        o.put("found", m["FOUND"] == "1")
+        o.put("waitedMs", m["WAITED"]?.toIntOrNull() ?: 0)
+        return o
+    }
+
+    /** 等到画面稳定（连续相同帧累计 ≥ stableMs），返回稳定后的那一帧。 */
+    fun waitStable(ctx: Context, pkg: String = "", timeoutSec: Int = 12, stableMs: Int = 700): Frame? {
+        val t = timeoutSec.coerceIn(2, 30)
+        val sm = stableMs.coerceIn(200, 5000)
+        val m = call(ctx, "waitstable $t $sm" + pkgSuffix(pkg), (t + 45).toLong())
+        if (m["OK"] == "false") return null
+        if (m["STABLE"] != "1") return Frame(false, null)
+        val shot = downloadShot(ctx, m) ?: return Frame(false, null)
         return Frame(true, shot)
     }
 

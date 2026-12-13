@@ -1,0 +1,380 @@
+package com.soreverse.mcp.core
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.ArrayDeque
+import java.util.concurrent.Executors
+
+/**
+ * 虚拟屏「后台自动化」执行器。
+ *
+ * ## 为什么要有它
+ * 虚拟屏真正的价值不是「看得见」，而是「App 在后台被脚本驱动」：
+ * 启动 → 等它真的起来 → 点 → 等加载完 → 截图 / 拉日志 / 导出 APK / 收抓包，
+ * 全程不需要用户盯着屏幕，也不需要模型每步一次往返。
+ *
+ * ## 为什么步骤执行要注入
+ * 最有用的步骤其实是**别的工具**（日志、抓包、文件、APK 导出）。core 层不能
+ * import mcp 层（架构门禁要求单向依赖），所以执行单个步骤的能力由调用方通过
+ * [StepRunner] 注入 —— 既守住分层，又让脚本能驱动整个工具集。
+ *
+ * ## 并发与停止
+ * 全局只跑一个 run：两块屏同时被两个脚本点，结果无法解释。正在跑时再 start
+ * 返回 `JOB_BUSY`（带当前 runId），而不是排队等在一起。
+ * 停止是「步骤之间」生效：正在执行的那一步（例如 `waitstable` 最多 30s）会跑完，
+ * 之后的步骤不再执行 —— 强行打断一次特权调用只会留下半截状态。
+ */
+internal object VirtualDisplayJob {
+
+    /** 单个脚本的最大步骤数（不是业务限制，是防止误把整个 JSON 大文件塞进来）。 */
+    const val MAX_STEPS = 200
+
+    /** 默认总时长上限：10 分钟。超过按超时失败处理，避免一个脚本永久占住执行线程。 */
+    const val DEFAULT_MAX_MS = 10 * 60 * 1000L
+
+    /** 保留最近多少次运行记录（结果文件是调试产物，不无限增长）。 */
+    private const val MAX_RUNS = 30
+
+    /** 单个 run 的日志上限。 */
+    private const val MAX_LOG = 400
+
+    fun interface StepRunner {
+        fun run(step: JSONObject): JSONObject
+    }
+
+    data class Job(
+        val id: String,
+        val name: String,
+        val pkg: String,
+        val steps: String,
+        val createdAt: Long,
+    ) {
+        fun toJson(): JSONObject = JSONObject()
+            .put("id", id)
+            .put("name", name)
+            .put("pkg", pkg)
+            .put("stepCount", runCatching { JSONArray(steps).length() }.getOrDefault(0))
+            .put("createdAt", createdAt)
+    }
+
+    class Run internal constructor(
+        val runId: String,
+        val jobId: String,
+        val name: String,
+        val total: Int,
+    ) {
+        val startedAt: Long = System.currentTimeMillis()
+        @Volatile var index: Int = 0
+        @Volatile var status: String = "running"
+        @Volatile var failedAt: Int = -1
+        @Volatile var endedAt: Long = 0L
+        @Volatile var stop: Boolean = false
+        internal val log = ArrayDeque<JSONObject>()
+        internal var seq: Long = 0
+        internal val lock = Any()
+
+        fun running(): Boolean = status == "running"
+    }
+
+    private val exec = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "taffy-vd-job").apply { isDaemon = true }
+    }
+
+    @Volatile private var current: Run? = null
+
+    /** 最近一次运行（结束后仍保留）：UI 轮询拿到 done/failed 才能正确显示结果。 */
+    @Volatile private var last: Run? = null
+
+    // ── 脚本存取 ──
+
+    private fun dir(ctx: Context): File = File(ctx.filesDir, "vd-jobs").apply { mkdirs() }
+
+    private fun runsDir(ctx: Context): File = File(dir(ctx), "runs").apply { mkdirs() }
+
+    private fun validId(id: String): Boolean =
+        id.isNotEmpty() && id.length <= 40 && id.all { it.isLetterOrDigit() || it == '-' }
+
+    private fun fileOf(ctx: Context, id: String): File? =
+        if (validId(id)) File(dir(ctx), "job-$id.json") else null
+
+    fun list(ctx: Context): List<Job> {
+        val out = ArrayList<Job>()
+        val fs = dir(ctx).listFiles { f -> f.isFile && f.name.startsWith("job-") && f.name.endsWith(".json") }
+            ?: return out
+        for (f in fs) {
+            val o = runCatching { JSONObject(f.readText()) }.getOrNull() ?: continue
+            val id = o.optString("id")
+            if (!validId(id)) continue
+            out.add(Job(id, o.optString("name", id), o.optString("pkg"), o.optString("steps", "[]"), o.optLong("createdAt")))
+        }
+        return out.sortedByDescending { it.createdAt }
+    }
+
+    fun get(ctx: Context, id: String): Job? {
+        val f = fileOf(ctx, id) ?: return null
+        if (!f.isFile) return null
+        val o = runCatching { JSONObject(f.readText()) }.getOrNull() ?: return null
+        return Job(id, o.optString("name", id), o.optString("pkg"), o.optString("steps", "[]"), o.optLong("createdAt"))
+    }
+
+    /**
+     * 保存（新建或覆盖同 id）。[stepsJson] 必须是 JSON 数组文本；不合法直接拒绝，
+     * 而不是存进去等运行时才发现。
+     */
+    fun save(ctx: Context, name: String, pkg: String, stepsJson: String, id: String = ""): Job? {
+        val arr = runCatching { JSONArray(stepsJson) }.getOrNull() ?: return null
+        if (arr.length() == 0) return null
+        if (arr.length() > MAX_STEPS) return null
+        val jid = id.ifBlank {
+            System.currentTimeMillis().toString(36) + "-" + (100..999).random()
+        }
+        if (!validId(jid)) return null
+        val job = Job(jid, name.ifBlank { jid }, pkg, arr.toString(), System.currentTimeMillis())
+        val f = fileOf(ctx, jid) ?: return null
+        val tmp = File(f.parentFile, f.name + ".tmp")
+        val okWrite = runCatching {
+            tmp.writeText(
+                JSONObject()
+                    .put("id", job.id)
+                    .put("name", job.name)
+                    .put("pkg", job.pkg)
+                    .put("steps", job.steps)
+                    .put("createdAt", job.createdAt)
+                    .toString(),
+            )
+            if (!tmp.renameTo(f)) {
+                f.writeText(tmp.readText())
+                tmp.delete()
+            }
+        }.isSuccess
+        return if (okWrite) job else null
+    }
+
+    fun remove(ctx: Context, id: String): Boolean {
+        val f = fileOf(ctx, id) ?: return false
+        return runCatching { f.delete() }.getOrDefault(false)
+    }
+
+    // ── 执行 ──
+
+    /**
+     * 启动一次运行（异步）。返回 `{runId, jobId, total}`；正在跑别的脚本时返回
+     * `JOB_BUSY` + 当前 runId，调用方可以直接转去轮询那个 run。
+     */
+    fun start(ctx: Context, job: Job, maxMs: Long = DEFAULT_MAX_MS, runner: StepRunner): JSONObject {
+        val arr = runCatching { JSONArray(job.steps) }.getOrNull()
+            ?: return err("JOB_INVALID", "脚本步骤不是合法 JSON 数组", "jobId", job.id)
+        if (arr.length() == 0) return err("JOB_EMPTY", "脚本没有步骤", "jobId", job.id)
+        if (arr.length() > MAX_STEPS) return err("JOB_TOO_LONG", "步骤数超过上限 $MAX_STEPS", "jobId", job.id)
+        val busy = current
+        if (busy != null && busy.running()) {
+            return err("JOB_BUSY", "已有脚本在运行", "runId", busy.runId).put("currentRunId", busy.runId)
+        }
+        val run = Run(
+            runId = System.currentTimeMillis().toString(36) + "-" + (100..999).random(),
+            jobId = job.id,
+            name = job.name,
+            total = arr.length(),
+        )
+        current = run
+        logAt(run, 0, "run", true, 0, "开始执行「${job.name}」共 ${arr.length()} 步")
+        val app = ctx.applicationContext
+        exec.execute { execute(app, job, arr, run, maxMs, runner) }
+        return JSONObject()
+            .put("ok", true)
+            .put("runId", run.runId)
+            .put("jobId", job.id)
+            .put("name", job.name)
+            .put("total", run.total)
+    }
+
+    private fun execute(ctx: Context, job: Job, steps: JSONArray, run: Run, maxMs: Long, runner: StepRunner) {
+        var failedAt = -1
+        val deadline = run.startedAt + maxMs.coerceIn(30_000L, 60 * 60 * 1000L)
+        try {
+            for (i in 0 until steps.length()) {
+                if (run.stop) {
+                    run.status = "stopped"
+                    logAt(run, i, "stop", true, 0, "已停止（第 ${i} 步之前）")
+                    break
+                }
+                if (System.currentTimeMillis() > deadline) {
+                    run.status = "failed"
+                    run.failedAt = i
+                    logAt(run, i, "timeout", false, 0, "超过总时长上限（${maxMs / 1000}s）")
+                    break
+                }
+                val step = steps.optJSONObject(i) ?: JSONObject().put("action", "status")
+                val action = step.optString("action", "status").ifBlank { "status" }
+                val t0 = System.currentTimeMillis()
+                val r = try {
+                    runner.run(step)
+                } catch (e: Throwable) {
+                    JSONObject().put("ok", false).put("error", JSONObject().put("code", "STEP_THREW").put("message", e.message ?: ""))
+                }
+                val ms = System.currentTimeMillis() - t0
+                val okStep = r.optBoolean("ok", false)
+                run.index = i + 1
+                val msg = if (okStep) detail(r) else errText(r)
+                logAt(run, i, action, okStep, ms, msg)
+                if (!okStep && failedAt < 0) {
+                    failedAt = i
+                    run.failedAt = i
+                    run.status = "failed"
+                    // 单步失败立即终止：后续步骤几乎必然建立在「上一步成功」的前提上，
+                    // 继续跑只会在错误状态上做更多错误操作。
+                    break
+                }
+            }
+            if (run.status == "running") run.status = "done"
+        } catch (e: Throwable) {
+            run.status = "failed"
+            logAt(run, run.index, "exception", false, 0, e.message ?: "执行异常")
+        } finally {
+            run.endedAt = System.currentTimeMillis()
+            writeRun(ctx, job, run, steps)
+            pruneRuns(ctx)
+            last = run
+            if (current === run) current = null
+        }
+    }
+
+    /** 把一次运行写盘（步骤结果 + 日志尾部），供事后追溯。 */
+    private fun writeRun(ctx: Context, job: Job, run: Run, steps: JSONArray) {
+        runCatching {
+            val arr = JSONArray()
+            for (i in 0 until steps.length()) arr.put(steps.optJSONObject(i) ?: JSONObject())
+            val o = JSONObject()
+                .put("runId", run.runId)
+                .put("jobId", job.id)
+                .put("name", run.name)
+                .put("status", run.status)
+                .put("startedAt", run.startedAt)
+                .put("endedAt", run.endedAt)
+                .put("total", run.total)
+                .put("failedAt", run.failedAt)
+                .put("steps", arr)
+            val f = File(runsDir(ctx), "run-${run.runId}.json")
+            f.writeText(o.toString())
+        }
+    }
+
+    private fun pruneRuns(ctx: Context) {
+        runCatching {
+            val fs = runsDir(ctx).listFiles { f -> f.isFile && f.name.startsWith("run-") } ?: return
+            if (fs.size <= MAX_RUNS) return
+            fs.sortedByDescending { it.lastModified() }.drop(MAX_RUNS).forEach { it.delete() }
+        }
+    }
+
+    // ── 查询 ──
+
+    fun status(runId: String = ""): JSONObject {
+        val run = pick(runId) ?: return JSONObject().put("running", false)
+        return statusOf(run)
+    }
+
+    /** 优先「正在跑的」，其次「刚跑完的」；指定了 runId 且都不匹配就返回空。 */
+    private fun pick(runId: String): Run? {
+        val cur = current
+        if (cur != null && (runId.isBlank() || cur.runId == runId)) return cur
+        val l = last
+        if (l != null && (runId.isBlank() || l.runId == runId)) return l
+        return null
+    }
+
+    private fun statusOf(run: Run): JSONObject = JSONObject()
+        .put("runId", run.runId)
+        .put("jobId", run.jobId)
+        .put("name", run.name)
+        .put("status", run.status)
+        .put("running", run.running())
+        .put("index", run.index)
+        .put("total", run.total)
+        .put("failedAt", run.failedAt)
+        .put("elapsedMs", (if (run.endedAt > 0) run.endedAt else System.currentTimeMillis()) - run.startedAt)
+        .put("seq", synchronized(run.lock) { run.seq })
+
+    fun isRunning(): Boolean = current?.running() == true
+
+    /** 增量日志：[sinceSeq] 之后的新条目。UI 每 600ms 拉一次，只传新增部分。 */
+    fun logs(runId: String = "", sinceSeq: Long = 0, limit: Int = 120): JSONObject {
+        val run = pick(runId)
+            ?: return JSONObject().put("running", false).put("lines", JSONArray()).put("seq", 0)
+        val arr = JSONArray()
+        var last = sinceSeq
+        synchronized(run.lock) {
+            for (e in run.log) {
+                val s = e.optLong("seq")
+                if (s <= sinceSeq) continue
+                arr.put(e)
+                last = s
+            }
+        }
+        val n = limit.coerceIn(1, MAX_LOG)
+        val out = JSONArray()
+        val from = if (arr.length() > n) arr.length() - n else 0
+        for (i in from until arr.length()) out.put(arr.optJSONObject(i))
+        return JSONObject()
+            .put("runId", run.runId)
+            .put("running", run.running())
+            .put("status", run.status)
+            .put("seq", last)
+            .put("lines", out)
+    }
+
+    fun stop(): Boolean {
+        val run = current ?: return false
+        run.stop = true
+        logAt(run, run.index, "stop-request", true, 0, "收到停止请求，当前步骤执行完后停止")
+        return true
+    }
+
+    // ── 内部 ──
+
+    private fun logAt(run: Run, index: Int, action: String, ok: Boolean, ms: Long, msg: String) {
+        synchronized(run.lock) {
+            run.seq += 1
+            run.log.addLast(
+                JSONObject()
+                    .put("seq", run.seq)
+                    .put("at", System.currentTimeMillis())
+                    .put("i", index)
+                    .put("action", action)
+                    .put("ok", ok)
+                    .put("ms", ms)
+                    .put("msg", msg.take(220)),
+            )
+            while (run.log.size > MAX_LOG) run.log.removeFirst()
+        }
+    }
+
+    /** 成功步骤的一句话摘要（不回传整段 payload，日志不膨胀）。 */
+    private fun detail(r: JSONObject): String {
+        val sb = StringBuilder()
+        r.optJSONObject("shot")?.let {
+            sb.append("shot ").append(it.optString("name"))
+        }
+        if (r.has("changed")) sb.append(if (sb.isEmpty()) "" else " ").append("changed=").append(r.optBoolean("changed"))
+        if (r.has("found")) sb.append(if (sb.isEmpty()) "" else " ").append("found=").append(r.optBoolean("found"))
+        if (r.has("count")) sb.append(if (sb.isEmpty()) "" else " ").append("count=").append(r.optInt("count"))
+        for (k in listOf("file", "path", "apk", "state", "package", "displayId")) {
+            val v = r.optString(k)
+            if (v.isNotBlank() && v != "null") sb.append(if (sb.isEmpty()) "" else " ").append(k).append('=').append(v.take(80))
+        }
+        if (sb.isEmpty()) sb.append("ok")
+        return sb.toString()
+    }
+
+    private fun errText(r: JSONObject): String {
+        val e = r.optJSONObject("error")
+        if (e != null) {
+            val code = e.optString("code")
+            val m = e.optString("message")
+            return if (m.isBlank()) code else "$code：$m"
+        }
+        return r.optString("error").ifBlank { "失败" }
+    }
+}

@@ -1,0 +1,482 @@
+package com.soreverse.mcp
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.soreverse.mcp.core.EngineProvider
+import com.soreverse.mcp.core.SettingsStore
+import com.soreverse.mcp.mcp.ToolCatalog
+import com.soreverse.mcp.mcp.ToolContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * 虚拟屏「后台自动化」面板。
+ *
+ * 这里体现的是虚拟屏真正的用法：**不需要被看着**。
+ *  - 用户手动操作时打开录制，操作被记成步骤，一键存成脚本；
+ *  - 脚本在后台线程串行执行（起屏 → 启动 → 等前台 → 等稳定 → 截图 → 拉日志/抓包），
+ *    页面关掉、App 退后台，脚本继续跑；
+ *  - 内置模板给了三个开箱即用的流程。
+ *
+ * 执行与持久化都在工具层（`taffy_vdisplay` + `core/VirtualDisplayJob`），UI 只是入口 ——
+ * 关掉界面不影响脚本，这也是「不强求看得见」的落地方式。
+ */
+@Composable
+internal fun AutomationCard(
+    t: UiText,
+    pkg: String,
+    recordOn: Boolean,
+    onToggleRecord: () -> Unit,
+    recSteps: List<JSONObject>,
+    onClearRecord: () -> Unit,
+    onPickPkg: () -> Unit,
+) {
+    val zh = t.zh
+    val recCount = recSteps.size
+    val context = LocalContext.current
+    val appFg = rememberAppForeground()
+    val toolCtx = remember {
+        ToolContext(
+            context.applicationContext,
+            SettingsStore(context),
+            EngineProvider.get(context),
+            runCatching { EngineProvider.getBinaryEngine(context) }.getOrNull(),
+        )
+    }
+    val bg = remember { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
+
+    var jobs by remember { mutableStateOf<List<ScriptRow>>(emptyList()) }
+    var templates by remember { mutableStateOf<List<TemplateRow>>(emptyList()) }
+    var run by remember { mutableStateOf<JSONObject?>(null) }
+    var runId by remember { mutableStateOf("") }
+    var seq by remember { mutableStateOf(0L) }
+    var lines by remember { mutableStateOf<List<String>>(emptyList()) }
+    var busy by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var showSave by remember { mutableStateOf(false) }
+    var nameDraft by remember { mutableStateOf("") }
+
+    fun call(action: String, extra: JSONObject = JSONObject()): JSONObject {
+        val h = ToolCatalog.byName["taffy_vdisplay"]
+            ?: return JSONObject().put("ok", false).put("error", "TOOL_MISSING")
+        val args = JSONObject(extra.toString()).put("action", action)
+        return runCatching { h.handle(toolCtx, args) }
+            .getOrElse { JSONObject().put("ok", false).put("error", it.message ?: "failed") }
+    }
+
+    suspend fun reloadJobs() {
+        val r = withContext(Dispatchers.IO) { call("jobs") }
+        val arr = r.optJSONArray("jobs") ?: JSONArray()
+        val out = ArrayList<ScriptRow>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out.add(
+                ScriptRow(
+                    o.optString("id"),
+                    o.optString("name"),
+                    o.optString("pkg"),
+                    o.optInt("stepCount", 0),
+                ),
+            )
+        }
+        jobs = out
+    }
+
+    suspend fun reloadTemplates() {
+        val tr = withContext(Dispatchers.IO) { call("templates") }
+        val arr = tr.optJSONArray("templates") ?: JSONArray()
+        val out = ArrayList<TemplateRow>(arr.length())
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            out.add(TemplateRow(o.optString("id"), o.optString("name"), o.optString("en")))
+        }
+        templates = out
+    }
+
+    suspend fun launchRun(extraArgs: JSONObject) {
+        busy = "run"
+        error = ""
+        lines = emptyList()
+        seq = 0L
+        run = null
+        runId = ""
+        val r = call("jobrun", extraArgs)
+        busy = ""
+        if (!r.optBoolean("ok", false)) {
+            error = errOf(r)
+            return
+        }
+        runId = r.optString("runId")
+        run = r
+        reloadJobs()
+    }
+
+    LaunchedEffect(appFg) {
+        if (!appFg) return@LaunchedEffect
+        reloadJobs()
+        reloadTemplates()
+    }
+
+    // 运行中：700ms 一轮，状态 + 增量日志（只传新增条目）
+    LaunchedEffect(runId, appFg) {
+        if (runId.isBlank() || !appFg) return@LaunchedEffect
+        while (isActive) {
+            val st = withContext(Dispatchers.IO) { call("jobstatus", JSONObject().put("runId", runId)) }
+            run = st
+            val lr = withContext(Dispatchers.IO) {
+                call("joblog", JSONObject().put("runId", runId).put("sinceSeq", seq).put("limit", 40))
+            }
+            seq = lr.optLong("seq", seq)
+            val arr = lr.optJSONArray("lines")
+            if (arr != null && arr.length() > 0) {
+                val add = ArrayList<String>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val e = arr.optJSONObject(i) ?: continue
+                    add.add(fmtLine(e))
+                }
+                lines = (lines + add).takeLast(60)
+            }
+            if (!st.optBoolean("running", false)) break
+            delay(700)
+        }
+    }
+
+    GlassGroup {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Default.PlayArrow,
+                    null,
+                    Modifier.size(18.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    if (zh) "后台自动化" else "Background automation",
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    if (zh) "不需要停留在本页" else "Runs in background",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Text(
+                if (zh) "起屏 → 启动 → 等前台 → 等画面稳定 → 截图 / 日志 / 抓包，全部在后台串行执行。"
+                else "Start display → launch → wait foreground → wait stable → shot / logs / capture, all in background.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            // ── 录制 ──
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (zh) "录制我的操作" else "Record my taps", style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.weight(1f))
+                if (recCount > 0) {
+                    Text(
+                        if (zh) "$recCount 步" else "$recCount steps",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    TextButton(onClick = { nameDraft = ""; showSave = true }) {
+                        Text(if (zh) "保存" else "Save")
+                    }
+                    TextButton(onClick = onClearRecord) {
+                        Text(if (zh) "清空" else "Clear")
+                    }
+                }
+                Switch(checked = recordOn, onCheckedChange = { onToggleRecord() })
+            }
+
+            // ── 模板 ──
+            if (templates.isNotEmpty()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                ) {
+                    for (tp in templates) {
+                        FilledTonalButton(
+                            onClick = {
+                                if (pkg.isBlank()) {
+                                    onPickPkg()
+                                } else {
+                                    bg.launch { launchRun(JSONObject().put("template", tp.id).put("pkg", pkg)) }
+                                }
+                            },
+                            enabled = busy.isEmpty() && runId.isBlank(),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.heightIn(min = 30.dp),
+                        ) {
+                            Text(
+                                if (zh) tp.name else tp.en,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                if (pkg.isBlank()) {
+                    Text(
+                        if (zh) "选一个应用后模板才能运行（模板里用包名占位）" else "Pick a package first",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            // ── 当前运行 ──
+            val cur = run
+            if (cur != null && runId.isNotBlank()) {
+                val running = cur.optBoolean("running", false)
+                val idx = cur.optInt("index", 0)
+                val total = cur.optInt("total", 0)
+                val st = cur.optString("status")
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            (if (running) (if (zh) "运行中" else "Running") else statusLabel(st, zh)) + "  $idx/$total",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (st == "failed") MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.primary,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        if (running) {
+                            IconButton(
+                                onClick = { bg.launch { call("jobstop") } },
+                                modifier = Modifier.size(30.dp),
+                            ) {
+                                Icon(Icons.Default.Stop, null, Modifier.size(18.dp))
+                            }
+                        } else {
+                            TextButton(onClick = { runId = ""; run = null }) {
+                                Text(if (zh) "收起" else "Hide", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                    if (total > 0) {
+                        LinearProgressIndicator(
+                            progress = { idx.toFloat() / total },
+                            modifier = Modifier.fillMaxWidth().height(4.dp),
+                        )
+                    }
+                    if (lines.isNotEmpty()) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(8.dp))
+                                .padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            for (l in lines.takeLast(8)) {
+                                Text(
+                                    l,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 10.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ── 我的脚本 ──
+            if (jobs.isNotEmpty()) {
+                Text(
+                    if (zh) "我的脚本" else "My scripts",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                for (j in jobs) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                j.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                (if (j.pkg.isBlank()) (if (zh) "未绑定应用" else "No package") else j.pkg) +
+                                    "  ·  " + (if (zh) "${j.steps} 步" else "${j.steps} steps"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val usePkg = if (j.pkg.isBlank()) pkg else j.pkg
+                                if (usePkg.isBlank()) {
+                                    onPickPkg()
+                                } else {
+                                    bg.launch {
+                                        launchRun(JSONObject().put("jobId", j.id).put("pkg", usePkg))
+                                    }
+                                }
+                            },
+                            enabled = busy.isEmpty() && runId.isBlank(),
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(Icons.Default.PlayArrow, null, Modifier.size(20.dp))
+                        }
+                        IconButton(
+                            onClick = {
+                                bg.launch {
+                                    call("jobrm", JSONObject().put("jobId", j.id))
+                                    reloadJobs()
+                                }
+                            },
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.Delete,
+                                null,
+                                Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (busy.isNotEmpty()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (zh) "正在启动…" else "Starting…", style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            if (error.isNotBlank()) {
+                Text(error, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+
+    if (showSave) {
+        AlertDialog(
+            onDismissRequest = { showSave = false },
+            title = { Text(if (zh) "保存为脚本" else "Save as script") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        if (zh) "已录制 $recCount 步操作，之后可一键重放（后台执行）。"
+                        else "$recCount recorded steps.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        value = nameDraft,
+                        onValueChange = { nameDraft = it.take(40) },
+                        singleLine = true,
+                        label = { Text(if (zh) "名称（可留空）" else "Name (optional)") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val arr = JSONArray()
+                    for (st in recSteps) arr.put(st)
+                    val name = nameDraft.ifBlank {
+                        (if (zh) "录制 " else "Recorded ") + java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+                    }
+                    bg.launch {
+                        call(
+                            "jobsave",
+                            JSONObject().put("jobName", name).put("pkg", pkg).put("steps", arr),
+                        )
+                        reloadJobs()
+                        withContext(Dispatchers.Main) { onClearRecord() }
+                    }
+                    showSave = false
+                }) { Text(if (zh) "保存" else "Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSave = false }) { Text(if (zh) "取消" else "Cancel") }
+            },
+        )
+    }
+}
+
+private data class ScriptRow(val id: String, val name: String, val pkg: String, val steps: Int)
+
+private data class TemplateRow(val id: String, val name: String, val en: String)
+
+private fun fmtLine(e: JSONObject): String {
+    val ok = e.optBoolean("ok", true)
+    val action = e.optString("action")
+    val ms = e.optLong("ms", 0)
+    val msg = e.optString("msg")
+    return "${if (ok) "·" else "✗"} ${e.optInt("i", 0) + 1} $action ${if (ms > 0) "${ms}ms" else ""} $msg".trim()
+}
+
+private fun statusLabel(st: String, zh: Boolean): String = when (st) {
+    "done" -> if (zh) "已完成" else "Done"
+    "failed" -> if (zh) "失败" else "Failed"
+    "stopped" -> if (zh) "已停止" else "Stopped"
+    else -> if (zh) "运行中" else "Running"
+}
+
+private fun errOf(r: JSONObject): String {
+    val e = r.optJSONObject("error")
+    if (e != null) {
+        val code = e.optString("code")
+        val m = e.optString("message")
+        return if (m.isBlank()) code else "$code：$m"
+    }
+    return r.optString("error").ifBlank { "启动失败" }
+}

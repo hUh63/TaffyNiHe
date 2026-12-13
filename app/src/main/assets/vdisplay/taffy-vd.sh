@@ -345,6 +345,84 @@ wait)
   rm -f "$A" "$B"
   echo "OK=true"; echo "CHANGED=0"; echo "WAITED=$EL"; echo "DISPLAY=$D"
   ;;
+# 等到「目标应用成为前台」或「前台 activity 命中」：
+#   waitact [timeoutSec] [pkg] [activityTail]
+# 比「App 侧每 300ms 截一张图判断」便宜得多（dumpsys 一次 ≈ 30~60ms，截图 ≈ 100~300ms
+# 且会产生文件 IO），是「Start App → 等它真的起来 → 再操作」的推荐写法。
+# 找不到时回 FOUND=0（不是错误：调用方可以据此降级），只有显示器不存在才 OK=false。
+waitact)
+  T=${2:-15}
+  [ "$T" -gt 30 ] 2>/dev/null && T=30
+  [ "$T" -lt 2 ] 2>/dev/null && T=2
+  WP=$3
+  WA=$4
+  EL=0
+  while [ $EL -lt $((T * 1000)) ]; do
+    D=""
+    if [ -n "$WP" ]; then
+      D=$(locate "$WP")
+    else
+      D=$(cur_disp "")
+    fi
+    if [ -n "$D" ]; then
+      if [ -z "$WA" ]; then
+        echo "OK=true"; echo "FOUND=1"; echo "DISPLAY=$D"; echo "WAITED=$EL"; exit 0
+      fi
+      TOP=$(dumpsys activity activities 2>/dev/null | awk -v want="$D" '
+        /^Display #/ { d = substr($2, 2); next }
+        d != want { next }
+        /topResumedActivity=|ResumedActivity:\{/ {
+          if (match($0, /[A-Za-z0-9_.]+\/[A-Za-z0-9_.$]+/)) { print substr($0, RSTART, RLENGTH); exit }
+        }')
+      case "$TOP" in
+        *"$WA"*) echo "OK=true"; echo "FOUND=1"; echo "DISPLAY=$D"; echo "TOP=$TOP"; echo "WAITED=$EL"; exit 0 ;;
+      esac
+    fi
+    sleep 0.4
+    EL=$((EL + 400))
+  done
+  echo "OK=true"; echo "FOUND=0"; echo "WAITED=$EL"; exit 0
+  ;;
+# 等到画面「稳定」（连续相同帧累计 ≥ stableMs）：
+#   waitstable [timeoutSec] [stableMs] [pkg]
+# 「点进去 → 等它加载完」用它，比固定 sleep 更快也更稳（加载慢时不误判，加载快时不多等）。
+waitstable)
+  T=${2:-12}
+  [ "$T" -gt 30 ] 2>/dev/null && T=30
+  [ "$T" -lt 2 ] 2>/dev/null && T=2
+  SM=${3:-700}
+  [ "$SM" -gt 5000 ] 2>/dev/null && SM=5000
+  mkdir -p "$SHOT_DIR" 2>/dev/null
+  D=$(cur_disp "$4")
+  [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
+  A=$SHOT_DIR/s-$D-a.png
+  B=$SHOT_DIR/s-$D-b.png
+  if ! shot_disp "$D" "$A"; then echo "OK=false"; echo "ERROR=shot_failed"; exit 1; fi
+  H1=$(md5sum "$A" 2>/dev/null | cut -d' ' -f1)
+  EL=0
+  STABLE=0
+  while [ $EL -lt $((T * 1000)) ]; do
+    sleep 0.3
+    EL=$((EL + 300))
+    if ! shot_disp "$D" "$B"; then break; fi
+    H2=$(md5sum "$B" 2>/dev/null | cut -d' ' -f1)
+    if [ "$H1" = "$H2" ]; then
+      STABLE=$((STABLE + 300))
+      if [ $STABLE -ge "$SM" ]; then
+        echo "OK=true"; echo "STABLE=1"; echo "SHOT=$B"
+        echo "SIZE=$(stat -c %s "$B" 2>/dev/null || echo 0)"
+        echo "WAITED=$EL"; echo "DISPLAY=$D"
+        rm -f "$A"
+        exit 0
+      fi
+    else
+      STABLE=0
+      H1=$H2
+    fi
+  done
+  rm -f "$A" "$B"
+  echo "OK=true"; echo "STABLE=0"; echo "WAITED=$EL"; echo "DISPLAY=$D"
+  ;;
 # 状态 + 任务一次取回（UI 每轮只起一次特权 shell，而不是两次）
 snapshot)
   state_dump

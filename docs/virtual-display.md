@@ -30,8 +30,9 @@ Activity，普通应用 uid 没有这个权力，也没有 `PUBLIC` 需要的特
 | 宿主 | `assets/vdisplay/vd.jar`（第三方，MIT，未修改） | 建屏、把被改投到主屏的任务拉回、供 `screencap` 使用 |
 | 控制面 | `assets/vdisplay/taffy-vd.sh`（本仓库原创） | 启停、投放、输入注入、截图、停放/接管；输出统一 `KEY=VALUE` |
 | 封装 | `core/VirtualDisplay.kt` | 部署（sha 指纹）、命令调用、键值解析、截图分块回传、本地落盘 |
-| 工具 | `mcp/VirtualDisplayTool.kt` | `taffy_vdisplay` 单网关（17 个 action） |
-| 界面 | `VirtualDisplayPage.kt` | 设置 → 逆向分析 → 虚拟屏：状态、启停、选应用、**截图当遥控器**、日志 |
+| 工具 | `mcp/VirtualDisplayTool.kt` | `taffy_vdisplay` 单网关（30 个 action） |
+| 自动化 | `core/VirtualDisplayJob.kt` + `core/VirtualDisplayTemplates.kt` | 脚本持久化、后台串行执行、增量日志、内置模板 |
+| 界面 | `VirtualDisplayPage.kt` + `VirtualDisplayAutomation.kt` | 设置 → 逆向分析 → 虚拟屏：状态、启停、选应用、**截图当遥控器**、录制/脚本/后台日志 |
 
 `/data/local/tmp` 不是 App 能直接读的目录，所以截图用 `screencap` 落到
 `/data/local/tmp/.vs/`，再由 shell 以 base64 **分块**回传（每块 160KB 原始字节，
@@ -93,19 +94,68 @@ App 接到主屏后，后续操作自动打在主屏上，不需要重新配置�
 | 每一步都要一次往返 | **可绕**：`snapshot`（状态 + 任务一次取回）、`flow`（一次调用串行执行 ≤20 步），配合上游的 `wait` 与 md5 去重，「点 → 等 → 看」压到 1~2 次往返。 |
 | 一份数据、同一账号（不是隔离环境） | **不可绕**，这条不打算绕：涉及支付/发送/删除的动作必须先确认。 |
 
+## 后台自动化：不需要看得见
+
+虚拟屏真正的价值不是「看着它跑」，而是**让 App 在后台被脚本驱动**。这一层由
+`core/VirtualDisplayJob` 实现，工具面是 `taffy_vdisplay` 的 `job*` 系列：
+
+| action | 作用 |
+|---|---|
+| `jobsave` | 保存脚本（`steps` 数组，1~200 步；`jobId` 给了就是覆盖） |
+| `jobs` / `jobget` / `jobrm` | 列出 / 取详情 / 删除 |
+| `jobrun` | **后台执行**，默认立即返回 `runId`（页面关掉、App 退后台都继续跑）；`waitSec` 可同步等；`template` 可直接跑内置模板 |
+| `jobstatus` | 进度（index/total、状态、耗时） |
+| `joblog` | **增量**日志（`sinceSeq`，UI 700ms 拉一次，不重复传） |
+| `jobstop` | 步骤之间停止（不打断正在执行的那一步，避免留下半截状态） |
+
+脚本的两种写法：
+
+```json
+// A. 直接用虚拟屏 action
+[{"action":"start"},
+ {"action":"launch","pkg":"com.x"},
+ {"action":"until","until":"activity","pkg":"com.x","timeoutSec":20},
+ {"action":"until","until":"stable","pkg":"com.x"},
+ {"action":"shot","pkg":"com.x","force":true}]
+
+// B. 步骤里调别的工具（这是「深度融合」的关键）
+[{"action":"tool","name":"taffy_capture","args":{"action":"sniff_start"}},
+ {"action":"launch","pkg":"com.x"},
+ {"action":"tool","name":"taffy_logcat_crash","args":{"lines":60}}]
+```
+
+步骤级条件等待（把「点 → sleep → 截图 → 再看」压成一次调用）：
+
+| `until` | 判据 | 适用 |
+|---|---|---|
+| `activity` | `dumpsys activity` 里该包成为前台（或 activity 尾名命中） | 等页面真的起来（最便宜，30~60ms） |
+| `stable` | 连续相同帧累计 ≥ `stableMs`（默认 700） | 等「加载完就静止」的页面 |
+| `change` | 画面开始变化 | 验证「点下去有没有反应」 |
+
+内置模板（`templates`）：`probe`（快检）、`triage`（截图 + 系统日志 + 崩溃日志 + 抓包）、
+`cold-start`（停屏 → 起屏 → 启动 → 等前台 → 截图）。模板里的 `{{pkg}}` 由调用方替换。
+
+界面上对应「后台自动化」卡片：**录制我的操作**（手动点几下 → 存成脚本 → 一键重放）、
+模板按钮、脚本列表、运行进度与实时日志。录制状态放在进程内对象里，切页不丢。
+
 ## 与其它功能的衔接
 
 虚拟屏页里选定应用后，直接有「抓包 / 该 App 日志 / DEX·APK」三个入口 ——
 一个 App 的运行时行为（虚拟屏）+ 网络（抓包）+ 日志（logcat）+ 静态（DEX）在同一个上下文里闭环。
 
 多智能体编排新增 **runtime 角色**（工具：`taffy_vdisplay` / `taffy_capture` /
-`taffy_logcat_collect` / `taffy_logcat_crash` / `taffy_app_info` / `taffy_device_info` / `taffy_file`），
-可以直接把「在虚拟屏里跑起来看看」作为编排中的一环。
+`taffy_logcat_collect` / `taffy_logcat_crash` / `taffy_logcat_capture` /
+`taffy_app_info` / `taffy_device_info` / `taffy_file`），
+可以直接把「在虚拟屏里跑起来看看」作为编排中的一环 —— 而且可以先用 `jobsave`
+把整段操作存成脚本，再让它在后台跑，编排只等结果。
+
+AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结论可以直接在
+隐藏屏上跑起来验证，不用切出去手动点。
 
 ## 已知限制（不隐瞒）
 
-- **锁屏/息屏时完全失效**：Keyguard 会盖住虚拟屏，截到的只有锁屏时钟。适合
-  「用户醒着在用手机」的场景，不能当夜间定时任务。
+- **锁屏/息屏**：默认失效（Keyguard 会盖住虚拟屏，截到的只有锁屏时钟）。打开
+  `screenon` 后可绕过（保持亮屏 + 唤醒 + 尝试解除无密码锁屏），但设备会一直亮着。
 - **部分 App 黑屏**：视频、Unity/UE 游戏、DRM 内容在虚拟屏上渲染不出来。
 - **`input text` 只支持 ASCII**：中文需要目标 App 的 intent 直达，或安装 ADBKeyboard。
 - **Android 9 及以下不支持 `input -d`**：点击/滑动注入会失败（会返回明确错误）。

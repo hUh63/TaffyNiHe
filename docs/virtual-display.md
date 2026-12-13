@@ -34,6 +34,7 @@ Activity，普通应用 uid 没有这个权力，也没有 `PUBLIC` 需要的特
 | 自动化 | `core/VirtualDisplayJob.kt` + `core/VirtualDisplayTemplates.kt` | 脚本持久化、后台串行执行、增量日志、内置模板 |
 | 脚本语言 | `core/VirtualDisplayScript.kt` | 变量替换、`repeat` 展开、`assert` 断言（纯函数，可单测） |
 | 报告 | `core/VirtualDisplayReport.kt` | 每次运行落一份 Markdown（步骤表 + 截图清单） |
+| 画面判据 | `core/ScreenLuma.kt` | 亮度/方差/颜色比较（界面黑屏提示与脚本断言共用） |
 | 界面 | `VirtualDisplayPage.kt` + `VirtualDisplayAutomation.kt` | 设置 → 逆向分析 → 虚拟屏：状态、启停、选应用、**截图当遥控器**、录制/脚本/后台日志 |
 
 `/data/local/tmp` 不是 App 能直接读的目录，所以截图用 `screencap` 落到
@@ -142,11 +143,23 @@ App 接到主屏后，后续操作自动打在主屏上，不需要重新配置�
 | 变量 | `jobsave(vars={"pkg":"com.x"})`，步骤里 `{{pkg}}`；内置 `{{now}} {{date}} {{lastShot}} {{last}} {{lastOk}}` |
 | 赋值 | `{"action":"set","name":"dir","value":"{{lastFile}}"}` |
 | 循环 | `{"action":"repeat","count":3,"steps":[...]}`（执行前展开，最多两层、总步数 ≤200） |
-| 断言 | `{"action":"assert","type":"file\|size\|text","path":"...","minBytes":100,"contains":"..."}` |
+| 断言 | `{"action":"assert","type":"file\|size\|text\|pixel\|notBlack\|luma","path":"...","minBytes":100,"contains":"...","x":10,"y":20,"color":"1E9E5A","tolerance":24,"minLuma":10}` |
 | 期望失败 | `{"action":"expect","want":"fail"}`（断言上一步应该失败，用于「点不存在的按钮」这类反例） |
 
 `assert` / `expect` / `set` 由编排层直接处理，**不产生特权调用**：判定失败即整段脚本失败，
 并自动补一张失败现场截图。变量替换与循环展开是纯函数（`VirtualDisplayScript`），有单测。
+
+**画面断言**是本版重点 —— 之前只能验证「这一步没报错」，现在能验证「页面真的变了」：
+
+```json
+[{"action":"tap","x":540,"y":1800},
+ {"action":"until","until":"stable"},
+ {"action":"assert","type":"notBlack","path":"{{lastShot}}"},
+ {"action":"assert","type":"pixel","path":"{{lastShot}}","x":540,"y":300,"color":"1E9E5A","tolerance":24}]
+```
+
+`path` 给文件名（如 `{{lastShot}}`）时按截图目录解析。判据实现统一在 `core/ScreenLuma`
+（界面层的「黑屏提示」与脚本断言共用同一套阈值）。
 
 ### 运行报告
 

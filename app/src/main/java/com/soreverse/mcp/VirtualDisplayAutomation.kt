@@ -530,8 +530,8 @@ internal fun AutomationCard(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        if (zh) "步骤是 JSON 数组。action：tap/swipe/key/text/launch、until（等变化/稳定/前台）、shot、log、tool（调其它工具）、set（定义变量）、assert（file/size/text 断言）、expect（断言上一步 ok/fail）、repeat（count+steps 循环）。变量写 {{name}}。"
-                        else "JSON array of steps: tap/swipe/key/text/launch, until, shot, log, tool, set, assert, expect, repeat. Use {{name}} for variables.",
+                        if (zh) "步骤是 JSON 数组。action：tap/swipe/key/text/launch、until（等变化/稳定/前台）、shot、log、tool（调其它工具）、set（变量）、assert（file/size/text/pixel/notBlack 断言）、expect（断言上一步 ok/fail）、repeat（循环）。变量写 {{name}}，截图可用 {{lastShot}}。"
+                        else "JSON steps: tap/swipe/key/text/launch, until, shot, log, tool, set, assert(file/size/text/pixel/notBlack), expect, repeat. Variables: {{name}}, screenshot: {{lastShot}}.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

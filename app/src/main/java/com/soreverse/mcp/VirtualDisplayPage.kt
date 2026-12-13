@@ -195,7 +195,7 @@ internal fun VirtualDisplayPage(
             busy = ""
             shot = s
             bitmap = bmp
-            blackHint = bmp != null && looksBlack(bmp)
+            blackHint = bmp != null && com.soreverse.mcp.core.ScreenLuma.looksBlack(bmp)
             if (bmp == null) error = if (zh) "截图解码失败" else "Decode failed"
         }
     }
@@ -987,31 +987,6 @@ internal fun VirtualDisplayPage(
  * （secure content 只走 secure display），用户看到的是全黑画面，但系统一切正常。
  * 这里不假装能修，只负责把「这不是你操作错了」说清楚。
  */
-private fun looksBlack(bmp: Bitmap): Boolean {
-    if (bmp.width <= 0 || bmp.height <= 0) return false
-    val stepX = maxOf(1, bmp.width / 32)
-    val stepY = maxOf(1, bmp.height / 32)
-    var sum = 0.0
-    var sum2 = 0.0
-    var n = 0
-    var y = 0
-    while (y < bmp.height) {
-        var x = 0
-        while (x < bmp.width) {
-            val c = bmp.getPixel(x, y)
-            val lum = (c shr 16 and 0xFF) * 0.299 + (c shr 8 and 0xFF) * 0.587 + (c and 0xFF) * 0.114
-            sum += lum
-            sum2 += lum * lum
-            n++
-            x += stepX
-        }
-        y += stepY
-    }
-    if (n == 0) return false
-    val mean = sum / n
-    val variance = (sum2 / n - mean * mean).coerceAtLeast(0.0)
-    return mean < 10.0 && variance < 40.0
-}
 
 /** 遥控按键（紧凑的一行 chip 式按钮；icon 为 null 时只显示文字）。 */
 @Composable

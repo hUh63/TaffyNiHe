@@ -1,5 +1,6 @@
 package com.soreverse.mcp.core
 
+import android.graphics.BitmapFactory
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -82,12 +83,17 @@ internal object VirtualDisplayScript {
      * 支持的判据都很「硬」（不做模糊匹配）：
      *  - `file`：存在且非空；
      *  - `size`：字节数 ≥ `minBytes`；
-     *  - `text`：文件前 512KB 含 `contains`。
+     *  - `text`：文件前 512KB 含 `contains`；
+     *  - `pixel`：截图上 `(x,y)` 的颜色接近 `color`（容差 `tolerance`，默认 24）；
+     *  - `notBlack`：截图不是「几乎全黑」（视频/DRM 黑屏、白屏未加载时会失败）；
+     *  - `luma`：亮度均值 ≥ `minLuma`（默认 10）。
      */
-    fun evalAssert(step: JSONObject): Pair<Boolean, String> {
+    fun evalAssert(step: JSONObject, baseDir: File? = null): Pair<Boolean, String> {
         val type = step.optString("type", "file").ifBlank { "file" }
-        val path = step.optString("path")
-        if (path.isBlank()) return false to "assert 需要 path"
+        val rawPath = step.optString("path")
+        if (rawPath.isBlank()) return false to "assert 需要 path"
+        // 相对路径按 baseDir 解析：`path={{lastShot}}` 里只有文件名，直接 new File 会落到 App cwd（`/`）
+        val path = if (rawPath.startsWith("/") || baseDir == null) rawPath else File(baseDir, rawPath).absolutePath
         val f = File(path)
         return when (type) {
             "file" -> if (f.isFile && f.length() > 0) {
@@ -109,9 +115,58 @@ internal object VirtualDisplayScript {
                 }.getOrNull() ?: return false to "读取失败：$path"
                 if (txt.contains(needle)) true to "命中「${needle.take(40)}」" else false to "未命中「${needle.take(40)}」"
             }
-            else -> false to "未知断言类型：$type（file|size|text）"
+            "pixel" -> {
+                val bmp = decode(path) ?: return false to "图片无法解码：$path"
+                try {
+                    val x = step.optInt("x", -1)
+                    val y = step.optInt("y", -1)
+                    if (x < 0 || y < 0) return false to "pixel 断言需要 x / y"
+                    val actual = ScreenLuma.pixelAt(bmp, x, y)
+                        ?: return false to "坐标越界（${bmp.width}x${bmp.height}）"
+                    val expect = ScreenLuma.parseHexColor(step.optString("color"))
+                        ?: return false to "color 需要 RRGGBB"
+                    val tol = step.optInt("tolerance", 24)
+                    if (ScreenLuma.colorMatches(actual, expect, tol)) {
+                        true to "#%06X ≈ #%06X".format(actual and 0xFFFFFF, expect and 0xFFFFFF)
+                    } else {
+                        false to "颜色不符：#%06X vs #%06X（容差 $tol）".format(actual and 0xFFFFFF, expect and 0xFFFFFF)
+                    }
+                } finally {
+                    bmp.recycle()
+                }
+            }
+            "notblack", "notBlack" -> {
+                val bmp = decode(path) ?: return false to "图片无法解码：$path"
+                try {
+                    val st = ScreenLuma.stats(bmp)
+                    if (st.mean < 10.0 && st.variance < 40.0) {
+                        false to "画面几乎全黑（均值 %.1f，方差 %.1f）".format(st.mean, st.variance)
+                    } else {
+                        true to "非全黑（均值 %.1f）".format(st.mean)
+                    }
+                } finally {
+                    bmp.recycle()
+                }
+            }
+            "luma" -> {
+                val bmp = decode(path) ?: return false to "图片无法解码：$path"
+                try {
+                    val mean = ScreenLuma.stats(bmp).mean
+                    val min = step.optDouble("minLuma", 10.0)
+                    if (mean >= min) true to "均值 %.1f ≥ %.1f".format(mean, min)
+                    else false to "均值 %.1f < %.1f（画面太暗）".format(mean, min)
+                } finally {
+                    bmp.recycle()
+                }
+            }
+            else -> false to "未知断言类型：$type（file|size|text|pixel|notBlack|luma）"
         }
     }
+
+    private fun decode(path: String): android.graphics.Bitmap? = runCatching {
+        val f = File(path)
+        if (!f.isFile) null else BitmapFactory.decodeFile(path)
+    }.getOrNull()
 
     /** 有界读：`InputStream.readNBytes` 要 API 33，这里自己来。 */
     private fun InputStream.readCapped(limit: Int): ByteArray {

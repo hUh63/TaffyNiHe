@@ -225,6 +225,12 @@ internal fun CommandHubScreen(
                 onChat = { onNavigate(MainTab.Chat, null) },
             )
 
+            // 后台虚拟屏脚本：有任务在跑才显示，点进去看进度/停止（零特权成本）
+            BackgroundJobCard(
+                zh = zh,
+                onOpen = { onNavigateSettings(SettingsDest.VirtualDisplay) },
+            )
+
             SectionTitle(if (zh) "引擎" else "Engine")
             EngineCard(
                 running = running,

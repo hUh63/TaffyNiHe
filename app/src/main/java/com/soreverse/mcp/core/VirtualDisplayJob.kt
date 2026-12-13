@@ -270,7 +270,7 @@ internal object VirtualDisplayJob {
                         }
                     }
                     "assert" -> {
-                        val (okA, msgA) = VirtualDisplayScript.evalAssert(step)
+                        val (okA, msgA) = VirtualDisplayScript.evalAssert(step, VirtualDisplay.shotDir(ctx))
                         if (okA) {
                             JSONObject().put("ok", true).put("detail", msgA)
                         } else {

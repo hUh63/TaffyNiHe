@@ -4,6 +4,7 @@ import android.content.Intent
 import com.soreverse.mcp.core.VirtualDisplay
 import com.soreverse.mcp.core.VirtualDisplayJob
 import com.soreverse.mcp.core.VirtualDisplayReport
+import com.soreverse.mcp.core.VirtualDisplayScript
 import com.soreverse.mcp.core.VirtualDisplayTemplates
 import com.soreverse.mcp.core.err
 import com.soreverse.mcp.core.ok

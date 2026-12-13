@@ -106,6 +106,8 @@ state_dump() {
     NOW=$(date +%s)
     echo "UPTIME=$((NOW - ST))"
   fi
+  SA=$(kv stayon)
+  [ -n "$SA" ] && echo "STAYON=$SA"
 }
 
 case "$1" in
@@ -372,6 +374,7 @@ screenon)
       [ -n "$OT" ] && settings put system screen_off_timeout "$OT" >/dev/null 2>&1
       rm -f "$B/.orig_timeout"
     fi
+    delkv stayon
     echo "OK=true"; echo "STAYON=0"
     exit 0
   fi
@@ -382,6 +385,7 @@ screenon)
   settings put system screen_off_timeout 2147483647 >/dev/null 2>&1
   input keyevent KEYCODE_WAKEUP >/dev/null 2>&1
   wm dismiss-keyguard >/dev/null 2>&1
+  setkv stayon 1
   echo "OK=true"; echo "STAYON=1"
   ;;
 # 唤醒 + 尝试解除锁屏（有密码/图案时只能到解锁界面）

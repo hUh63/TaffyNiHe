@@ -151,6 +151,7 @@ internal fun VirtualDisplayPage(
         val (st, ts) = withContext(Dispatchers.IO) { VirtualDisplay.snapshot(ctx) }
         status = st
         tasks = ts
+        stayOn = st.optBoolean("stayOn", false)
         if (st.optBoolean("running") && st.optString("pkg").isNotBlank() && pkg.isBlank()) {
             pkg = st.optString("pkg")
         }

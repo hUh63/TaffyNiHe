@@ -209,6 +209,8 @@ internal object VirtualDisplay {
         o.put("name", m["NAME"] ?: "")
         o.put("uptimeSec", m["UPTIME"]?.toLongOrNull() ?: 0L)
         o.put("size", m["SIZE"] ?: "")
+        // 保持亮屏是设备侧状态：页面重建/重进后要能如实反映，不能只靠本地 remember
+        o.put("stayOn", m["STAYON"] == "1")
         m["ERROR"]?.let { o.put("error", it) }
         m["EXIT"]?.let { o.put("exit", it) }
         return o

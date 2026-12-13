@@ -1,3 +1,41 @@
+## 塔菲逆核 v1.8.29 —— 虚拟屏：绕过限制 + 与抓包 / 日志 / DEX / 编排融合
+
+### 绕过限制（能绕的绕，绕不了的说清楚）
+
+- **锁屏 / 息屏**：新增「保持亮屏」开关 —— `svc power stayon true` + 临时把
+  `screen_off_timeout` 拉到最大（原值记录在设备侧，关闭或 `stop` 时自动恢复），
+  配合新增的 `wake`（`KEYCODE_WAKEUP` + `wm dismiss-keyguard`，无密码时生效）。
+  这是「锁屏时虚拟屏被 Keyguard 盖住」唯一不需要改系统的绕过方式。
+- **非 ASCII 输入**：`text` 现在先看当前输入法 —— 是 ADBKeyboard 就走
+  `ADB_INPUT_B64` 广播（UTF-8），中文可以直接输入；不是则返回
+  `NON_ASCII_INPUT_UNSUPPORTED` 并给出两条可执行路径，不再静默失败。
+- **视频 / 游戏 / DRM 黑屏**：不可绕（secure content 只走 secure display），
+  但会**自动识别**：截图按 32×32 网格采样算亮度均值与方差，几乎全黑时直接提示
+  「建议改前台操作」，避免误以为是自己点错了。
+
+### 少一次调用
+
+- **`snapshot`**：状态 + 任务一次取回 —— 页面轮询从「两次特权 shell」降到一次。
+- **`flow`**：一次调用串行执行 ≤20 步（单步失败不中断，返回 `failedAt` 与每步关键结果），
+  配合截图 md5 去重与 `wait`，「点 → 等 → 看 → 再点」压到 1~2 次往返。
+- 保持亮屏状态改为**设备侧回读**（`STAYON=`），页面重建 / 切页回来不会显示成「关」。
+
+### 与其它功能融合
+
+- 虚拟屏页选定应用后，直接有 **抓包 / 该 App 日志 / DEX·APK** 三个入口 ——
+  运行时（虚拟屏）+ 网络（抓包）+ 日志（logcat）+ 静态（DEX）在同一个上下文闭环。
+- 多智能体编排新增 **runtime 角色**（`taffy_vdisplay` / `taffy_capture` /
+  `taffy_logcat_collect` / `taffy_logcat_crash` / `taffy_app_info` /
+  `taffy_device_info` / `taffy_file`），`plan` 新增 `n6-runtime` 节点（依赖 recon，
+  汇总节点自动聚合）—— 「在虚拟屏里跑起来看看」可以成为编排中的一环。
+
+### 工具面
+
+`taffy_vdisplay` 现在 28 个 action：
+status / snapshot / start / stop / open / launch / tap / longpress / doubletap /
+swipe / key / text / shot / wait / tasks / parktask / park / takeover / where /
+apps / screenon / wake / ime / record / info / diag / log / deploy。
+
 ## 塔菲逆核 v1.8.28 —— 虚拟屏第二轮：任务栈 / 等画面变化 / 录屏 / 全屏预览
 
 ### 省流量、省往返（本轮重点）

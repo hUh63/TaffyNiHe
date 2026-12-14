@@ -98,7 +98,7 @@ object VirtualDisplayTool {
                 "timeoutSec" int "wait: 最多等多少秒（默认 20，上限 30）；record: 录制时长秒数（默认 60，上限 180）"
                 "bitRate" int "record: 码率（默认 4000000）"
                 "stayOn" bool "screenon: true 保持亮屏（默认），false 恢复系统设置"
-                "steps" arr "flow/jobsave: 步骤数组，每项是一个参数对象（含 action 与参数）。flow 最多 20 步；jobsave 最多 200 步。步骤里 action=tool 可调其它工具（给 name 与 args）；另有 set/assert(file|size|text|pixel|notBlack)/expect/repeat 由编排层处理"
+                "steps" arr "flow/jobsave: 步骤数组，每项是一个参数对象（含 action 与参数）。flow 最多 20 步；jobsave 最多 200 步。步骤里 action=tool 可调其它工具（给 name 与 args）；另有 set/assert(file|size|text|pixel|notBlack|luma|ui)/expect(want=ok|fail|found|notfound)/repeat 由编排层处理"
                 "until".oneOf("until: change (默认，等画面变化) | stable (等画面稳定) | activity (等某 Activity 成为前台)", "change", "stable", "activity")
                 "stableMs" int "until=stable: 连续静止多少毫秒算稳定（默认 700）"
                 "value" str "until=activity: 目标 Activity 类名尾段（如 MainActivity）；留空表示只要是该包在前台即可"

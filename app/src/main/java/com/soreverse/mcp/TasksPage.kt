@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -447,16 +448,26 @@ private fun TaskCard(
 ) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val info = remember(task.mainPath) { taskFileInfo(task.mainPath, zh) }
+    // 虚拟屏后台脚本运行记录：没有「主文件」可校验，说明文案用运行结果（notes）
+    val isVd = task.kind == WorkspaceState.KIND_VDISPLAY
+    val info = remember(task.mainPath, task.kind, task.notes) {
+        if (isVd) {
+            TaskFileInfo("", if (zh) "后台脚本" else "Script", true, task.notes.takeIf { it.isNotBlank() })
+        } else {
+            taskFileInfo(task.mainPath, zh)
+        }
+    }
     val display = remember(task.id, task.title, task.mainName) { taskDisplayName(task) }
     val kindIcon: ImageVector = when (task.kind) {
         "apk" -> Icons.Filled.Inventory2
         "so" -> Icons.Filled.Memory
+        WorkspaceState.KIND_VDISPLAY -> Icons.Filled.PlayArrow
         else -> Icons.Filled.Description
     }
     val kindLabel = when (task.kind) {
         "apk" -> "APK"
         "so" -> "SO"
+        WorkspaceState.KIND_VDISPLAY -> "VD"
         else -> "MIX"
     }
     val kindColor: Color = when (task.kind) {
@@ -507,7 +518,8 @@ private fun TaskCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        if (task.mainPath.startsWith("content://") || task.mainPath.startsWith("http"))
+                        if (isVd) task.mainName.ifBlank { task.notes }
+                        else if (task.mainPath.startsWith("content://") || task.mainPath.startsWith("http"))
                             (if (zh) "外部文档（URI 引用）" else "External document (URI)")
                         else task.mainPath.substringAfterLast('/').ifBlank { task.mainPath },
                         fontSize = AppText.label,
@@ -613,7 +625,10 @@ private fun TaskCard(
                         CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 2.dp, color = cs.onPrimary)
                         Spacer(Modifier.size(6.dp))
                     }
-                    Text(if (zh) "继续分析" else "Continue", fontSize = AppText.body)
+                    Text(
+                        if (isVd) (if (zh) "打开虚拟屏" else "Open display") else (if (zh) "继续分析" else "Continue"),
+                        fontSize = AppText.body,
+                    )
                 }
             }
         }

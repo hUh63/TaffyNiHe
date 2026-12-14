@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Memory
@@ -854,6 +855,7 @@ private fun RecentStrip(
             val icon = when (task.kind) {
                 "apk" -> Icons.Filled.Inventory2
                 "so" -> Icons.Filled.Memory
+                WorkspaceState.KIND_VDISPLAY -> Icons.Filled.PlayArrow
                 else -> Icons.Filled.FolderOpen
             }
             Box {

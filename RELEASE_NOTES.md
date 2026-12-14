@@ -1,3 +1,37 @@
+## 塔菲逆核 v1.8.37 —— 后台脚本进任务历史 + `expect found`
+
+### 深度融合：虚拟屏脚本运行 = 任务记录
+
+后台脚本（无论 UI 跑的、MCP 跑的、还是多智能体编排跑的）结束时会写进任务历史：
+
+- 任务页 / 首页「最近」出现「虚拟屏 · 脚本名」卡片（kind=`vdisplay`，图标 ▶，标签 `VD`），
+  副标题是运行结果摘要：`完成 · 6/6 步 · 4.2s` / `失败 · 停在第 3 步 · 1.8s` / `已停止 · 2/6 步`；
+- 同一脚本（jobId）复用同一条记录（id=`vd-<jobId>`），重跑只刷新结果与时间，不堆重复卡；
+- **不设 currentTaskId** —— 虚拟屏脚本不会顶掉用户当前正在分析的文件；
+- 卡片「打开虚拟屏」直接回到虚拟屏页（脚本都在那里，可一键再跑）；
+- 桥接在 `VirtualDisplayTaskBridge`（root 包）：core 层只暴露 `VirtualDisplayJob.onRunFinished`
+  回调，运行线程 → 主线程写入，回调异常不影响执行器。
+
+### 脚本语言：`expect want=found / notfound`
+
+`waittext` / `ui` 这类「等到了没有」的步骤超时也是 `ok=true`（`found=false`），
+原来只能 `expect ok` 判不出来。现在：
+
+```json
+[{"action":"waittext","text":"首页","timeoutSec":8},
+ {"action":"expect","want":"found"}]
+```
+
+`ok/fail` 看步骤成败，`found/notfound` 看上一步的 `found` 布尔（判定抽到
+`VirtualDisplayScript.expectPass`，有单测）。
+
+### 一并修掉
+
+- `VirtualDisplayJob.start` 的「占位 + 查忙」原来不在锁里：MCP 线程与 UI 线程同时点运行
+  可能两边都看到「空闲」→ 两个脚本抢同一块屏。现在同一把锁内完成，必有一个拿到 `JOB_BUSY`。
+- 多智能体 runtime 角色的提示词补上「不写死坐标」：`ui` 取节点清单、`taptext` / `waittext`
+  按文字操作，脚本跑完会进任务历史。
+
 ## 塔菲逆核 v1.8.36 —— 等文字、看元素：自动化从「盲点」变成「看懂这一屏」
 
 ### `waittext`：等某段文字出现（可找到即点）

@@ -163,6 +163,20 @@ internal object VirtualDisplayScript {
         }
     }
 
+    /**
+     * `expect` 的判定：
+     *  - `ok` / `fail` 看上一步本身成败；
+     *  - `found` / `notfound` 看上一步返回的 `found` 布尔（waittext / ui 这类
+     *    「等到了没有」的步骤超时也是 ok=true，必须能单独断言）。
+     */
+    fun expectPass(want: String, lastOk: Boolean, lastFound: Boolean): Boolean = when (want.trim().lowercase()) {
+        "ok", "success" -> lastOk
+        "fail", "failed" -> !lastOk
+        "found" -> lastOk && lastFound
+        "notfound", "not_found" -> lastOk && !lastFound
+        else -> lastOk
+    }
+
     private fun decode(path: String): android.graphics.Bitmap? = runCatching {
         val f = File(path)
         if (!f.isFile) null else BitmapFactory.decodeFile(path)

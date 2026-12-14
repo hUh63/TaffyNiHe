@@ -15,7 +15,7 @@ import java.util.UUID
 internal data class TaskRecord(
     val id: String,
     var title: String,
-    var kind: String,          // "apk" | "so" | "mixed"
+    var kind: String,          // "apk" | "so" | "mixed" | "vdisplay"
     var mainPath: String,      // 主文件路径（content:// 或绝对路径）
     var mainName: String,      // 主文件名
     var createdAt: Long,
@@ -229,10 +229,64 @@ internal class WorkspaceState(private val context: Context) {
         persist()
     }
 
+    /**
+     * 记录一次虚拟屏后台脚本运行（任务历史 / 首页「最近」）。
+     *
+     * - 同一条脚本（jobId）复用同一条记录（id = `vd-<jobId>`），重跑只刷新结果与时间，
+     *   不在列表里堆出一串一模一样的卡；
+     * - 不设置 currentTaskId：虚拟屏脚本不是「围绕某个文件的分析任务」，不能把用户
+     *   当前正在分析的文件顶掉；
+     * - [reportPath] 指向本次运行的 Markdown 报告，报告被清理后记录仍在（只是打不开原文）。
+     */
+    fun recordVirtualDisplayRun(
+        jobId: String,
+        name: String,
+        ok: Boolean,
+        note: String,
+        reportPath: String,
+    ): TaskRecord? {
+        if (jobId.isBlank()) return null
+        val id = "vd-$jobId"
+        val now = System.currentTimeMillis()
+        val title = "虚拟屏 · " + name.ifBlank { jobId }
+        val status = if (ok) "completed" else "active"
+        val existing = tasks.firstOrNull { it.id == id }
+        val rec = if (existing != null) {
+            existing.copy(
+                title = title,
+                mainPath = reportPath,
+                mainName = name.ifBlank { jobId },
+                updatedAt = now,
+                status = status,
+                notes = note,
+            )
+        } else {
+            TaskRecord(
+                id = id,
+                title = title,
+                kind = KIND_VDISPLAY,
+                mainPath = reportPath,
+                mainName = name.ifBlank { jobId },
+                createdAt = now,
+                updatedAt = now,
+                status = status,
+                notes = note,
+            )
+        }
+        tasks = if (existing != null) tasks.map { if (it.id == id) rec else it } else listOf(rec) + tasks
+        persist()
+        return rec
+    }
+
     /** 继续未完成任务：切回该任务并设为当前。 */
     fun continueTask(id: String) {
         if (tasks.none { it.id == id }) return
         // 与「重新打开」同一条实现：都是「把任务置为进行中并设为当前」
         reopenTask(id)
+    }
+
+    companion object {
+        /** 虚拟屏后台脚本运行记录（TaskRecord.kind）。 */
+        const val KIND_VDISPLAY = "vdisplay"
     }
 }

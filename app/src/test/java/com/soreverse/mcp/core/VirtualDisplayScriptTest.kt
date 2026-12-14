@@ -83,4 +83,17 @@ class VirtualDisplayScriptTest {
         )
         assertFalse(miss.first)
     }
+
+    @Test
+    fun expectPassCoversFoundAndFail() {
+        assertTrue(VirtualDisplayScript.expectPass("ok", true, false))
+        assertFalse(VirtualDisplayScript.expectPass("fail", true, false))
+        assertTrue(VirtualDisplayScript.expectPass("fail", false, false))
+        assertTrue(VirtualDisplayScript.expectPass("found", true, true))
+        assertFalse(VirtualDisplayScript.expectPass("found", true, false))
+        assertFalse(VirtualDisplayScript.expectPass("found", false, true))
+        assertTrue(VirtualDisplayScript.expectPass("notfound", true, false))
+        assertFalse(VirtualDisplayScript.expectPass("not_found", true, true))
+        assertTrue(VirtualDisplayScript.expectPass("success", true, false))
+    }
 }

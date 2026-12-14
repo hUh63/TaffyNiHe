@@ -86,9 +86,34 @@ internal object VirtualDisplayJob {
         fun running(): Boolean = status == "running"
     }
 
+    /** 一次运行结束的摘要（给上层写进任务历史 / 通知用）。 */
+    data class RunSummary(
+        val runId: String,
+        val jobId: String,
+        val name: String,
+        val pkg: String,
+        val status: String,
+        val stepsDone: Int,
+        val stepsTotal: Int,
+        val failedAt: Int,
+        val startedAt: Long,
+        val endedAt: Long,
+        val reportPath: String,
+    )
+
+    /**
+     * 运行结束回调（在执行线程上调用，订阅方自行切主线程）。
+     *
+     * core 层不能依赖上层（任务历史 / 通知），所以这里只留一个钩子，
+     * 由 App 侧的桥接对象注册 —— 脚本在后台跑完，任务页与首页「最近」都能看到它。
+     */
+    @Volatile var onRunFinished: ((RunSummary) -> Unit)? = null
+
     private val exec = Executors.newSingleThreadExecutor { r ->
         Thread(r, "taffy-vd-job").apply { isDaemon = true }
     }
+
+    private val startLock = Any()
 
     @Volatile private var current: Run? = null
 
@@ -214,17 +239,20 @@ internal object VirtualDisplayJob {
         if (arr.length() > MAX_STEPS) return err("JOB_TOO_LONG", "步骤数超过上限 $MAX_STEPS", "jobId", job.id)
         // repeat 在执行前展开：步骤数与耗时上限都能在开始前确定
         val expanded = VirtualDisplayScript.expand(arr, MAX_STEPS)
-        val busy = current
-        if (busy != null && busy.running()) {
-            return err("JOB_BUSY", "已有脚本在运行", "runId", busy.runId).put("currentRunId", busy.runId)
+        // 占位与检查必须在同一把锁里：MCP 线程与 UI 线程同时点「运行」时，
+        // 旧写法两边都能看到 current == null → 两个脚本同时操作同一块屏。
+        val run = synchronized(startLock) {
+            val busy = current
+            if (busy != null && busy.running()) {
+                return err("JOB_BUSY", "已有脚本在运行", "runId", busy.runId).put("currentRunId", busy.runId)
+            }
+            Run(
+                runId = System.currentTimeMillis().toString(36) + "-" + (100..999).random(),
+                jobId = job.id,
+                name = job.name,
+                total = expanded.length(),
+            ).also { current = it }
         }
-        val run = Run(
-            runId = System.currentTimeMillis().toString(36) + "-" + (100..999).random(),
-            jobId = job.id,
-            name = job.name,
-            total = expanded.length(),
-        )
-        current = run
         logAt(run, 0, "run", true, 0, "开始执行「${job.name}」共 ${expanded.length()} 步")
         val app = ctx.applicationContext
         exec.execute { execute(app, job, expanded, run, maxMs, retries.coerceIn(0, 3), overrides, runner) }
@@ -273,10 +301,13 @@ internal object VirtualDisplayJob {
             run.endedAt = System.currentTimeMillis()
             writeRun(ctx, job, run, steps)
             // 报告：脚本在后台跑完时用户往往不在页面上，给一份能直接打开看的 md
+            var reportPath = ""
             runCatching {
                 val st = statusOf(run)
                 val lines = synchronized(run.lock) { run.log.toList() }
-                VirtualDisplayReport.write(ctx, run.runId, VirtualDisplayReport.markdown(st, lines))
+                VirtualDisplayReport.write(ctx, run.runId, VirtualDisplayReport.markdown(st, lines))?.let {
+                    reportPath = it.absolutePath
+                }
                 // 元信息单独一份：按脚本找「最近一次运行」时只读它（几百字节）
                 VirtualDisplayReport.writeMeta(ctx, st)
             }
@@ -284,6 +315,24 @@ internal object VirtualDisplayJob {
             pruneRuns(ctx)
             last = run
             if (current === run) current = null
+            // 运行结束事件：订阅方异常不能影响执行器（执行线程挂了后续脚本都跑不了）
+            runCatching {
+                onRunFinished?.invoke(
+                    RunSummary(
+                        runId = run.runId,
+                        jobId = job.id,
+                        name = run.name,
+                        pkg = job.pkg,
+                        status = run.status,
+                        stepsDone = run.index,
+                        stepsTotal = run.total,
+                        failedAt = run.failedAt,
+                        startedAt = run.startedAt,
+                        endedAt = run.endedAt,
+                        reportPath = reportPath,
+                    ),
+                )
+            }
         }
     }
 
@@ -309,6 +358,7 @@ internal object VirtualDisplayJob {
         }
         vars.putAll(overrides)
         var lastOk = true
+        var lastFound = false
         for (i in 0 until steps.length()) {
             if (run.stop) {
                 run.status = "stopped"
@@ -340,16 +390,18 @@ internal object VirtualDisplayJob {
                     }
                 }
                 "expect" -> {
-                    val want = step.optString("want", "ok").ifBlank { "ok" }
-                    val wantOk = want == "ok" || want == "success"
-                    if (wantOk == lastOk) {
+                    // want=ok/fail 看步骤本身成败；want=found/notfound 看上一步的 found 布尔
+                    // （waittext / ui 这类「等到了没有」的步骤，超时也是 ok=true，必须能断言）
+                    val want = step.optString("want", "ok").ifBlank { "ok" }.lowercase()
+                    val pass = VirtualDisplayScript.expectPass(want, lastOk, lastFound)
+                    if (pass) {
                         JSONObject().put("ok", true).put("detail", "上一步符合预期（$want）")
                     } else {
-                        err(
-                            "EXPECT_FAILED",
-                            "上一步结果不符合预期（期望 $want，实际 ${if (lastOk) "ok" else "fail"}）",
-                            "want", want,
-                        )
+                        val actual = when (want) {
+                            "found", "notfound", "not_found" -> if (lastFound) "found" else "notfound"
+                            else -> if (lastOk) "ok" else "fail"
+                        }
+                        err("EXPECT_FAILED", "上一步结果不符合预期（期望 $want，实际 $actual）", "want", want)
                     }
                 }
                 else -> try {
@@ -365,6 +417,7 @@ internal object VirtualDisplayJob {
             val msg = if (okStep) detail(r) else errText(r)
             logAt(run, i, action, okStep, ms, msg)
             lastOk = okStep
+            if (r.has("found")) lastFound = r.optBoolean("found", false)
             vars["lastOk"] = if (okStep) "1" else "0"
             vars["last"] = msg
             r.optJSONObject("shot")?.optString("name")?.takeIf { it.isNotBlank() }?.let { vars["lastShot"] = it }

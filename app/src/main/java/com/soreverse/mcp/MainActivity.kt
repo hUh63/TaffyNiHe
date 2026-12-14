@@ -391,6 +391,8 @@ internal fun SoReverseApp(
     var showLogs by remember { mutableStateOf(false) }
     val toolState = remember { ToolPagesState() }
     val workspaceState = appViewModel.workspaceState
+    // 虚拟屏后台脚本跑完 → 写入任务历史（任务页 / 首页「最近」都能看到，点开回虚拟屏页）
+    LaunchedEffect(workspaceState) { VirtualDisplayTaskBridge.attach(workspaceState) }
     val t = textFor(language, context)
     val dark = when (themeMode) {
         "dark" -> true
@@ -620,7 +622,12 @@ internal fun SoReverseApp(
                         // 「继续任务」两处共用：任务页的列表行、首页「最近」卡片。
                         // 继续 = 重新打开任务主文件并重建共享工作区；失败（文件没了 / URI 授权过期）用弹窗说清楚。
                         val continueTask: (String) -> Unit = { taskId ->
-                            if (resumingTaskId == null) {
+                            val rec = workspaceState.tasks.firstOrNull { it.id == taskId }
+                            if (rec != null && rec.kind == WorkspaceState.KIND_VDISPLAY) {
+                                // 虚拟屏脚本记录：不是要打开某个文件，而是回到虚拟屏页（脚本列表在那）
+                                settingsDest = SettingsDest.VirtualDisplay
+                                tab = MainTab.Settings
+                            } else if (resumingTaskId == null) {
                                 resumingTaskId = taskId
                                 appScope.launch {
                                     val failure = resumeTaskWorkspace(context, workspaceState, taskId, t.zh)

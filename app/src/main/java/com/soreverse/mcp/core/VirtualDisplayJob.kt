@@ -72,6 +72,10 @@ internal object VirtualDisplayJob {
         val jobId: String,
         val name: String,
         val total: Int,
+        /** 周期运行的总轮数（1 = 单次；0 = 不限，直到停止/超时）。 */
+        val rounds: Int = 1,
+        /** 周期运行的间隔秒数（0 = 轮与轮紧挨着跑）。 */
+        val intervalSec: Int = 0,
     ) {
         val startedAt: Long = System.currentTimeMillis()
         @Volatile var index: Int = 0
@@ -79,6 +83,10 @@ internal object VirtualDisplayJob {
         @Volatile var failedAt: Int = -1
         @Volatile var endedAt: Long = 0L
         @Volatile var stop: Boolean = false
+        /** 当前第几轮（从 1 开始）。 */
+        @Volatile var round: Int = 1
+        /** 轮间等待时：下一轮预计开始时间（0 = 没在等）。 */
+        @Volatile var nextRoundAt: Long = 0L
         internal val log = ArrayDeque<JSONObject>()
         internal var seq: Long = 0
         internal val lock = Any()
@@ -99,6 +107,8 @@ internal object VirtualDisplayJob {
         val startedAt: Long,
         val endedAt: Long,
         val reportPath: String,
+        /** 周期运行的总轮数（1 = 单次；0 = 不限）。 */
+        val rounds: Int = 1,
     )
 
     /**
@@ -231,6 +241,9 @@ internal object VirtualDisplayJob {
         maxMs: Long = DEFAULT_MAX_MS,
         retries: Int = 0,
         overrides: Map<String, String> = emptyMap(),
+        intervalSec: Int = 0,
+        rounds: Int = 1,
+        keepGoing: Boolean = false,
         runner: StepRunner,
     ): JSONObject {
         val arr = runCatching { JSONArray(job.steps) }.getOrNull()
@@ -251,11 +264,20 @@ internal object VirtualDisplayJob {
                 jobId = job.id,
                 name = job.name,
                 total = expanded.length(),
+                rounds = rounds.coerceAtLeast(0),
+                intervalSec = intervalSec.coerceIn(0, 3600),
             ).also { current = it }
         }
-        logAt(run, 0, "run", true, 0, "开始执行「${job.name}」共 ${expanded.length()} 步")
+        val planText = when {
+            run.rounds == 1 -> ""
+            run.rounds == 0 -> "，每 ${run.intervalSec}s 循环直到停止"
+            else -> "，每 ${run.intervalSec}s 共 ${run.rounds} 轮"
+        }
+        logAt(run, 0, "run", true, 0, "开始执行「${job.name}」共 ${expanded.length()} 步$planText")
         val app = ctx.applicationContext
-        exec.execute { execute(app, job, expanded, run, maxMs, retries.coerceIn(0, 3), overrides, runner) }
+        exec.execute {
+            execute(app, job, expanded, run, maxMs, retries.coerceIn(0, 3), overrides, runner, run.intervalSec, run.rounds, keepGoing)
+        }
         return JSONObject()
             .put("ok", true)
             .put("runId", run.runId)
@@ -273,24 +295,68 @@ internal object VirtualDisplayJob {
         retries: Int,
         overrides: Map<String, String>,
         runner: StepRunner,
+        intervalSec: Int,
+        rounds: Int,
+        keepGoing: Boolean,
     ) {
         val deadline = run.startedAt + maxMs.coerceIn(30_000L, 60 * 60 * 1000L)
-        var attempt = 0
+        val maxRounds = if (rounds <= 0) Int.MAX_VALUE else rounds
+        val intervalMs = intervalSec.coerceAtLeast(0) * 1000L
         try {
+            var round = 1
             while (true) {
-                val passed = attemptOnce(ctx, job, steps, run, deadline, overrides, runner)
-                if (passed) {
-                    run.status = "done"
-                    break
+                run.round = round
+                var attempt = 0
+                var roundOk = false
+                while (true) {
+                    val passed = attemptOnce(ctx, job, steps, run, deadline, overrides, runner)
+                    if (passed) {
+                        roundOk = true
+                        break
+                    }
+                    attempt++
+                    if (run.stop) break
+                    if (attempt > retries) break
+                    if (System.currentTimeMillis() > deadline) break
+                    logAt(run, run.index, "retry", true, 0, "重试第 $attempt 次（共 ${retries + 1} 次尝试）")
+                    run.index = 0
+                    run.status = "running"
                 }
-                attempt++
                 if (run.stop) {
                     run.status = "stopped"
                     break
                 }
-                if (attempt > retries) break
-                if (System.currentTimeMillis() > deadline) break
-                logAt(run, run.index, "retry", true, 0, "重试第 $attempt 次（共 ${retries + 1} 次尝试）")
+                when (VirtualDisplayScript.nextRound(roundOk, round, maxRounds, keepGoing)) {
+                    VirtualDisplayScript.RoundPlan.DONE -> {
+                        run.status = "done"
+                        break
+                    }
+                    VirtualDisplayScript.RoundPlan.FAIL -> {
+                        run.status = "failed"
+                        break
+                    }
+                    VirtualDisplayScript.RoundPlan.NEXT_AFTER_FAIL -> {
+                        logAt(run, run.index, "round", false, 0, "第 $round 轮失败（keepGoing，继续下一轮）")
+                    }
+                    VirtualDisplayScript.RoundPlan.NEXT -> {}
+                }
+                val nextAt = System.currentTimeMillis() + intervalMs
+                if (nextAt > deadline) {
+                    run.status = if (roundOk) "done" else "failed"
+                    logAt(run, run.index, "timeout", false, 0, "剩余时长不足以开始下一轮，结束")
+                    break
+                }
+                if (intervalMs > 0) {
+                    logAt(run, run.index, "wait", true, 0, "第 $round 轮结束，${intervalMs / 1000}s 后开始第 ${round + 1} 轮")
+                    run.nextRoundAt = nextAt
+                    val slept = sleepInterruptible(run, intervalMs)
+                    run.nextRoundAt = 0L
+                    if (!slept) {
+                        run.status = "stopped"
+                        break
+                    }
+                }
+                round++
                 run.index = 0
                 run.status = "running"
             }
@@ -298,6 +364,7 @@ internal object VirtualDisplayJob {
             run.status = "failed"
             logAt(run, run.index, "exception", false, 0, e.message ?: "执行异常")
         } finally {
+            run.nextRoundAt = 0L
             run.endedAt = System.currentTimeMillis()
             writeRun(ctx, job, run, steps)
             // 报告：脚本在后台跑完时用户往往不在页面上，给一份能直接打开看的 md
@@ -330,18 +397,24 @@ internal object VirtualDisplayJob {
                         startedAt = run.startedAt,
                         endedAt = run.endedAt,
                         reportPath = reportPath,
+                        rounds = run.rounds,
                     ),
                 )
             }
         }
     }
 
-    /**
-     * 跑一遍所有步骤。返回 true 表示全部成功；失败/停止/超时时 [Run.status] 已经设置好。
-     *
-     * 拆出来是为了「整段重试」：重试要重置变量与进度，但保留同一个 runId 与日志
-     * （用户看到的是一次运行里的两次尝试，而不是两条互不相关的记录）。
-     */
+    /** 轮间等待：按 200ms 切片轮询 stop，保证 jobstop 能立刻生效而不是等满整个间隔。 */
+    private fun sleepInterruptible(run: Run, ms: Long): Boolean {
+        val end = System.currentTimeMillis() + ms
+        while (true) {
+            if (run.stop) return false
+            val left = end - System.currentTimeMillis()
+            if (left <= 0) return true
+            runCatching { Thread.sleep(minOf(200L, left)) }
+        }
+    }
+
     private fun attemptOnce(
         ctx: Context,
         job: Job,
@@ -512,6 +585,10 @@ internal object VirtualDisplayJob {
         .put("index", run.index)
         .put("total", run.total)
         .put("failedAt", run.failedAt)
+        .put("round", run.round)
+        .put("rounds", run.rounds)
+        .put("intervalSec", run.intervalSec)
+        .put("nextRoundAt", run.nextRoundAt)
         .put("elapsedMs", (if (run.endedAt > 0) run.endedAt else System.currentTimeMillis()) - run.startedAt)
         .put("seq", synchronized(run.lock) { run.seq })
 

@@ -163,6 +163,26 @@ internal object VirtualDisplayScript {
         }
     }
 
+    /** 周期脚本「这一轮跑完之后做什么」。 */
+    enum class RoundPlan { DONE, FAIL, NEXT, NEXT_AFTER_FAIL }
+
+    /**
+     * 周期运行的一轮结束后的走向：
+     *  - 成功且已是最后一轮 → DONE；
+     *  - 失败且（已是最后一轮 或 不允许失败续跑）→ FAIL；
+     *  - 成功且还有下一轮 → NEXT；
+     *  - 失败但 keepGoing 且还有下一轮 → NEXT_AFTER_FAIL。
+     */
+    fun nextRound(roundOk: Boolean, round: Int, maxRounds: Int, keepGoing: Boolean): RoundPlan {
+        val last = round >= maxRounds
+        return when {
+            roundOk && last -> RoundPlan.DONE
+            roundOk -> RoundPlan.NEXT
+            last || !keepGoing -> RoundPlan.FAIL
+            else -> RoundPlan.NEXT_AFTER_FAIL
+        }
+    }
+
     /**
      * `expect` 的判定：
      *  - `ok` / `fail` 看上一步本身成败；

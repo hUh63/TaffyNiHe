@@ -202,6 +202,15 @@ dump 不可用回 `dump_failed` —— 这两种情况在自动化里必须分�
 界面上对应「后台自动化」卡片：**录制我的操作**（手动点几下 → 存成脚本 → 一键重放）、
 模板按钮、脚本列表、运行进度与实时日志。录制状态放在进程内对象里，切页不丢。
 
+## 周期运行（v1.8.38）
+
+`jobrun` 支持 `intervalSec`（间隔秒）、`rounds`（总轮数，0 = 不限直到 `jobstop`/`maxSec`）、
+`keepGoing`（某轮失败后继续，默认 false 失败即停）：每轮从第一步重新跑，轮间等待按 200ms 切片
+轮询 stop，`jobstop` 立刻生效。`jobstatus` 带 `round/rounds/intervalSec/nextRoundAt`。
+
+虚拟屏页「我的脚本」每条脚本多了一个 ⟳ 按钮：弹窗填间隔与轮数即可开始定时巡检
+（上限 60 分钟，运行行显示「等待下一轮 · 第 2 轮」，随时可停）。
+
 ## 后台脚本进入任务历史（v1.8.37）
 
 后台脚本跑完（或失败/停止）会写进任务列表（`WorkspaceState.recordVirtualDisplayRun`，id=`vd-<jobId>`）：

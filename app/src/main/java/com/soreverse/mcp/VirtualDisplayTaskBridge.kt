@@ -55,6 +55,10 @@ internal object VirtualDisplayTaskBridge {
         if (ev.status == "failed" && ev.failedAt >= 0) {
             sb.append(" · 停在第 ").append(ev.failedAt + 1).append(" 步")
         }
+        if (ev.rounds != 1) {
+            if (ev.rounds <= 0) sb.append(" · 周期运行")
+            else sb.append(" · 周期 ").append(ev.rounds).append(" 轮")
+        }
         return sb.toString()
     }
 }

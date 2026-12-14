@@ -1,3 +1,31 @@
+## 塔菲逆核 v1.8.38 —— 周期巡检：脚本自己按时跑
+
+### `jobrun` 周期运行（intervalSec / rounds / keepGoing）
+
+不用再每次手点「运行」——一条脚本可以按间隔自己反复跑：
+
+```json
+{"action":"jobrun","jobId":"xxx","pkg":"com.demo","intervalSec":30,"rounds":0,"keepGoing":true,"maxSec":1800}
+```
+
+- `intervalSec`：轮间间隔秒；`rounds`：总轮数（`0` = 不限，直到 `jobstop` / `maxSec`）；
+- `keepGoing`：某一轮失败后是否继续下一轮（默认 `false` = 失败即停）；
+- 每轮都从第一步重新跑（变量重置、内置变量刷新），`joblog` 会记「第 N 轮结束，Xs 后开始第 N+1 轮」；
+- 轮间等待按 200ms 切片轮询 stop → `jobstop` 立刻生效，不等满整个间隔；
+- `jobstatus` 新增 `round / rounds / intervalSec / nextRoundAt`。
+
+### 虚拟屏页：脚本行多了「⟳ 周期运行」
+
+点 ⟳ 弹窗填间隔（秒）、轮数（0=不限）、「某一轮失败后继续」开关 → 开始巡检。
+运行行会显示「等待下一轮 · 第 2 轮」，进度、日志、停止按钮照旧；巡检上限 60 分钟。
+
+### 一并修掉 / 加固
+
+- 周期运行的一轮「跑完之后做什么」抽成纯函数 `VirtualDisplayScript.nextRound`（DONE / FAIL /
+  NEXT / NEXT_AFTER_FAIL），有单测覆盖成功、失败、keepGoing、无限轮次四种边界；
+- 结束报告与 `onRunFinished` 回调在周期模式下只在**整段运行结束**时发一次（不是每轮一条任务记录），
+  任务历史仍是一条「虚拟屏 · 脚本名」卡片，摘要带最终轮次的状态。
+
 ## 塔菲逆核 v1.8.37 —— 后台脚本进任务历史 + `expect found`
 
 ### 深度融合：虚拟屏脚本运行 = 任务记录

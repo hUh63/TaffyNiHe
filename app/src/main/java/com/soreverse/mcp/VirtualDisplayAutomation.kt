@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -115,6 +116,11 @@ internal fun AutomationCard(
     var showReport by remember { mutableStateOf(false) }
     var reportMd by remember { mutableStateOf("") }
     var reportFile by remember { mutableStateOf("") }
+    // 周期运行（定时巡检）：给某条脚本设间隔 + 轮数
+    var loopFor by remember { mutableStateOf<ScriptRow?>(null) }
+    var loopSec by remember { mutableStateOf("30") }
+    var loopRounds by remember { mutableStateOf("0") }
+    var loopKeep by remember { mutableStateOf(true) }
 
     fun call(action: String, extra: JSONObject = JSONObject()): JSONObject {
         val h = ToolCatalog.byName["taffy_vdisplay"]
@@ -302,10 +308,19 @@ internal fun AutomationCard(
                 val idx = cur.optInt("index", 0)
                 val total = cur.optInt("total", 0)
                 val st = cur.optString("status")
+                val rnd = cur.optInt("round", 1)
+                val rnds = cur.optInt("rounds", 1)
+                val waitingNext = cur.optLong("nextRoundAt", 0L) > 0L
+                val roundText = when {
+                    rnds == 0 || rnd > 1 || waitingNext -> "  ·  " + (if (zh) "第 $rnd 轮" else "round $rnd")
+                    rnds > 1 -> "  ·  " + (if (zh) "第 $rnd/$rnds 轮" else "$rnd/$rnds")
+                    else -> ""
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            (if (running) (if (zh) "运行中" else "Running") else statusLabel(st, zh)) + "  $idx/$total",
+                            (if (running) (if (waitingNext) (if (zh) "等待下一轮" else "Waiting") else (if (zh) "运行中" else "Running"))
+                            else statusLabel(st, zh)) + "  $idx/$total" + roundText,
                             style = MaterialTheme.typography.labelMedium,
                             color = if (st == "failed") MaterialTheme.colorScheme.error
                             else MaterialTheme.colorScheme.primary,
@@ -412,6 +427,28 @@ internal fun AutomationCard(
                                 if (usePkg.isBlank()) {
                                     onPickPkg()
                                 } else {
+                                    loopSec = "30"
+                                    loopRounds = "0"
+                                    loopKeep = true
+                                    loopFor = j
+                                }
+                            },
+                            enabled = busy.isEmpty() && runId.isBlank(),
+                            modifier = Modifier.size(34.dp),
+                        ) {
+                            Icon(
+                                Icons.Default.Refresh,
+                                contentDescription = if (zh) "周期运行" else "Run periodically",
+                                Modifier.size(18.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val usePkg = if (j.pkg.isBlank()) pkg else j.pkg
+                                if (usePkg.isBlank()) {
+                                    onPickPkg()
+                                } else {
                                     bg.launch {
                                         launchRun(JSONObject().put("jobId", j.id).put("pkg", usePkg))
                                     }
@@ -495,6 +532,65 @@ internal fun AutomationCard(
                 Text(error, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
             }
         }
+    }
+
+    val lf = loopFor
+    if (lf != null) {
+        val z = zh
+        AlertDialog(
+            onDismissRequest = { loopFor = null },
+            title = { Text(if (z) "周期运行「${lf.name}」" else "Run “${lf.name}” periodically") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = loopSec,
+                        onValueChange = { loopSec = it.filter { c -> c.isDigit() }.take(4) },
+                        singleLine = true,
+                        label = { Text(if (z) "间隔（秒）" else "Interval (s)") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = loopRounds,
+                        onValueChange = { loopRounds = it.filter { c -> c.isDigit() }.take(4) },
+                        singleLine = true,
+                        label = { Text(if (z) "轮数（0 = 不限，直到停止）" else "Rounds (0 = until stopped)") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (z) "某一轮失败后继续" else "Keep going after a failed round", style = MaterialTheme.typography.bodySmall)
+                        Spacer(Modifier.weight(1f))
+                        Switch(checked = loopKeep, onCheckedChange = { loopKeep = it })
+                    }
+                    Text(
+                        if (z) "每轮都从第一步重新跑。需要「打开应用」的脚本建议把 start/launch 放在脚本开头；巡检上限 60 分钟，随时可在运行行点停止。"
+                        else "Each round restarts from step 1. Max 60 minutes; stop anytime from the running row.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val sec = loopSec.toIntOrNull()?.coerceIn(1, 3600) ?: 30
+                        val rds = loopRounds.toIntOrNull()?.coerceIn(0, 9999) ?: 0
+                        val job = lf
+                        loopFor = null
+                        val usePkg = if (job.pkg.isBlank()) pkg else job.pkg
+                        bg.launch {
+                            launchRun(
+                                JSONObject().put("jobId", job.id).put("pkg", usePkg)
+                                    .put("intervalSec", sec).put("rounds", rds)
+                                    .put("keepGoing", loopKeep).put("maxSec", 3600),
+                            )
+                        }
+                    },
+                ) { Text(if (z) "开始" else "Start") }
+            },
+            dismissButton = {
+                TextButton(onClick = { loopFor = null }) { Text(if (z) "取消" else "Cancel") }
+            },
+        )
     }
 
     if (showReport) {

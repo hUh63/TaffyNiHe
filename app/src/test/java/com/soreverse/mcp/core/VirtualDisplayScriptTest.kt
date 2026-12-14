@@ -96,4 +96,15 @@ class VirtualDisplayScriptTest {
         assertFalse(VirtualDisplayScript.expectPass("not_found", true, true))
         assertTrue(VirtualDisplayScript.expectPass("success", true, false))
     }
+
+    @Test
+    fun nextRoundPlans() {
+        val P = VirtualDisplayScript.RoundPlan
+        assertEquals(P.DONE, VirtualDisplayScript.nextRound(true, 3, 3, keepGoing = false))
+        assertEquals(P.NEXT, VirtualDisplayScript.nextRound(true, 1, 3, keepGoing = false))
+        assertEquals(P.NEXT, VirtualDisplayScript.nextRound(true, 1, Int.MAX_VALUE, keepGoing = false))
+        assertEquals(P.FAIL, VirtualDisplayScript.nextRound(false, 1, 3, keepGoing = false))
+        assertEquals(P.FAIL, VirtualDisplayScript.nextRound(false, 3, 3, keepGoing = true))
+        assertEquals(P.NEXT_AFTER_FAIL, VirtualDisplayScript.nextRound(false, 1, 3, keepGoing = true))
+    }
 }

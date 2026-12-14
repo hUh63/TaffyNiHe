@@ -57,7 +57,7 @@ object VirtualDisplayTool {
     private val tool: ToolHandler = object : ToolHandler {
         override val meta = ToolMeta(
             "taffy_vdisplay",
-            "【虚拟屏·后台跑 App】在设备上创建一块隐藏虚拟屏（shell/root 身份，VirtualDisplay），把任意应用启动到这块屏上并注入点击/滑动/按键/文本，再把画面截图回传 —— 全程不占用用户正在用的主屏。action=status 查状态；start/stop 启停；launch 投放应用（可指定 Activity，不指定则用 launcher）；tap/swipe/key/text 注入操作（坐标空间与截图一致，等于主屏分辨率）；taptext 按文字/资源 ID 点击（坐标由无障碍层级现算，不用写死；nth 选第几个，wait 先等它出现再点）；waittext 等某段文字出现（可 tap=true 出现即点）；ui 不带文字时返回当前页面节点清单（文本/描述/资源ID/坐标，uilist 等价）；shot 截图并回传本地文件；park/takeover 搬回主屏；where/apps/tasks 查询；snapshot=状态+任务一次取；screenon/wake 绕过锁屏息屏；until=等画面变化/等稳定/等某 Activity 成为前台（一次调用替掉多次往返）；flow=一次串行多步。**后台自动化**：jobsave 保存脚本（步骤可含 action=tool 调其它工具，如日志/抓包/文件）、jobs/jobget/jobrm 管理、jobrun 后台执行（默认立即返回 runId，不需要停留在任何页面）、jobstatus/joblog/jobstop 查询与停止、templates 内置模板（probe/triage/cold-start）。虚拟屏不需要被看着：脚本在后台跑，页面关掉也继续。需要 root 或已授权的 Shizuku。",
+            "【虚拟屏·后台跑 App】在设备上创建一块隐藏虚拟屏（shell/root 身份，VirtualDisplay），把任意应用启动到这块屏上并注入点击/滑动/按键/文本，再把画面截图回传 —— 全程不占用用户正在用的主屏。action=status 查状态；start/stop 启停；launch 投放应用（可指定 Activity，不指定则用 launcher）；tap/swipe/key/text 注入操作（坐标空间与截图一致，等于主屏分辨率）；taptext 按文字/资源 ID 点击（坐标由无障碍层级现算，不用写死；nth 选第几个，wait 先等它出现再点）；waittext 等某段文字出现（可 tap=true 出现即点）；ui 不带文字时返回当前页面节点清单（文本/描述/资源ID/坐标，uilist 等价）；shot 截图并回传本地文件；park/takeover 搬回主屏；where/apps/tasks 查询；snapshot=状态+任务一次取；screenon/wake 绕过锁屏息屏；until=等画面变化/等稳定/等某 Activity 成为前台（一次调用替掉多次往返）；flow=一次串行多步。**后台自动化**：jobsave 保存脚本（步骤可含 action=tool 调其它工具，如日志/抓包/文件）、jobs/jobget/jobrm 管理、jobrun 后台执行（默认立即返回 runId，不需要停留在任何页面；intervalSec/rounds/keepGoing 可做周期巡检）、jobstatus/joblog/jobstop 查询与停止、templates 内置模板（probe/triage/cold-start）。虚拟屏不需要被看着：脚本在后台跑，页面关掉也继续。需要 root 或已授权的 Shizuku。",
             "Hidden virtual display: create a shell/root-owned VirtualDisplay, launch any app onto it, inject taps/swipes/keys/text and capture screenshots without touching the user's foreground screen. action=status reports state; start/stop manage the display; launch puts an app (optional explicit activity, else its launcher) on it; tap/swipe/key/text inject input (same coordinate space as screenshots = main display size); taptext taps by text/content-desc/resource-id using bounds from the accessibility tree (nth picks the Nth match; wait seconds waits for it first); waittext waits until a text appears (tap=true taps it when found); ui without text returns the visible text nodes with coordinates; shot captures and returns a local file (inline=true also returns base64); park moves the task back to the main display in the background, takeover moves it back and brings it to front; where tells which display a package is on; apps lists launchable apps; diag/info/log are diagnostics. Requires root or granted Shizuku.",
             "runtime",
             ToolClass.EXTRA,
@@ -104,13 +104,16 @@ object VirtualDisplayTool {
                 "value" str "until=activity: 目标 Activity 类名尾段（如 MainActivity）；留空表示只要是该包在前台即可"
                 "jobId" str "jobrun/jobget/jobrm: 脚本 id（jobsave 时给则覆盖同名 id）"
                 "jobName" str "jobsave/jobrun: 脚本名称（jobrun 可用名字代替 id）"
-                "maxSec" int "jobrun: 总时长上限秒（默认 600）"
+                "maxSec" int "jobrun: 总时长上限秒（默认 600，上限 3600）；周期运行时给足（覆盖全部轮次）"
                 "runId" str "jobstatus/joblog: 运行 id（留空取当前）"
                 "sinceSeq" int "joblog: 只取该序号之后的新日志（增量拉取，默认 0=全部）"
                 "waitSec" int "jobrun: 同步等待秒数（默认 0=立即返回 runId，异步后台跑）"
                 "template" str "jobrun: 直接用内置模板跑（probe | triage | cold-start），需同时给 pkg"
                 "autoStop" bool "jobrun: 脚本结束后自动 stop 虚拟屏（释放屏与保持亮屏，默认 false）"
                 "retry" int "jobrun: 整段失败后重试次数（0~3，默认 0）。失败常常是冷启动慢"
+                "intervalSec" int "jobrun: 周期运行间隔秒（0=单次，默认 0）。配合 rounds 做定时巡检：每轮从第一步重新跑"
+                "rounds" int "jobrun: 周期运行总轮数（默认 1；0=不限直到 jobstop 或 maxSec）"
+                "keepGoing" bool "jobrun: 某一轮失败后是否继续下一轮（默认 false=失败即停）"
                 "type".oneOf("assert: file (默认) | size | text | pixel | notBlack | luma | ui", "file", "size", "text", "pixel", "notBlack", "luma", "ui")
                 "contains" str "assert type=text/ui: 要匹配的文本"
                 "color" str "assert type=pixel: 期望颜色 RRGGBB"
@@ -418,6 +421,9 @@ object VirtualDisplayTool {
                 args.optInt("maxSec", 600).coerceIn(30, 3600) * 1000L,
                 args.optInt("retry", 0),
                 overrides,
+                args.optInt("intervalSec", 0),
+                args.optInt("rounds", 1),
+                args.optBoolean("keepGoing", false),
             ) { step -> runStep(ctx, step) }
             if (!r.optBoolean("ok", false)) return r
             val runId = r.optString("runId")

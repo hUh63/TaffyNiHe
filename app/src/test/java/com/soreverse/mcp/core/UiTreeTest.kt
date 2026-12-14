@@ -23,16 +23,18 @@ class UiTreeTest {
             "NODE1" to "设置||com.android.settings:id/title|[10,20][200,80]",
             "NODE2" to "broken",
             "NODE3" to "WLAN|无线网络||[0,100][1080,200]",
+            "NODE4" to "|仅描述||[0,0][10,10]",
             "OTHER" to "x",
         )
         val nodes = UiTree.parse(kv)
-        assertEquals(2, nodes.size)
+        assertEquals(3, nodes.size)
         assertEquals("设置", nodes[0].label)
         assertEquals(105, nodes[0].cx)
         assertEquals(50, nodes[0].cy)
-        assertEquals("无线网络", nodes[1].label)
+        assertEquals("WLAN", nodes[1].label)
         assertEquals(540, nodes[1].cx)
         assertEquals(150, nodes[1].cy)
+        assertEquals("仅描述", nodes[2].label)
     }
 
     @Test fun labelFallsBackToResourceIdTail() {

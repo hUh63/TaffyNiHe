@@ -27,11 +27,38 @@ import java.io.File
  */
 object VirtualDisplayTool {
 
+    /**
+     * 工具回复的统一收口。
+     *
+     * VirtualDisplay 层用 `ok=false + error=<code字符串>` 表示失败，而 MCP 协议要求
+     * `error` 是对象、`ok` 必须如实。原来各 action 直接 `ok(...)` 包一层，会把失败
+     * 盖成 `ok=true` —— 脚本步骤的失败判断、`expect` 与失败现场截图全都因此失效。
+     */
+    private fun reply(r: JSONObject): JSONObject {
+        if (r.optBoolean("ok", true)) return ok(r)
+        val raw = r.opt("error")
+        val code = when (raw) {
+            is JSONObject -> raw.optString("code", "VDISPLAY_FAILED")
+            else -> raw?.toString().orEmpty().ifBlank { "VDISPLAY_FAILED" }
+        }
+        r.put("ok", false)
+        if (raw !is JSONObject) {
+            r.put(
+                "error",
+                JSONObject().put("code", code).put("message", code).put("severity", "error")
+                    .put("recoverable", true).put("retrySameArguments", false)
+                    .put("diagnostics", JSONObject()),
+            )
+        }
+        if (!r.has("nextActions")) r.put("nextActions", JSONArray())
+        return r
+    }
+
     private val tool: ToolHandler = object : ToolHandler {
         override val meta = ToolMeta(
             "taffy_vdisplay",
-            "【虚拟屏·后台跑 App】在设备上创建一块隐藏虚拟屏（shell/root 身份，VirtualDisplay），把任意应用启动到这块屏上并注入点击/滑动/按键/文本，再把画面截图回传 —— 全程不占用用户正在用的主屏。action=status 查状态；start/stop 启停；launch 投放应用（可指定 Activity，不指定则用 launcher）；tap/swipe/key/text 注入操作（坐标空间与截图一致，等于主屏分辨率）；taptext 按文字/资源 ID 点击（坐标由无障碍层级现算，不用写死）；shot 截图并回传本地文件；park/takeover 搬回主屏；where/apps/tasks 查询；snapshot=状态+任务一次取；screenon/wake 绕过锁屏息屏；until=等画面变化/等稳定/等某 Activity 成为前台（一次调用替掉多次往返）；flow=一次串行多步。**后台自动化**：jobsave 保存脚本（步骤可含 action=tool 调其它工具，如日志/抓包/文件）、jobs/jobget/jobrm 管理、jobrun 后台执行（默认立即返回 runId，不需要停留在任何页面）、jobstatus/joblog/jobstop 查询与停止、templates 内置模板（probe/triage/cold-start）。虚拟屏不需要被看着：脚本在后台跑，页面关掉也继续。需要 root 或已授权的 Shizuku。",
-            "Hidden virtual display: create a shell/root-owned VirtualDisplay, launch any app onto it, inject taps/swipes/keys/text and capture screenshots without touching the user's foreground screen. action=status reports state; start/stop manage the display; launch puts an app (optional explicit activity, else its launcher) on it; tap/swipe/key/text inject input (same coordinate space as screenshots = main display size); shot captures and returns a local file (inline=true also returns base64); park moves the task back to the main display in the background, takeover moves it back and brings it to front; where tells which display a package is on; apps lists launchable apps; diag/info/log are diagnostics. Requires root or granted Shizuku.",
+            "【虚拟屏·后台跑 App】在设备上创建一块隐藏虚拟屏（shell/root 身份，VirtualDisplay），把任意应用启动到这块屏上并注入点击/滑动/按键/文本，再把画面截图回传 —— 全程不占用用户正在用的主屏。action=status 查状态；start/stop 启停；launch 投放应用（可指定 Activity，不指定则用 launcher）；tap/swipe/key/text 注入操作（坐标空间与截图一致，等于主屏分辨率）；taptext 按文字/资源 ID 点击（坐标由无障碍层级现算，不用写死；nth 选第几个，wait 先等它出现再点）；waittext 等某段文字出现（可 tap=true 出现即点）；ui 不带文字时返回当前页面节点清单（文本/描述/资源ID/坐标，uilist 等价）；shot 截图并回传本地文件；park/takeover 搬回主屏；where/apps/tasks 查询；snapshot=状态+任务一次取；screenon/wake 绕过锁屏息屏；until=等画面变化/等稳定/等某 Activity 成为前台（一次调用替掉多次往返）；flow=一次串行多步。**后台自动化**：jobsave 保存脚本（步骤可含 action=tool 调其它工具，如日志/抓包/文件）、jobs/jobget/jobrm 管理、jobrun 后台执行（默认立即返回 runId，不需要停留在任何页面）、jobstatus/joblog/jobstop 查询与停止、templates 内置模板（probe/triage/cold-start）。虚拟屏不需要被看着：脚本在后台跑，页面关掉也继续。需要 root 或已授权的 Shizuku。",
+            "Hidden virtual display: create a shell/root-owned VirtualDisplay, launch any app onto it, inject taps/swipes/keys/text and capture screenshots without touching the user's foreground screen. action=status reports state; start/stop manage the display; launch puts an app (optional explicit activity, else its launcher) on it; tap/swipe/key/text inject input (same coordinate space as screenshots = main display size); taptext taps by text/content-desc/resource-id using bounds from the accessibility tree (nth picks the Nth match; wait seconds waits for it first); waittext waits until a text appears (tap=true taps it when found); ui without text returns the visible text nodes with coordinates; shot captures and returns a local file (inline=true also returns base64); park moves the task back to the main display in the background, takeover moves it back and brings it to front; where tells which display a package is on; apps lists launchable apps; diag/info/log are diagnostics. Requires root or granted Shizuku.",
             "runtime",
             ToolClass.EXTRA,
             heavy = false,
@@ -44,7 +71,7 @@ object VirtualDisplayTool {
                     "tasks", "parktask", "longpress", "doubletap", "wait", "record",
                     "snapshot", "screenon", "wake", "ime", "flow", "until",
                     "jobsave", "jobs", "jobget", "jobrun", "jobstatus", "joblog", "jobstop", "jobrm", "templates",
-                    "jobreport", "assert", "ui", "taptext",
+                    "jobreport", "assert", "ui", "uilist", "taptext", "waittext",
                 )
                 "pkg" str "包名（launch/where/tap/swipe/key/text/shot 的可选目标；给出时会自动跟随该应用当前所在的显示器）"
                 "activity" str "launch: Activity 类名（不含包名）；留空则解析 launcher"
@@ -57,6 +84,9 @@ object VirtualDisplayTool {
                 "durationMs" int "swipe: 滑动时长（默认 300）"
                 "keyCode" int "key: Android keycode（如 4=BACK、3=HOME）"
                 "text" str "text: 要输入的文本（input text 仅支持 ASCII）"
+                "nth" int "taptext/waittext: 同名控件出现多次时点第几个（默认 1）"
+                "tap" bool "waittext: 找到后直接点击（默认 false）"
+                "wait" int "taptext: 先等该文字出现再点（秒，0=不等直接点）"
                 "lines" int "log: 尾部行数（默认 30）"
                 "inline" bool "shot: 同时返回 base64（服务端仍以文件为主）"
                 "query" str "apps: 按包名/应用名过滤"
@@ -95,28 +125,34 @@ object VirtualDisplayTool {
             val action = args.optString("action", "status").ifBlank { "status" }
             val pkg = args.optString("pkg", "")
             return when (action) {
-                "status" -> ok(VirtualDisplay.status(ctx.context))
+                "status" -> reply(VirtualDisplay.status(ctx.context))
                 "start" -> {
                     if (!VirtualDisplay.available()) return noChannel()
                     val depl = VirtualDisplay.deploy(ctx.context)
                     if (depl["OK"] != "true") {
                         return err("DEPLOY_FAILED", "宿主部署失败：${depl["ERROR"] ?: depl["CHECK"] ?: depl}", "deploy", depl)
                     }
-                    ok(VirtualDisplay.start(ctx.context))
+                    reply(VirtualDisplay.start(ctx.context))
                 }
-                "stop" -> ok(VirtualDisplay.stop(ctx.context))
-                "deploy" -> ok(jsonOf(VirtualDisplay.deploy(ctx.context, force = true)))
-                "diag" -> ok(VirtualDisplay.diag(ctx.context))
-                "info" -> ok(VirtualDisplay.info(ctx.context))
-                "log" -> ok(VirtualDisplay.log(ctx.context, args.optInt("lines", 30)))
+                "stop" -> reply(VirtualDisplay.stop(ctx.context))
+                "deploy" -> {
+                    val d = VirtualDisplay.deploy(ctx.context, force = true)
+                    val o = jsonOf(d)
+                    o.put("ok", d["OK"] == "true")
+                    if (d["OK"] != "true") o.put("error", d["ERROR"] ?: d["CHECK"] ?: "deploy_failed")
+                    reply(o)
+                }
+                "diag" -> reply(VirtualDisplay.diag(ctx.context))
+                "info" -> reply(VirtualDisplay.info(ctx.context))
+                "log" -> reply(VirtualDisplay.log(ctx.context, args.optInt("lines", 30)))
                 "open" -> open(ctx, args)
                 "launch" -> {
                     if (pkg.isBlank()) return err("ARGUMENT_REQUIRED", "launch 需要 pkg", "pkg", pkg)
-                    ok(VirtualDisplay.launch(ctx.context, pkg, args.optString("activity", "")))
+                    reply(VirtualDisplay.launch(ctx.context, pkg, args.optString("activity", "")))
                 }
-                "where" -> ok(VirtualDisplay.where(ctx.context, pkg))
-                "tap" -> ok(VirtualDisplay.tap(ctx.context, args.optInt("x", -1), args.optInt("y", -1), pkg))
-                "swipe" -> ok(
+                "where" -> reply(VirtualDisplay.where(ctx.context, pkg))
+                "tap" -> reply(VirtualDisplay.tap(ctx.context, args.optInt("x", -1), args.optInt("y", -1), pkg))
+                "swipe" -> reply(
                     VirtualDisplay.swipe(
                         ctx.context,
                         args.optInt("x1", -1), args.optInt("y1", -1),
@@ -124,18 +160,18 @@ object VirtualDisplayTool {
                         args.optInt("durationMs", 300), pkg,
                     )
                 )
-                "key" -> ok(VirtualDisplay.key(ctx.context, args.optInt("keyCode", -1), pkg))
+                "key" -> reply(VirtualDisplay.key(ctx.context, args.optInt("keyCode", -1), pkg))
                 "text" -> {
                     val t = args.optString("text", "")
                     if (t.isEmpty()) return err("ARGUMENT_REQUIRED", "text 需要非空 text", "text", t)
-                    ok(VirtualDisplay.text(ctx.context, t, pkg))
+                    reply(VirtualDisplay.text(ctx.context, t, pkg))
                 }
                 "shot" -> shot(ctx, args, pkg)
                 "wait" -> wait(ctx, args, pkg)
                 "tasks" -> ok(tasksJson(ctx))
-                "parktask" -> ok(VirtualDisplay.parkTask(ctx.context, args.optInt("taskId", -1)))
-                "longpress" -> ok(VirtualDisplay.longPress(ctx.context, args.optInt("x", -1), args.optInt("y", -1), pkg))
-                "doubletap" -> ok(VirtualDisplay.doubleTap(ctx.context, args.optInt("x", -1), args.optInt("y", -1), pkg))
+                "parktask" -> reply(VirtualDisplay.parkTask(ctx.context, args.optInt("taskId", -1)))
+                "longpress" -> reply(VirtualDisplay.longPress(ctx.context, args.optInt("x", -1), args.optInt("y", -1), pkg))
+                "doubletap" -> reply(VirtualDisplay.doubleTap(ctx.context, args.optInt("x", -1), args.optInt("y", -1), pkg))
                 "record" -> record(ctx, args)
                 "snapshot" -> {
                     val (st, ts) = VirtualDisplay.snapshot(ctx.context)
@@ -148,8 +184,8 @@ object VirtualDisplayTool {
                     o.put("tasks", arr)
                     ok(o)
                 }
-                "screenon" -> ok(VirtualDisplay.screenOn(ctx.context, args.optBoolean("stayOn", true)))
-                "wake" -> ok(VirtualDisplay.wake(ctx.context))
+                "screenon" -> reply(VirtualDisplay.screenOn(ctx.context, args.optBoolean("stayOn", true)))
+                "wake" -> reply(VirtualDisplay.wake(ctx.context))
                 "ime" -> ok(JSONObject().put("ime", VirtualDisplay.currentIme(ctx.context)))
                 "flow" -> flow(ctx, args)
                 "until" -> until(ctx, args, pkg)
@@ -204,15 +240,37 @@ object VirtualDisplayTool {
                 "assert" -> assertStep(ctx, args)
                 "ui" -> {
                     val n = args.optString("contains", "").ifBlank { args.optString("text", "") }
-                    ok(VirtualDisplay.uiContains(ctx.context, n))
+                    if (n.isBlank()) {
+                        // 没给文字 = 要「这一屏上有什么」：返回节点清单（uilist）
+                        reply(VirtualDisplay.uiList(ctx.context, pkg, args.optInt("limit", 60)))
+                    } else {
+                        reply(VirtualDisplay.uiContains(ctx.context, n))
+                    }
                 }
+                "uilist" -> reply(VirtualDisplay.uiList(ctx.context, pkg, args.optInt("limit", 60)))
                 "taptext" -> {
                     val n = args.optString("text", "")
                     if (n.isBlank()) return err("ARGUMENT_REQUIRED", "taptext 需要 text（要点的文字 / content-desc / resource-id）", "text", n)
-                    ok(VirtualDisplay.tapText(ctx.context, n, pkg))
+                    val w = args.optInt("wait", 0)
+                    val nth = args.optInt("nth", 1)
+                    if (w > 0) {
+                        reply(VirtualDisplay.waitText(ctx.context, n, w, nth, pkg, tap = true))
+                    } else {
+                        reply(VirtualDisplay.tapText(ctx.context, n, pkg, nth))
+                    }
                 }
-                "park" -> ok(VirtualDisplay.park(ctx.context))
-                "takeover" -> ok(VirtualDisplay.takeover(ctx.context))
+                "waittext" -> {
+                    val n = args.optString("text", "").ifBlank { args.optString("contains", "") }
+                    if (n.isBlank()) return err("ARGUMENT_REQUIRED", "waittext 需要 text（要等它出现的文字 / content-desc / 资源 ID）", "text", n)
+                    ok(
+                        VirtualDisplay.waitText(
+                            ctx.context, n, args.optInt("timeoutSec", 8), args.optInt("nth", 1), pkg,
+                            tap = args.optBoolean("tap", false),
+                        ),
+                    )
+                }
+                "park" -> reply(VirtualDisplay.park(ctx.context))
+                "takeover" -> reply(VirtualDisplay.takeover(ctx.context))
                 "apps" -> ok(listApps(ctx, args.optString("query", ""), args.optInt("limit", 60)))
                 else -> err("UNKNOWN_ACTION", "未知 action: $action", "action", action)
             }
@@ -474,7 +532,7 @@ object VirtualDisplayTool {
                 return ok(o)
             }
             val secs = args.optInt("timeoutSec", 60).coerceIn(5, 180)
-            return ok(VirtualDisplay.recordStart(ctx.context, secs, args.optInt("bitRate", 4_000_000)))
+            return reply(VirtualDisplay.recordStart(ctx.context, secs, args.optInt("bitRate", 4_000_000)))
         }
 
         private fun shotJson(shot: VirtualDisplay.Shot, inline: Boolean): JSONObject {
@@ -573,13 +631,19 @@ object VirtualDisplayTool {
             if (!st.optBoolean("running", false)) {
                 val s = VirtualDisplay.start(ctx.context)
                 if (!s.optBoolean("ok", false)) {
-                    return ok(JSONObject().put("stage", "start").put("result", s))
+                    return reply(
+                        JSONObject().put("stage", "start").put("result", s)
+                            .put("ok", false).put("error", s.optString("error").ifBlank { "start_failed" }),
+                    )
                 }
                 started = true
             }
             val l = VirtualDisplay.launch(ctx.context, pkg, args.optString("activity", ""))
             if (!l.optBoolean("ok", false)) {
-                return ok(JSONObject().put("stage", "launch").put("result", l))
+                return reply(
+                    JSONObject().put("stage", "launch").put("result", l)
+                        .put("ok", false).put("error", l.optString("error").ifBlank { "launch_failed" }),
+                )
             }
             runCatching { Thread.sleep(args.optInt("settleMs", 800).coerceIn(0, 8000).toLong()) }
             val shot = VirtualDisplay.shot(ctx.context, pkg, force = true)?.shot

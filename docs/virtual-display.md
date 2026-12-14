@@ -30,11 +30,12 @@ Activity，普通应用 uid 没有这个权力，也没有 `PUBLIC` 需要的特
 | 宿主 | `assets/vdisplay/vd.jar`（第三方，MIT，未修改） | 建屏、把被改投到主屏的任务拉回、供 `screencap` 使用 |
 | 控制面 | `assets/vdisplay/taffy-vd.sh`（本仓库原创） | 启停、投放、输入注入、截图、停放/接管；输出统一 `KEY=VALUE` |
 | 封装 | `core/VirtualDisplay.kt` | 部署（sha 指纹）、命令调用、键值解析、截图分块回传、本地落盘 |
-| 工具 | `mcp/VirtualDisplayTool.kt` | `taffy_vdisplay` 单网关（31 个 action） |
+| 工具 | `mcp/VirtualDisplayTool.kt` | `taffy_vdisplay` 单网关（36+ 个 action） |
 | 自动化 | `core/VirtualDisplayJob.kt` + `core/VirtualDisplayTemplates.kt` | 脚本持久化、后台串行执行、增量日志、内置模板 |
 | 脚本语言 | `core/VirtualDisplayScript.kt` | 变量替换、`repeat` 展开、`assert` 断言（纯函数，可单测） |
 | 报告 | `core/VirtualDisplayReport.kt` | 每次运行落一份 Markdown（步骤表 + 截图清单） |
 | 画面判据 | `core/ScreenLuma.kt` | 亮度/方差/颜色比较（界面黑屏提示与脚本断言共用） |
+| 界面层级 | `core/UiTree.kt` | 无障碍节点解析（`uilist` / `waittext` / `taptext nth`，纯函数可单测） |
 | 界面 | `VirtualDisplayPage.kt` + `VirtualDisplayAutomation.kt` | 设置 → 逆向分析 → 虚拟屏：状态、启停、选应用、**截图当遥控器**、录制/脚本/后台日志 |
 
 `/data/local/tmp` 不是 App 能直接读的目录，所以截图用 `screencap` 落到
@@ -200,6 +201,13 @@ dump 不可用回 `dump_failed` —— 这两种情况在自动化里必须分�
 
 界面上对应「后台自动化」卡片：**录制我的操作**（手动点几下 → 存成脚本 → 一键重放）、
 模板按钮、脚本列表、运行进度与实时日志。录制状态放在进程内对象里，切页不丢。
+
+## 按文字操作（v1.8.35 / v1.8.36）
+
+- `taptext`：按 text / content-desc / resource-id 点击，坐标由 bounds 现算；`nth` 选第几个，`wait` 先等出现再点。
+- `waittext`：等某段文字出现（轮询 dump，超时回 `FOUND=0`；`tap=true` 找到即点）。
+- `ui`：带文字 = 断言含该文字；不带文字 = 返回这一屏的节点清单（`text/desc/id/bounds/x/y/label`）。
+- 虚拟屏页遥控条「按文字」「元素」两个按钮对应上述能力，手动点击同样会录进脚本。
 
 ## 与其它功能的衔接
 

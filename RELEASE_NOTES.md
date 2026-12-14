@@ -1,3 +1,53 @@
+## 塔菲逆核 v1.8.36 —— 等文字、看元素：自动化从「盲点」变成「看懂这一屏」
+
+### `waittext`：等某段文字出现（可找到即点）
+
+自动化里最常用的等待其实是「等按钮出来」。原来只能靠 `until stable` 看画面猜，
+现在直接按无障碍层级判：
+
+```json
+{"action":"waittext","text":"允许","timeoutSec":8,"nth":1,"tap":true}
+```
+
+- 设备侧轮询 dump（间隔 0.6s，上限 30s），找到回 `FOUND=1` + `BOUNDS`，坐标由 bounds 现算；
+- `tap=true` 找到就地点击 —— 「等出现再点」变成**一次调用**；
+- 超时回 `FOUND=0`（不是错误）；全程 dump 不可用才回 `ERROR=dump_failed` —— 两者分清；
+- 脚本步骤的 `taptext` 也支持 `wait`（秒）：`{"action":"taptext","text":"确定","wait":6}`。
+
+### `ui` 不带文字 = 这一屏上有什么（`uilist`）
+
+```json
+{"action":"ui","limit":60}
+```
+
+返回当前页面有文字/描述的节点清单：`text / desc / id / bounds / x / y / label`
+（设备侧把几百 KB 的 XML 整理成 `NODE1=…` 键值行再回传，XML 不出设备）。
+
+- 虚拟屏页遥控条新增「元素」按钮：列出这一屏的可读节点，**点一行直接点那个位置**（并录进脚本）；
+- 人和 AI 都不用再先截图「猜哪个位置是按钮」；
+- 解析逻辑抽到 `core/UiTree.kt`（纯函数，便于单测：bounds 的两种写法、坏行跳过、label 回退）。
+
+### `taptext` 支持 `nth`
+
+同名控件出现多次（列表第 2 个条目等）时用 `nth` 选第几个，默认 1；
+dump 匹配改为 `tr` 按节点拆分后再 `sed -n "${N}p"`，不再只能命中第一处。
+
+### 重要修复：工具层把所有失败都盖成了 `ok=true`
+
+`VirtualDisplay` 层用 `ok=false + error=<code>` 表示失败，但 `taffy_vdisplay` 的各个 action
+都直接 `ok(...)` 包了一层，`ok()` 会无条件写 `ok=true` —— 后果是：
+脚本步骤里的 `taptext` / `tap` / `launch` 失败不会被判失败（脚本静默继续走），
+`expect ok` 判断失效、失败现场截图（`withCrashShot`）也永远不触发。
+现在统一走 `reply()`：失败原样保留 `ok=false`，并把 `error` 字符串收口成协议要求的对象
+（`code/message/severity`）。`deploy` 与 `open` 的分阶段失败同样如实上报。
+
+### 一并修掉 / 加固
+
+- `call()` 遇到 `unknown_action`（应用升级后设备上还是旧脚本）自动重新部署并重试一次，
+  而不是把「未知命令」丢给用户；
+- `taptext` / `waittext` / `ui` 共用 `ui_find` / `ui_bounds_xy` / `ui_nodes` 三个设备侧助手，
+  不再各写一份匹配逻辑（原来 `taptext` 的「第 N 个」永远命中第一处）。
+
 ## 塔菲逆核 v1.8.35 —— 不写死坐标：按文字点击
 
 ### `taptext`：坐标由无障碍层级现算

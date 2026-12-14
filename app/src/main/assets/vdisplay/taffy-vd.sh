@@ -64,6 +64,50 @@ cur_disp() {
   kv display
 }
 
+# ── 无障碍层级助手（uiautomator dump 的 XML 很脆，全部收敛在这里） ──
+# 在 dump 里找第 N 个命中节点（精确优先：text / content-desc / resource-id，再退化包含）
+ui_find() {
+  F=$1; NK=$2; N=${3:-1}
+  L=""
+  for pat in "text=\"$NK\"" "content-desc=\"$NK\"" "resource-id=\"$NK\""; do
+    L=$(tr '>' '\n' < "$F" 2>/dev/null | grep -F -- "$pat" 2>/dev/null | sed -n "${N}p")
+    [ -n "$L" ] && break
+  done
+  if [ -z "$L" ]; then
+    L=$(tr '>' '\n' < "$F" 2>/dev/null | grep -F -- "$NK" 2>/dev/null | sed -n "${N}p")
+  fi
+  printf '%s' "$L"
+}
+
+# bounds="[x1,y1][x2,y2]" → "x1 y1 x2 y2"
+ui_bounds_xy() {
+  printf '%s' "$1" | sed -n 's/.*\[\([0-9-]*\),\([0-9-]*\)\]\[\([0-9-]*\),\([0-9-]*\)\].*/\1 \2 \3 \4/p'
+}
+
+# XML → NODE<i>=text|desc|id|bounds（只保留有文字的节点，最多 $2 个）
+ui_nodes() {
+  F=$1; MAX=${2:-60}
+  command -v awk >/dev/null 2>&1 || return 0
+  tr '>' '\n' < "$F" 2>/dev/null | grep '^<node ' | awk -v max="$MAX" -F'"' '
+    BEGIN { n = 0 }
+    {
+      t = ""; d = ""; rid = ""; b = ""
+      for (i = 2; i < NF; i += 2) {
+        nm = $(i - 1)
+        if (nm ~ / text=$/) t = $i
+        else if (nm ~ / content-desc=$/) d = $i
+        else if (nm ~ / resource-id=$/) rid = $i
+        else if (nm ~ / bounds=$/) b = $i
+      }
+      if (t == "" && d == "" && rid == "") next
+      if (b == "") next
+      gsub(/\|/, "/", t); gsub(/\|/, "/", d); gsub(/\|/, "/", rid)
+      gsub(/[\r\n]/, " ", t); gsub(/[\r\n]/, " ", d); gsub(/[\r\n]/, " ", rid)
+      n++
+      if (n <= max) printf "NODE%d=%s|%s|%s|%s\n", n, t, d, rid, b
+    }'
+}
+
 ensure() {
   if ! running; then "$0" start >/dev/null 2>&1; fi
   kv display
@@ -424,12 +468,16 @@ waitstable)
   echo "OK=true"; echo "STABLE=0"; echo "WAITED=$EL"; echo "DISPLAY=$D"
   ;;
 # 按无障碍文字/ID 点击（摆脱写死坐标）：
-#   taptext <needle> [pkg]
+#   taptext <needle> [pkg] [nth]
 # needle 可以是 text / content-desc / resource-id（先精确匹配，再退化成本地包含）。
+# nth 选第几个命中（同名控件出现多次时点第 n 个，默认 1）。
 # 坐标由 dump 出来的 bounds 现算中心点，所以换分辨率、换语言、换了行位置都不影响。
 # dump 一次 1~3s，比写死坐标慢，但脚本不会因为「按钮下移了 20dp」就整段失效。
 taptext)
   NK=$2
+  NTH=${4:-1}
+  case "$NTH" in ''|*[!0-9]*) NTH=1 ;; esac
+  [ "$NTH" -lt 1 ] && NTH=1
   [ -z "$NK" ] && { echo "OK=false"; echo "ERROR=needle_required"; exit 1; }
   D=$(cur_disp "$3")
   [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
@@ -441,20 +489,13 @@ taptext)
   if [ ! -s "$F" ]; then
     rm -f "$F"; echo "OK=false"; echo "ERROR=dump_empty"; exit 1
   fi
-  L=""
-  for pat in "text=\"$NK\"" "content-desc=\"$NK\"" "resource-id=\"$NK\""; do
-    L=$(grep -F -- "$pat" "$F" 2>/dev/null | head -1)
-    [ -n "$L" ] && break
-  done
+  L=$(ui_find "$F" "$NK" "$NTH")
   if [ -z "$L" ]; then
-    L=$(grep -F -- "$NK" "$F" 2>/dev/null | head -1)
+    rm -f "$F"; echo "OK=false"; echo "ERROR=not_found"; echo "NEEDLE=$NK"; echo "NTH=$NTH"; exit 1
   fi
-  if [ -z "$L" ]; then
-    rm -f "$F"; echo "OK=false"; echo "ERROR=not_found"; echo "NEEDLE=$NK"; exit 1
-  fi
-  B=$(echo "$L" | grep -o 'bounds="\[[0-9-]*,[0-9-]*\]\[[0-9-]*,[0-9-]*\]"' 2>/dev/null | head -1)
+  B=$(printf '%s' "$L" | grep -o 'bounds="\[[0-9-]*,[0-9-]*\]\[[0-9-]*,[0-9-]*\]"' 2>/dev/null | head -1)
   rm -f "$F"
-  XY=$(echo "$B" | sed -n 's/.*\[\([0-9-]*\),\([0-9-]*\)\]\[\([0-9-]*\),\([0-9-]*\)\].*/\1 \2 \3 \4/p')
+  XY=$(ui_bounds_xy "$B")
   if [ -z "$XY" ]; then
     echo "OK=false"; echo "ERROR=bad_bounds"; echo "NEEDLE=$NK"; exit 1
   fi
@@ -463,11 +504,75 @@ taptext)
   CY=$(( ($2 + $4) / 2 ))
   if input -d "$D" tap "$CX" "$CY" 2>/dev/null; then
     echo "OK=true"; echo "X=$CX"; echo "Y=$CY"; echo "DISPLAY=$D"
-    echo "BOUNDS=$1,$2,$3,$4"
+    echo "BOUNDS=$1,$2,$3,$4"; echo "NTH=$NTH"
   else
     echo "OK=false"; echo "ERROR=input_failed"; echo "X=$CX"; echo "Y=$CY"; echo "DISPLAY=$D"
     exit 1
   fi
+  ;;
+# 等某段文字出现（自动化里「等页面加载完 / 等按钮出现」）：
+#   waittext <needle> <timeoutSec> <nth> <pkg>
+# 每次 dump 1~3s，所以是「轮询 dump」；超时回 FOUND=0（不是错误），全程 dump 失败才报 dump_failed。
+waittext)
+  NK=$2
+  T=${3:-8}
+  NTH=${4:-1}
+  case "$T" in ''|*[!0-9]*) T=8 ;; esac
+  [ "$T" -lt 1 ] && T=1
+  [ "$T" -gt 30 ] && T=30
+  case "$NTH" in ''|*[!0-9]*) NTH=1 ;; esac
+  [ -z "$NK" ] && { echo "OK=false"; echo "ERROR=needle_required"; exit 1; }
+  D=$(cur_disp "$5")
+  [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
+  mkdir -p "$SHOT_DIR" 2>/dev/null
+  F=$SHOT_DIR/wait-$$-$(date +%s).xml
+  LIM=$(( T * 10 / 6 + 1 ))
+  TRY=0
+  FOUND=0
+  BAD=0
+  B=""
+  while [ $TRY -lt $LIM ]; do
+    TRY=$((TRY + 1))
+    if uiautomator dump --compressed "$F" >/dev/null 2>&1 && [ -s "$F" ]; then
+      L=$(ui_find "$F" "$NK" "$NTH")
+      if [ -n "$L" ]; then
+        FOUND=1
+        B=$(printf '%s' "$L" | grep -o 'bounds="\[[0-9-]*,[0-9-]*\]\[[0-9-]*,[0-9-]*\]"' 2>/dev/null | head -1)
+        break
+      fi
+    else
+      BAD=$((BAD + 1))
+    fi
+    sleep 0.6
+  done
+  rm -f "$F"
+  if [ "$FOUND" != "1" ] && [ "$TRY" -gt 0 ] && [ "$BAD" -ge "$TRY" ]; then
+    echo "OK=false"; echo "ERROR=dump_failed"
+    echo "HINT=uiautomator 需要系统可用的 Accessibility；部分 ROM 在虚拟屏上无法 dump"
+    exit 1
+  fi
+  echo "OK=true"; echo "FOUND=$FOUND"; echo "WAITED=$(( (TRY - 1) * 600 ))"; echo "NTH=$NTH"
+  [ "$FOUND" = "1" ] && echo "BOUNDS=$B"
+  ;;
+# 当前页面的节点清单（给人和 AI「看这一屏上有什么」）：
+#   uilist [pkg] [max]
+uilist)
+  MAX=${3:-60}
+  case "$MAX" in ''|*[!0-9]*) MAX=60 ;; esac
+  [ "$MAX" -gt 200 ] && MAX=200
+  D=$(cur_disp "$2")
+  mkdir -p "$SHOT_DIR" 2>/dev/null
+  F=$SHOT_DIR/list-$$-$(date +%s).xml
+  if ! uiautomator dump --compressed "$F" >/dev/null 2>&1; then
+    rm -f "$F"; echo "OK=false"; echo "ERROR=dump_failed"
+    echo "HINT=uiautomator 需要系统可用的 Accessibility；部分 ROM 在虚拟屏上无法 dump"
+    exit 1
+  fi
+  if [ ! -s "$F" ]; then rm -f "$F"; echo "OK=false"; echo "ERROR=dump_empty"; exit 1; fi
+  SZ=$(stat -c %s "$F" 2>/dev/null || echo 0)
+  echo "OK=true"; echo "SIZE=$SZ"; echo "DISPLAY=$D"
+  ui_nodes "$F" "$MAX"
+  rm -f "$F"
   ;;
 # 无障碍层级里是否含某段文字（断言「按钮/标题真的在」）：
 #   ui <needle>

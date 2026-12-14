@@ -3,6 +3,7 @@ package com.soreverse.mcp.core
 import android.content.Context
 import android.graphics.BitmapFactory
 import android.util.Base64
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -159,11 +160,16 @@ internal object VirtualDisplay {
     fun call(ctx: Context, args: String, timeoutSec: Long = 25): LinkedHashMap<String, String> {
         if (!available()) return linkedMapOf("ERROR" to "no_privileged_channel")
         var r = exec("sh $SCRIPT $args", timeoutSec)
-        if (r.code == 127 || r.stderr.contains("No such file", true) || r.stdout.contains("No such file", true)) {
+        var m = kvText(r.stdout + "\n" + r.stderr)
+        // 脚本没部署（127 / No such file）或设备上还是旧脚本（unknown_action，应用升级后最常见）
+        // → 重新部署一次再试，而不是把「未知命令」丢给用户。
+        if (r.code == 127 || r.stderr.contains("No such file", true) || r.stdout.contains("No such file", true) ||
+            m["ERROR"] == "unknown_action"
+        ) {
             deploy(ctx, force = true)
             r = exec("sh $SCRIPT $args", timeoutSec)
+            m = kvText(r.stdout + "\n" + r.stderr)
         }
-        val m = kvText(r.stdout + "\n" + r.stderr)
         if (m.isEmpty()) m["RAW"] = (r.stdout + r.stderr).trim().take(2000)
         if (!r.success && !m.containsKey("EXIT")) m["EXIT"] = r.code.toString()
         return m
@@ -490,13 +496,76 @@ internal object VirtualDisplay {
      * 精确匹配 `text=` / `content-desc=` / `resource-id=`，都没命中再退化成本地包含匹配。
      * 代价是 dump 一次 1~3s —— 换来的是一份脚本换分辨率/换语种/布局下移都不用改。
      */
-    fun tapText(ctx: Context, needle: String, pkg: String = ""): JSONObject {
+    fun tapText(ctx: Context, needle: String, pkg: String = "", nth: Int = 1): JSONObject {
         if (needle.isBlank()) return errorJson("needle_required")
-        val m = call(ctx, "taptext " + shq(needle) + pkgSuffix(pkg), 40)
+        val n = nth.coerceIn(1, 50)
+        val m = call(ctx, "taptext " + shq(needle) + " " + shq(pkg) + " " + n, 40)
         val o = kvJson(m)
         m["X"]?.toIntOrNull()?.let { o.put("x", it) }
         m["Y"]?.toIntOrNull()?.let { o.put("y", it) }
         m["BOUNDS"]?.takeIf { it.isNotBlank() }?.let { o.put("bounds", it) }
+        o.put("nth", n)
+        return o
+    }
+
+    /**
+     * 等某段文字出现（`waittext`）。自动化里「等页面加载完 / 等按钮出来」是最常见的一步，
+     * 原来只能 `until stable` 靠画面猜。超时回 found=false（不是错误）；只有全程 dump
+     * 都失败才是 dump_failed —— 两者必须在返回里分清。
+     *
+     * [tap] 为 true 时找到就地点击（坐标同样由 bounds 现算，不写死）。
+     */
+    fun waitText(
+        ctx: Context,
+        needle: String,
+        timeoutSec: Int = 8,
+        nth: Int = 1,
+        pkg: String = "",
+        tap: Boolean = false,
+    ): JSONObject {
+        if (needle.isBlank()) return errorJson("needle_required")
+        val t = timeoutSec.coerceIn(1, 30)
+        val n = nth.coerceIn(1, 50)
+        val m = call(ctx, "waittext " + shq(needle) + " " + t + " " + n + " " + shq(pkg), (t + 35).toLong())
+        if (m["OK"] == "false") return kvJson(m)
+        val found = m["FOUND"] == "1"
+        val o = JSONObject()
+        o.put("found", found)
+        o.put("waitedMs", m["WAITED"]?.toIntOrNull() ?: 0)
+        o.put("timeoutSec", t)
+        o.put("nth", n)
+        val b = m["BOUNDS"].orEmpty()
+        if (found) {
+            if (b.isNotBlank()) o.put("bounds", b)
+            val c = UiTree.centerOf(b)
+            if (c != null) {
+                o.put("x", c.first)
+                o.put("y", c.second)
+                if (tap) {
+                    val tr = tap(ctx, c.first, c.second, pkg)
+                    o.put("tapped", tr.optBoolean("ok", false))
+                }
+            }
+        }
+        return o
+    }
+
+    /**
+     * 当前页面的节点清单（`uilist`）：给人和 AI「看这一屏上有什么可点的」。
+     *
+     * 设备侧只回「有文字的节点」，XML 不出设备。解析放在 [UiTree]（纯函数可单测）。
+     */
+    fun uiList(ctx: Context, pkg: String = "", limit: Int = 60): JSONObject {
+        val n = limit.coerceIn(1, 200)
+        val m = call(ctx, "uilist " + shq(pkg) + " " + n, 30)
+        if (m["OK"] == "false") return kvJson(m)
+        val nodes = UiTree.parse(m, n)
+        val arr = JSONArray()
+        for (node in nodes) arr.put(node.toJson())
+        val o = JSONObject()
+        o.put("count", nodes.size)
+        o.put("nodes", arr)
+        m["SIZE"]?.toIntOrNull()?.let { o.put("xmlBytes", it) }
         return o
     }
 

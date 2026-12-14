@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.rememberTransformableState
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -78,6 +80,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.soreverse.mcp.core.UiTree
 import com.soreverse.mcp.core.VirtualDisplay
 import com.soreverse.mcp.core.VirtualDisplayJob
 import com.soreverse.mcp.core.safeLaunch
@@ -117,6 +120,10 @@ internal fun VirtualDisplayPage(
     var showText by remember { mutableStateOf(false) }
     var showTapText by remember { mutableStateOf(false) }
     var tapTextValue by rememberSaveable { mutableStateOf("") }
+    var showNodes by remember { mutableStateOf(false) }
+    var nodes by remember { mutableStateOf<List<UiTree.Node>>(emptyList()) }
+    var nodesBusy by remember { mutableStateOf(false) }
+    var nodesErr by remember { mutableStateOf("") }
     var textValue by rememberSaveable { mutableStateOf("") }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     var apps by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
@@ -759,6 +766,12 @@ internal fun VirtualDisplayPage(
                                 tapTextValue = ""
                                 showTapText = true
                             }
+                            // 这一屏上有什么：读无障碍层级列出可读节点，点一行直接点那个位置
+                            RemoteKey(if (zh) "元素" else "Nodes", Icons.Default.List, busy.isEmpty() && running) {
+                                nodes = emptyList()
+                                nodesErr = ""
+                                showNodes = true
+                            }
                             // 设备侧等画面变化：一次往返 + 只回传变化后的那一帧
                             RemoteKey(if (zh) "等变化" else "Wait", null, busy.isEmpty() && running) {
                                 perform("wait") {
@@ -985,6 +998,99 @@ internal fun VirtualDisplayPage(
                         },
                         enabled = tapTextValue.isNotBlank(),
                     ) { Text(if (zh) "点击" else "Tap") }
+                }
+            }
+        }
+    }
+
+    if (showNodes) {
+        LaunchedEffect(showNodes) {
+            nodesBusy = true
+            runCatching { withContext(Dispatchers.IO) { VirtualDisplay.uiList(ctx, pkg, 60) } }
+                .onSuccess { r ->
+                    if (r.optBoolean("ok", true)) {
+                        val arr = r.optJSONArray("nodes")
+                        val list = ArrayList<UiTree.Node>()
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val o = arr.optJSONObject(i) ?: continue
+                                list.add(
+                                    UiTree.Node(
+                                        o.optString("text"), o.optString("desc"), o.optString("id"),
+                                        o.optString("bounds"), o.optInt("x"), o.optInt("y"),
+                                    ),
+                                )
+                            }
+                        }
+                        nodes = list
+                    } else {
+                        nodesErr = failText(r)
+                    }
+                }
+                .onFailure { nodesErr = it.message ?: (if (zh) "读取失败" else "Failed") }
+            nodesBusy = false
+        }
+        Dialog(onDismissRequest = { showNodes = false }) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 480.dp)
+                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(20.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(if (zh) "页面元素" else "Screen nodes", style = MaterialTheme.typography.titleMedium)
+                if (nodesBusy) {
+                    Text(
+                        if (zh) "正在读取无障碍层级…（1~3 秒）" else "Reading the accessibility tree (1-3s)…",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (nodesErr.isNotBlank()) {
+                    Text(nodesErr, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                if (!nodesBusy && nodesErr.isBlank() && nodes.isEmpty()) {
+                    Text(
+                        if (zh) "这一屏没有可读的文字节点" else "No text nodes on this screen",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (nodes.isNotEmpty()) {
+                    LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        items(nodes) { n ->
+                            val lbl = n.label
+                            if (lbl.isNotBlank()) {
+                                Row(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            showNodes = false
+                                            rec(JSONObject().put("action", "tap").put("x", n.cx).put("y", n.cy))
+                                            perform("tap") { VirtualDisplay.tap(ctx, n.cx, n.cy, pkg) }
+                                        }
+                                        .padding(vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        lbl.take(60),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f),
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        "${n.cx},${n.cy}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { showNodes = false }) { Text(if (zh) "关闭" else "Close") }
                 }
             }
         }

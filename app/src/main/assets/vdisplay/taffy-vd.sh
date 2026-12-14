@@ -423,6 +423,52 @@ waitstable)
   rm -f "$A" "$B"
   echo "OK=true"; echo "STABLE=0"; echo "WAITED=$EL"; echo "DISPLAY=$D"
   ;;
+# 按无障碍文字/ID 点击（摆脱写死坐标）：
+#   taptext <needle> [pkg]
+# needle 可以是 text / content-desc / resource-id（先精确匹配，再退化成本地包含）。
+# 坐标由 dump 出来的 bounds 现算中心点，所以换分辨率、换语言、换了行位置都不影响。
+# dump 一次 1~3s，比写死坐标慢，但脚本不会因为「按钮下移了 20dp」就整段失效。
+taptext)
+  NK=$2
+  [ -z "$NK" ] && { echo "OK=false"; echo "ERROR=needle_required"; exit 1; }
+  D=$(cur_disp "$3")
+  [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
+  mkdir -p "$SHOT_DIR" 2>/dev/null
+  F=$SHOT_DIR/tap-$$-$(date +%s).xml
+  if ! uiautomator dump --compressed "$F" >/dev/null 2>&1; then
+    rm -f "$F"; echo "OK=false"; echo "ERROR=dump_failed"; exit 1
+  fi
+  if [ ! -s "$F" ]; then
+    rm -f "$F"; echo "OK=false"; echo "ERROR=dump_empty"; exit 1
+  fi
+  L=""
+  for pat in "text=\"$NK\"" "content-desc=\"$NK\"" "resource-id=\"$NK\""; do
+    L=$(grep -F -- "$pat" "$F" 2>/dev/null | head -1)
+    [ -n "$L" ] && break
+  done
+  if [ -z "$L" ]; then
+    L=$(grep -F -- "$NK" "$F" 2>/dev/null | head -1)
+  fi
+  if [ -z "$L" ]; then
+    rm -f "$F"; echo "OK=false"; echo "ERROR=not_found"; echo "NEEDLE=$NK"; exit 1
+  fi
+  B=$(echo "$L" | grep -o 'bounds="\[[0-9-]*,[0-9-]*\]\[[0-9-]*,[0-9-]*\]"' 2>/dev/null | head -1)
+  rm -f "$F"
+  XY=$(echo "$B" | sed -n 's/.*\[\([0-9-]*\),\([0-9-]*\)\]\[\([0-9-]*\),\([0-9-]*\)\].*/\1 \2 \3 \4/p')
+  if [ -z "$XY" ]; then
+    echo "OK=false"; echo "ERROR=bad_bounds"; echo "NEEDLE=$NK"; exit 1
+  fi
+  set -- $XY
+  CX=$(( ($1 + $3) / 2 ))
+  CY=$(( ($2 + $4) / 2 ))
+  if input -d "$D" tap "$CX" "$CY" 2>/dev/null; then
+    echo "OK=true"; echo "X=$CX"; echo "Y=$CY"; echo "DISPLAY=$D"
+    echo "BOUNDS=$1,$2,$3,$4"
+  else
+    echo "OK=false"; echo "ERROR=input_failed"; echo "X=$CX"; echo "Y=$CY"; echo "DISPLAY=$D"
+    exit 1
+  fi
+  ;;
 # 无障碍层级里是否含某段文字（断言「按钮/标题真的在」）：
 #   ui <needle>
 # 只把「有没有命中」回传（FOUND=1/0），XML 本身不出设备 —— dump 一次要 1~3s、

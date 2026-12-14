@@ -81,6 +81,8 @@ internal fun AutomationCard(
     recSteps: List<JSONObject>,
     onClearRecord: () -> Unit,
     onPickPkg: () -> Unit,
+    /** 用编辑器打开报告（md）—— 报告是给人看的，弹窗里只能看片段。 */
+    onOpenEditor: (String) -> Unit = {},
 ) {
     val zh = t.zh
     val recCount = recSteps.size
@@ -112,6 +114,7 @@ internal fun AutomationCard(
     var editErr by remember { mutableStateOf("") }
     var showReport by remember { mutableStateOf(false) }
     var reportMd by remember { mutableStateOf("") }
+    var reportFile by remember { mutableStateOf("") }
 
     fun call(action: String, extra: JSONObject = JSONObject()): JSONObject {
         val h = ToolCatalog.byName["taffy_vdisplay"]
@@ -422,10 +425,11 @@ internal fun AutomationCard(
                         IconButton(
                             onClick = {
                                 bg.launch {
-                                    val r = call("jobreport")
+                                    val r = call("jobreport", JSONObject().put("jobId", j.id))
                                     val md = r.optString("markdown")
                                     withContext(Dispatchers.Main) {
                                         reportMd = md.ifBlank { errOf(r) }
+                                        reportFile = r.optString("file")
                                         showReport = true
                                     }
                                 }
@@ -513,7 +517,15 @@ internal fun AutomationCard(
                 }
             },
             confirmButton = {
-                TextButton(onClick = { showReport = false }) { Text(if (zh) "关闭" else "Close") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (reportFile.isNotBlank()) {
+                        TextButton(onClick = {
+                            showReport = false
+                            onOpenEditor(reportFile)
+                        }) { Text(if (zh) "编辑器打开" else "Open in editor") }
+                    }
+                    TextButton(onClick = { showReport = false }) { Text(if (zh) "关闭" else "Close") }
+                }
             },
         )
     }
@@ -530,7 +542,7 @@ internal fun AutomationCard(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        if (zh) "步骤是 JSON 数组。action：tap/swipe/key/text/launch、until（等变化/稳定/前台）、shot、log、tool（调其它工具）、set（变量）、assert（file/size/text/pixel/notBlack/luma/ui 断言）、expect（断言上一步 ok/fail）、repeat（循环）。变量写 {{name}}，截图可用 {{lastShot}}。"
+                        if (zh) "步骤是 JSON 数组。action：tap/taptext（按文字点）/swipe/key/text/launch、until（等变化/稳定/前台）、shot、log、tool（调其它工具）、set（变量）、assert（file/size/text/pixel/notBlack/luma/ui 断言）、expect（断言上一步 ok/fail）、repeat（循环）。变量写 {{name}}，截图可用 {{lastShot}}。"
                         else "JSON steps: tap/swipe/key/text/launch, until, shot, log, tool, set, assert(file/size/text/pixel/notBlack/luma/ui), expect, repeat. Variables: {{name}}, screenshot: {{lastShot}}.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

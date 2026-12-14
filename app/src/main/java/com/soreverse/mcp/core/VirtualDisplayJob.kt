@@ -274,8 +274,11 @@ internal object VirtualDisplayJob {
             writeRun(ctx, job, run, steps)
             // 报告：脚本在后台跑完时用户往往不在页面上，给一份能直接打开看的 md
             runCatching {
+                val st = statusOf(run)
                 val lines = synchronized(run.lock) { run.log.toList() }
-                VirtualDisplayReport.write(ctx, run.runId, VirtualDisplayReport.markdown(statusOf(run), lines))
+                VirtualDisplayReport.write(ctx, run.runId, VirtualDisplayReport.markdown(st, lines))
+                // 元信息单独一份：按脚本找「最近一次运行」时只读它（几百字节）
+                VirtualDisplayReport.writeMeta(ctx, st)
             }
             touchJob(ctx, job.id, run.status, run.endedAt)
             pruneRuns(ctx)
@@ -424,7 +427,9 @@ internal object VirtualDisplayJob {
             if (fs.size <= MAX_RUNS) return
             fs.sortedByDescending { it.lastModified() }.drop(MAX_RUNS).forEach { f ->
                 f.delete()
-                File(dir, f.name.removeSuffix(".json") + ".md").delete()
+                val base = f.name.removeSuffix(".json")
+                File(dir, base + ".md").delete()
+                File(dir, base + ".meta.json").delete()
             }
         }
     }

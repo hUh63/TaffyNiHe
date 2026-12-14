@@ -84,6 +84,50 @@ internal object VirtualDisplayReport {
         SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
     }.getOrDefault(System.currentTimeMillis().toString())
 
+    /**
+     * 某脚本最近一次运行的 runId。
+     *
+     * 读的是每个 run 旁边的 `.meta.json`（几百字节），而不是完整 run 记录 ——
+     * 完整记录含全部 steps，30 份加起来上兆，为了取一个 id 全解析一遍不值得。
+     */
+    fun latestRunId(ctx: Context, jobId: String): String? {
+        if (jobId.isBlank()) return null
+        val dir = File(ctx.filesDir, "vd-jobs/runs")
+        val fs = dir.listFiles { f -> f.isFile && f.name.startsWith("run-") && f.name.endsWith(".meta.json") }
+            ?: return null
+        var bestAt = 0L
+        var bestId: String? = null
+        for (f in fs) {
+            val o = runCatching { JSONObject(f.readText()) }.getOrNull() ?: continue
+            if (o.optString("jobId") != jobId) continue
+            val at = o.optLong("endedAt", 0L).takeIf { it > 0 } ?: o.optLong("startedAt", 0L)
+            if (at >= bestAt) {
+                bestAt = at
+                bestId = o.optString("runId")
+            }
+        }
+        return bestId
+    }
+
+    /** 运行元信息（供 [latestRunId] 与列表使用）。 */
+    fun writeMeta(ctx: Context, run: JSONObject) {
+        runCatching {
+            val dir = File(ctx.filesDir, "vd-jobs/runs").apply { mkdirs() }
+            File(dir, "run-${run.optString("runId")}.meta.json").writeText(
+                JSONObject()
+                    .put("runId", run.optString("runId"))
+                    .put("jobId", run.optString("jobId"))
+                    .put("name", run.optString("name"))
+                    .put("status", run.optString("status"))
+                    .put("startedAt", run.optLong("startedAt"))
+                    .put("endedAt", run.optLong("endedAt"))
+                    .put("total", run.optInt("total"))
+                    .put("failedAt", run.optInt("failedAt", -1))
+                    .toString(),
+            )
+        }
+    }
+
     fun read(ctx: Context, runId: String): String? {
         if (runId.isBlank() || runId.any { !(it.isLetterOrDigit() || it == '-') }) return null
         val f = File(ctx.filesDir, "vd-jobs/runs/run-$runId.md")

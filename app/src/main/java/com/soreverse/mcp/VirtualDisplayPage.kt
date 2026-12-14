@@ -114,6 +114,8 @@ internal fun VirtualDisplayPage(
     var logs by remember { mutableStateOf("") }
     var showApps by remember { mutableStateOf(false) }
     var showText by remember { mutableStateOf(false) }
+    var showTapText by remember { mutableStateOf(false) }
+    var tapTextValue by rememberSaveable { mutableStateOf("") }
     var textValue by rememberSaveable { mutableStateOf("") }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     var apps by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
@@ -151,6 +153,9 @@ internal fun VirtualDisplayPage(
             "shot_failed" -> if (zh) "截图失败（锁屏/息屏或 DRM 画面无法截取）" else "Screenshot failed"
             "package_required", "invalid_package" -> if (zh) "包名不合法" else "Invalid package"
             "invalid_coordinates" -> if (zh) "坐标不合法" else "Invalid coordinates"
+            "not_found" -> if (zh) "界面上找不到这段文字（页面可能还没加载完）" else "Text not found on screen"
+            "dump_failed" -> if (zh) "无障碍层级 dump 失败（部分 ROM 不支持，可用坐标点击替代）" else "uiautomator dump failed"
+            "bad_bounds" -> if (zh) "节点坐标解析失败（该节点可能没有 bounds）" else "Bad node bounds"
             "NON_ASCII_INPUT_UNSUPPORTED", "non_ascii_input_unsupported" ->
                 if (zh) "input text 只支持 ASCII；装 ADBKeyboard 并设为当前输入法后可自动输入中文"
                 else "input text only supports ASCII; install ADBKeyboard and set it as the current IME"
@@ -431,6 +436,10 @@ internal fun VirtualDisplayPage(
                 recSteps = recSteps,
                 onClearRecord = { recSteps = emptyList() },
                 onPickPkg = { showApps = true },
+                onOpenEditor = { path ->
+                    EditorBridge.pendingPath.value = path
+                    onDest(SettingsDest.Python)
+                },
             )
         }
 
@@ -744,6 +753,11 @@ internal fun VirtualDisplayPage(
                             RemoteKey(if (zh) "输入" else "Text", Icons.Default.Create, busy.isEmpty() && running) {
                                 showText = true
                             }
+                            // 按无障碍文字点击：不依赖坐标，布局变了脚本也不用改
+                            RemoteKey(if (zh) "按文字" else "By text", Icons.Default.Search, busy.isEmpty() && running) {
+                                tapTextValue = ""
+                                showTapText = true
+                            }
                             // 设备侧等画面变化：一次往返 + 只回传变化后的那一帧
                             RemoteKey(if (zh) "等变化" else "Wait", null, busy.isEmpty() && running) {
                                 perform("wait") {
@@ -928,6 +942,48 @@ internal fun VirtualDisplayPage(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = { showApps = false }) { Text(if (zh) "关闭" else "Close") }
+                }
+            }
+        }
+    }
+
+    if (showTapText) {
+        Dialog(onDismissRequest = { showTapText = false }) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(20.dp))
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(if (zh) "按文字点击" else "Tap by text", style = MaterialTheme.typography.titleMedium)
+                OutlinedTextField(
+                    value = tapTextValue,
+                    onValueChange = { tapTextValue = it },
+                    singleLine = true,
+                    label = { Text(if (zh) "文字 / content-desc / 资源 ID" else "Text / content-desc / resource id") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    if (zh) "坐标由无障碍层级现算，布局变化不影响；dump 需要 1~3 秒。找不到会明确报错。"
+                    else "Coordinates come from the accessibility tree; dump takes 1-3s.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { showTapText = false }) { Text(if (zh) "取消" else "Cancel") }
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            val v = tapTextValue.trim()
+                            showTapText = false
+                            if (v.isNotEmpty()) {
+                                rec(JSONObject().put("action", "taptext").put("text", v))
+                                perform("taptext") { VirtualDisplay.tapText(ctx, v, pkg) }
+                            }
+                        },
+                        enabled = tapTextValue.isNotBlank(),
+                    ) { Text(if (zh) "点击" else "Tap") }
                 }
             }
         }

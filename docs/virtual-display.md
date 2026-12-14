@@ -165,6 +165,22 @@ App 接到主屏后，后续操作自动打在主屏上，不需要重新配置�
 （XML 几百 KB，回传再 grep 纯属浪费）。dump 失败会明确报 `UI_DUMP_FAILED`，
 不会伪装成「没找到」——这两件事在自动化里必须分开：一个是环境不支持，一个是断言不成立。
 
+### 不写死坐标：`taptext`
+
+```json
+[{"action":"until","until":"activity","pkg":"com.x","value":"MainActivity"},
+ {"action":"taptext","text":"设置"},
+ {"action":"assert","type":"ui","contains":"通用"}]
+```
+
+`taptext` 在设备侧 dump 无障碍层级，先精确匹配 `text=` / `content-desc=` / `resource-id=`，
+再退化成本地包含，然后**从 bounds 现算中心点**再点。所以换分辨率、换语种、布局下移都不用改脚本。
+
+代价：dump 一次 1~3 秒（比写死坐标慢）。找不到会明确回 `ERROR=not_found`，
+dump 不可用回 `dump_failed` —— 这两种情况在自动化里必须分开处理。
+
+虚拟屏页的遥控条上也有「按文字」按钮（手动点 + 自动录进脚本）。
+
 ### 重跑与参数覆盖
 
 | 参数 | 作用 |
@@ -175,8 +191,9 @@ App 接到主屏后，后续操作自动打在主屏上，不需要重新配置�
 ### 运行报告
 
 每次 run 结束写一份 Markdown：`files/vd-jobs/runs/run-<runId>.md`（步骤表 + 耗时 + 截图清单）。
-`taffy_vdisplay(action=jobreport)` 取回；UI 脚本行的「文档」按钮直接打开最近一次报告 ——
-脚本在后台跑完时你往往不在页面上，这份报告就是它与编辑器/笔记的衔接。
+`taffy_vdisplay(action=jobreport, jobId=...)` 取该脚本最近一次报告（读旁边几百字节的
+`.meta.json` 定位，不解析完整记录）；UI 脚本行的「文档」按钮直接打开，并可以
+**一键送进编辑器**继续批注 —— 脚本在后台跑完时你往往不在页面上，这是它与编辑器/笔记的衔接。
 
 内置模板（`templates`）：`probe`（快检）、`triage`（截图 + 系统日志 + 崩溃日志 + 抓包）、
 `cold-start`（停屏 → 起屏 → 启动 → 等前台 → 截图）。模板里的 `{{pkg}}` 由调用方替换。

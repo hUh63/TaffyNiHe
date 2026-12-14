@@ -484,6 +484,22 @@ internal object VirtualDisplay {
      * 回传给 App 再 grep 一遍纯属浪费。dump 失败会明确回 `ERROR=dump_failed`
      * （和「没找到」是两件完全不同的事，不能混）。
      */
+    /**
+     * 按无障碍文字/ID 点击：坐标由设备侧从 `bounds` 现算，脚本不必写死坐标。
+     *
+     * 精确匹配 `text=` / `content-desc=` / `resource-id=`，都没命中再退化成本地包含匹配。
+     * 代价是 dump 一次 1~3s —— 换来的是一份脚本换分辨率/换语种/布局下移都不用改。
+     */
+    fun tapText(ctx: Context, needle: String, pkg: String = ""): JSONObject {
+        if (needle.isBlank()) return errorJson("needle_required")
+        val m = call(ctx, "taptext " + shq(needle) + pkgSuffix(pkg), 40)
+        val o = kvJson(m)
+        m["X"]?.toIntOrNull()?.let { o.put("x", it) }
+        m["Y"]?.toIntOrNull()?.let { o.put("y", it) }
+        m["BOUNDS"]?.takeIf { it.isNotBlank() }?.let { o.put("bounds", it) }
+        return o
+    }
+
     fun uiContains(ctx: Context, needle: String): JSONObject {
         if (needle.isBlank()) return errorJson("needle_required")
         val m = call(ctx, "ui " + shq(needle), 30)

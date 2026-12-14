@@ -25,17 +25,19 @@ internal object VirtualDisplayTaskBridge {
     fun attach(ws: WorkspaceState) {
         state = ws
         VirtualDisplayJob.onRunFinished = { ev ->
-            val s = state ?: return@onRunFinished
-            val note = describe(ev)
-            main.post {
-                runCatching {
-                    s.recordVirtualDisplayRun(
-                        jobId = ev.jobId,
-                        name = ev.name,
-                        ok = ev.status == "done",
-                        note = note,
-                        reportPath = ev.reportPath,
-                    )
+            val s = state
+            if (s != null) {
+                val note = describe(ev)
+                main.post {
+                    runCatching {
+                        s.recordVirtualDisplayRun(
+                            jobId = ev.jobId,
+                            name = ev.name,
+                            ok = ev.status == "done",
+                            note = note,
+                            reportPath = ev.reportPath,
+                        )
+                    }
                 }
             }
         }

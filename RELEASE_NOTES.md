@@ -1,3 +1,30 @@
+## 塔菲逆核 v1.8.39 —— 日志触发：有事才跑
+
+### `watchadd / watchlist / watchrm / watchtoggle`
+
+周期巡检是「到点跑」，日志触发是「有事才跑」：
+
+```json
+{"action":"watchadd","jobId":"xxx","keyword":"FATAL EXCEPTION","intervalSec":5,"cooldownSec":30}
+```
+
+- 每 `intervalSec`（2~300s）取最近 150 行 logcat 匹配关键字（不区分大小写）；
+- 命中**新**行（与上次命中行不同）+ 不在冷却期（`cooldownSec`）+ 虚拟屏没有脚本在跑 → 自动 `jobrun` 指定脚本；
+- 新增监听先记下「当前最后一条命中行」作基线，不会因尾部历史日志一上来就触发；
+- 触发次数 / 上次触发时间 / 上次命中行落盘 `files/vd-jobs/watches.json`，进程重启不丢；
+- 后台 daemon 线程（`taffy-vd-watch`）1 秒一跳，按每条监听自己的间隔取日志；
+  App 进程存活期间生效，`watchlist` / `watchadd` 自动确保线程已启动。
+
+### 虚拟屏页「日志触发」区
+
+「后台自动化」卡片里新增一段：列出所有监听（关键字 → 脚本、检查间隔、冷却、已触发次数、开关、删除），
+点「添加」弹窗填关键字 / 间隔 / 冷却并横向选一条脚本。
+
+### 可测性
+
+- 命中匹配抽成纯函数 `VirtualDisplayScript.pickHit(lines, keyword)`（取最后一条命中、忽略大小写、
+  空关键字/空列表返回 null），新增单测覆盖。
+
 ## 塔菲逆核 v1.8.38 —— 周期巡检：脚本自己按时跑
 
 ### `jobrun` 周期运行（intervalSec / rounds / keepGoing）

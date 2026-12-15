@@ -202,6 +202,23 @@ dump 不可用回 `dump_failed` —— 这两种情况在自动化里必须分�
 界面上对应「后台自动化」卡片：**录制我的操作**（手动点几下 → 存成脚本 → 一键重放）、
 模板按钮、脚本列表、运行进度与实时日志。录制状态放在进程内对象里，切页不丢。
 
+## 日志触发（事件驱动，v1.8.39）
+
+与周期巡检互补：「有事才跑」。`taffy_vdisplay` 新增 `watchadd / watchlist / watchrm / watchtoggle`：
+
+```json
+{"action":"watchadd","jobId":"xxx","keyword":"FATAL EXCEPTION","intervalSec":5,"cooldownSec":30}
+```
+
+- 每 `intervalSec` 秒用特权通道取最近 150 行 logcat（`logcat -d -t 150 -v brief`）匹配关键字（不区分大小写）；
+- 命中**新**行（≠ 上次命中行）、不在冷却期、虚拟屏没脚本在跑 → 自动 `jobrun` 该脚本；
+- 新增监听时先把当前最后一条命中行记为基线，不会因尾部历史日志立刻触发；
+- 触发状态（次数/时间/上次命中行）存在 `files/vd-jobs/watches.json`；
+- App 进程存活期间由 daemon 线程（`taffy-vd-watch`）驱动，`watchlist`/`watchadd` 会确保线程已启动。
+
+虚拟屏页「后台自动化」新增「日志触发」区：列出监听（关键字 → 脚本、间隔、冷却、已触发次数、开关、删除），
+「添加」弹窗填关键字 / 间隔 / 冷却并选要跑的脚本。
+
 ## 周期运行（v1.8.38）
 
 `jobrun` 支持 `intervalSec`（间隔秒）、`rounds`（总轮数，0 = 不限直到 `jobstop`/`maxSec`）、

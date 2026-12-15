@@ -163,6 +163,20 @@ internal object VirtualDisplayScript {
         }
     }
 
+    /**
+     * 在最近的日志行里找命中关键字的**最后一条**（事件触发用）。
+     * 空关键字或没命中返回 null —— 调用方不会把「没命中」当成命中。
+     */
+    fun pickHit(lines: List<String>, keyword: String): String? {
+        val k = keyword.trim()
+        if (k.isEmpty()) return null
+        for (i in lines.indices.reversed()) {
+            val l = lines[i]
+            if (l.contains(k, ignoreCase = true)) return l
+        }
+        return null
+    }
+
     /** 周期脚本「这一轮跑完之后做什么」。 */
     enum class RoundPlan { DONE, FAIL, NEXT, NEXT_AFTER_FAIL }
 

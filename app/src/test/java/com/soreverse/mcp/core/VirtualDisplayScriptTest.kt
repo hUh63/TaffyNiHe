@@ -112,4 +112,19 @@ class VirtualDisplayScriptTest {
             VirtualDisplayScript.nextRound(false, 1, 3, keepGoing = true),
         )
     }
+
+    @Test
+    fun pickHitTakesLastMatchIgnoringCase() {
+        val lines = listOf(
+            "I/ActivityManager: Start proc com.demo",
+            "E/AndroidRuntime: FATAL EXCEPTION: main",
+            "I/demo: retry button clicked",
+            "E/AndroidRuntime: FATAL EXCEPTION: worker",
+        )
+        assertEquals("E/AndroidRuntime: FATAL EXCEPTION: worker", VirtualDisplayScript.pickHit(lines, "fatal exception"))
+        assertEquals("I/demo: retry button clicked", VirtualDisplayScript.pickHit(lines, "Retry"))
+        assertEquals(null, VirtualDisplayScript.pickHit(lines, "nomatch"))
+        assertEquals(null, VirtualDisplayScript.pickHit(lines, "   "))
+        assertEquals(null, VirtualDisplayScript.pickHit(emptyList(), "fatal"))
+    }
 }

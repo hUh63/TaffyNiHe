@@ -57,7 +57,7 @@ object VirtualDisplayTool {
     private val tool: ToolHandler = object : ToolHandler {
         override val meta = ToolMeta(
             "taffy_vdisplay",
-            "【虚拟屏·后台跑 App】在设备上创建一块隐藏虚拟屏（shell/root 身份，VirtualDisplay），把任意应用启动到这块屏上并注入点击/滑动/按键/文本，再把画面截图回传 —— 全程不占用用户正在用的主屏。action=status 查状态；start/stop 启停；launch 投放应用（可指定 Activity，不指定则用 launcher）；tap/swipe/key/text 注入操作（坐标空间与截图一致，等于主屏分辨率）；taptext 按文字/资源 ID 点击（坐标由无障碍层级现算，不用写死；nth 选第几个，wait 先等它出现再点）；waittext 等某段文字出现（可 tap=true 出现即点）；ui 不带文字时返回当前页面节点清单（文本/描述/资源ID/坐标，uilist 等价）；shot 截图并回传本地文件；park/takeover 搬回主屏；where/apps/tasks 查询；snapshot=状态+任务一次取；screenon/wake 绕过锁屏息屏；until=等画面变化/等稳定/等某 Activity 成为前台（一次调用替掉多次往返）；flow=一次串行多步。**后台自动化**：jobsave 保存脚本（步骤可含 action=tool 调其它工具，如日志/抓包/文件）、jobs/jobget/jobrm 管理、jobrun 后台执行（默认立即返回 runId，不需要停留在任何页面；intervalSec/rounds/keepGoing 可做周期巡检）、jobstatus/joblog/jobstop 查询与停止、templates 内置模板（probe/triage/cold-start）。虚拟屏不需要被看着：脚本在后台跑，页面关掉也继续。需要 root 或已授权的 Shizuku。",
+            "【虚拟屏·后台跑 App】在设备上创建一块隐藏虚拟屏（shell/root 身份，VirtualDisplay），把任意应用启动到这块屏上并注入点击/滑动/按键/文本，再把画面截图回传 —— 全程不占用用户正在用的主屏。action=status 查状态；start/stop 启停；launch 投放应用（可指定 Activity，不指定则用 launcher）；tap/swipe/key/text 注入操作（坐标空间与截图一致，等于主屏分辨率）；taptext 按文字/资源 ID 点击（坐标由无障碍层级现算，不用写死；nth 选第几个，wait 先等它出现再点）；waittext 等某段文字出现（可 tap=true 出现即点）；ui 不带文字时返回当前页面节点清单（文本/描述/资源ID/坐标，uilist 等价）；shot 截图并回传本地文件；park/takeover 搬回主屏；where/apps/tasks 查询；snapshot=状态+任务一次取；screenon/wake 绕过锁屏息屏；until=等画面变化/等稳定/等某 Activity 成为前台（一次调用替掉多次往返）；flow=一次串行多步。**后台自动化**：jobsave 保存脚本（步骤可含 action=tool 调其它工具，如日志/抓包/文件）、jobs/jobget/jobrm 管理、jobrun 后台执行（默认立即返回 runId，不需要停留在任何页面；intervalSec/rounds/keepGoing 可做周期巡检）；**事件触发**：watchadd 监听 logcat 关键字（命中新行且不在冷却期就自动 jobrun 指定脚本）、watchlist/watchrm/watchtoggle 管理（App 进程存活时生效，不抢占正在跑的脚本）、jobstatus/joblog/jobstop 查询与停止、templates 内置模板（probe/triage/cold-start）。虚拟屏不需要被看着：脚本在后台跑，页面关掉也继续。需要 root 或已授权的 Shizuku。",
             "Hidden virtual display: create a shell/root-owned VirtualDisplay, launch any app onto it, inject taps/swipes/keys/text and capture screenshots without touching the user's foreground screen. action=status reports state; start/stop manage the display; launch puts an app (optional explicit activity, else its launcher) on it; tap/swipe/key/text inject input (same coordinate space as screenshots = main display size); taptext taps by text/content-desc/resource-id using bounds from the accessibility tree (nth picks the Nth match; wait seconds waits for it first); waittext waits until a text appears (tap=true taps it when found); ui without text returns the visible text nodes with coordinates; shot captures and returns a local file (inline=true also returns base64); park moves the task back to the main display in the background, takeover moves it back and brings it to front; where tells which display a package is on; apps lists launchable apps; diag/info/log are diagnostics. Requires root or granted Shizuku.",
             "runtime",
             ToolClass.EXTRA,
@@ -71,7 +71,7 @@ object VirtualDisplayTool {
                     "tasks", "parktask", "longpress", "doubletap", "wait", "record",
                     "snapshot", "screenon", "wake", "ime", "flow", "until",
                     "jobsave", "jobs", "jobget", "jobrun", "jobstatus", "joblog", "jobstop", "jobrm", "templates",
-                    "jobreport", "assert", "ui", "uilist", "taptext", "waittext",
+                    "jobreport", "assert", "ui", "uilist", "taptext", "waittext", "watchadd", "watchlist", "watchrm", "watchtoggle",
                 )
                 "pkg" str "包名（launch/where/tap/swipe/key/text/shot 的可选目标；给出时会自动跟随该应用当前所在的显示器）"
                 "activity" str "launch: Activity 类名（不含包名）；留空则解析 launcher"
@@ -111,9 +111,12 @@ object VirtualDisplayTool {
                 "template" str "jobrun: 直接用内置模板跑（probe | triage | cold-start），需同时给 pkg"
                 "autoStop" bool "jobrun: 脚本结束后自动 stop 虚拟屏（释放屏与保持亮屏，默认 false）"
                 "retry" int "jobrun: 整段失败后重试次数（0~3，默认 0）。失败常常是冷启动慢"
-                "intervalSec" int "jobrun: 周期运行间隔秒（0=单次，默认 0）。配合 rounds 做定时巡检：每轮从第一步重新跑"
+                "intervalSec" int "jobrun: 周期运行间隔秒（0=单次，默认 0）。配合 rounds 做定时巡检：每轮从第一步重新跑；watchadd: 取 logcat 检查间隔秒（默认 5）"
                 "rounds" int "jobrun: 周期运行总轮数（默认 1；0=不限直到 jobstop 或 maxSec）"
                 "keepGoing" bool "jobrun: 某一轮失败后是否继续下一轮（默认 false=失败即停）"
+                "keyword" str "watchadd: 监听 logcat 关键字（不区分大小写；命中新行即触发脚本）"
+                "cooldownSec" int "watchadd: 触发后的冷却秒数（默认 30，期间不重复触发）"
+                "watchId" str "watchrm/watchtoggle: 监听 id（来自 watchlist）"
                 "type".oneOf("assert: file (默认) | size | text | pixel | notBlack | luma | ui", "file", "size", "text", "pixel", "notBlack", "luma", "ui")
                 "contains" str "assert type=text/ui: 要匹配的文本"
                 "color" str "assert type=pixel: 期望颜色 RRGGBB"
@@ -271,6 +274,40 @@ object VirtualDisplayTool {
                             tap = args.optBoolean("tap", false),
                         ),
                     )
+                }
+                "watchadd" -> {
+                    val jid = args.optString("jobId", "")
+                    val j = if (jid.isNotBlank()) VirtualDisplayJob.get(ctx.context, jid) else {
+                        val nm = args.optString("jobName", "")
+                        if (nm.isBlank()) null else VirtualDisplayJob.list(ctx.context).firstOrNull { it.name == nm }
+                    }
+                    if (j == null) return err("JOB_NOT_FOUND", "watchadd 需要存在的 jobId（或 jobName）", "jobId", jid)
+                    val kw = args.optString("keyword", "").ifBlank { args.optString("text", "") }
+                    if (kw.isBlank()) return err("ARGUMENT_REQUIRED", "watchadd 需要 keyword", "keyword", kw)
+                    val w = VirtualDisplayWatch.add(
+                        ctx.context, j.id, kw,
+                        args.optInt("intervalSec", 5), args.optInt("cooldownSec", 30),
+                    ) ?: return err("WATCH_ADD_FAILED", "监听创建失败（关键字为空或过长）", "keyword", kw)
+                    ok(w.toJson())
+                }
+                "watchlist" -> {
+                    val arr = JSONArray()
+                    for (w in VirtualDisplayWatch.list(ctx.context)) arr.put(w.toJson())
+                    if (arr.length() > 0) VirtualDisplayWatch.ensureStarted(ctx.context)
+                    ok(JSONObject().put("count", arr.length()).put("watches", arr))
+                }
+                "watchrm" -> {
+                    val wid = args.optString("watchId", "")
+                    if (wid.isBlank()) return err("ARGUMENT_REQUIRED", "watchrm 需要 watchId", "watchId", wid)
+                    ok(JSONObject().put("removed", VirtualDisplayWatch.remove(ctx.context, wid)))
+                }
+                "watchtoggle" -> {
+                    val wid = args.optString("watchId", "")
+                    if (wid.isBlank()) return err("ARGUMENT_REQUIRED", "watchtoggle 需要 watchId", "watchId", wid)
+                    val want: Boolean? = if (args.has("enabled")) args.optBoolean("enabled", true) else null
+                    val w = VirtualDisplayWatch.toggle(ctx.context, wid, want)
+                        ?: return err("WATCH_NOT_FOUND", "找不到监听", "watchId", wid)
+                    ok(w.toJson())
                 }
                 "park" -> reply(VirtualDisplay.park(ctx.context))
                 "takeover" -> reply(VirtualDisplay.takeover(ctx.context))

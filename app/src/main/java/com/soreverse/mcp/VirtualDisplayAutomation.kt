@@ -121,6 +121,13 @@ internal fun AutomationCard(
     var loopSec by remember { mutableStateOf("30") }
     var loopRounds by remember { mutableStateOf("0") }
     var loopKeep by remember { mutableStateOf(true) }
+    // 日志触发（事件驱动）：命中 logcat 关键字自动跑脚本
+    var watches by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var showWatch by remember { mutableStateOf(false) }
+    var watchKeyword by remember { mutableStateOf("") }
+    var watchJobId by remember { mutableStateOf("") }
+    var watchInterval by remember { mutableStateOf("5") }
+    var watchCooldown by remember { mutableStateOf("30") }
 
     fun call(action: String, extra: JSONObject = JSONObject()): JSONObject {
         val h = ToolCatalog.byName["taffy_vdisplay"]
@@ -148,6 +155,16 @@ internal fun AutomationCard(
             )
         }
         jobs = out
+    }
+
+    suspend fun reloadWatches() {
+        val r = withContext(Dispatchers.IO) { call("watchlist") }
+        val arr = r.optJSONArray("watches") ?: JSONArray()
+        val out = ArrayList<JSONObject>(arr.length())
+        for (i in 0 until arr.length()) {
+            arr.optJSONObject(i)?.let { out.add(it) }
+        }
+        watches = out
     }
 
     suspend fun reloadTemplates() {
@@ -189,6 +206,7 @@ internal fun AutomationCard(
         if (!appFg) return@LaunchedEffect
         reloadJobs()
         reloadTemplates()
+        reloadWatches()
     }
 
     // 运行中：700ms 一轮，状态 + 增量日志（只传新增条目）
@@ -521,6 +539,91 @@ internal fun AutomationCard(
                 }
             }
 
+            // ── 日志触发（事件驱动） ──
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (zh) "日志触发" else "Log triggers",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.weight(1f))
+                TextButton(
+                    onClick = {
+                        watchKeyword = ""
+                        watchJobId = jobs.firstOrNull()?.id ?: ""
+                        watchInterval = "5"
+                        watchCooldown = "30"
+                        showWatch = true
+                    },
+                    enabled = jobs.isNotEmpty(),
+                ) {
+                    Text(if (zh) "添加" else "Add", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            if (watches.isEmpty()) {
+                Text(
+                    if (zh) "监听 logcat 关键字：命中新行就自动跑一条脚本（例如崩溃关键字触发抓现场）。"
+                    else "Watch a logcat keyword and auto-run a script when a new line matches.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            for (w in watches) {
+                val wid = w.optString("id")
+                val wOn = w.optBoolean("enabled", true)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            (if (zh) "「" else "\"") + w.optString("keyword") + (if (zh) "」→ " else "\" → ") + w.optString("jobName"),
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val lastAt = w.optLong("lastFiredAt", 0L)
+                        val subW = buildString {
+                            append(if (zh) "每 ${w.optInt("intervalSec", 5)}s 检查" else "every ${w.optInt("intervalSec", 5)}s")
+                            append("  ·  ")
+                            append(if (zh) "冷却 ${w.optInt("cooldownSec", 30)}s" else "cooldown ${w.optInt("cooldownSec", 30)}s")
+                            append("  ·  ")
+                            append(if (zh) "已触发 ${w.optInt("firedCount")} 次" else "${w.optInt("firedCount")}x")
+                            if (lastAt > 0) append("  ·  ").append(agoText(lastAt, zh))
+                        }
+                        Text(
+                            subW,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Switch(
+                        checked = wOn,
+                        onCheckedChange = { on ->
+                            bg.launch {
+                                call("watchtoggle", JSONObject().put("watchId", wid).put("enabled", on))
+                                reloadWatches()
+                            }
+                        },
+                    )
+                    IconButton(
+                        onClick = {
+                            bg.launch {
+                                call("watchrm", JSONObject().put("watchId", wid))
+                                reloadWatches()
+                            }
+                        },
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            Icons.Default.Delete,
+                            null,
+                            Modifier.size(18.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+
             if (busy.isNotEmpty()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
@@ -589,6 +692,104 @@ internal fun AutomationCard(
             },
             dismissButton = {
                 TextButton(onClick = { loopFor = null }) { Text(if (z) "取消" else "Cancel") }
+            },
+        )
+    }
+
+    if (showWatch) {
+        val z = zh
+        AlertDialog(
+            onDismissRequest = { showWatch = false },
+            title = { Text(if (z) "日志触发" else "Log trigger") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = watchKeyword,
+                        onValueChange = { watchKeyword = it.take(120) },
+                        singleLine = true,
+                        label = { Text(if (z) "关键字（如 FATAL EXCEPTION）" else "Keyword") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = watchInterval,
+                            onValueChange = { watchInterval = it.filter { c -> c.isDigit() }.take(3) },
+                            singleLine = true,
+                            label = { Text(if (z) "检查间隔秒" else "Interval s") },
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = watchCooldown,
+                            onValueChange = { watchCooldown = it.filter { c -> c.isDigit() }.take(4) },
+                            singleLine = true,
+                            label = { Text(if (z) "冷却秒" else "Cooldown s") },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Text(
+                        if (z) "命中时运行的脚本" else "Script to run",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (j in jobs) {
+                            val chipMod = Modifier.heightIn(min = 30.dp)
+                            val pad = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            if (j.id == watchJobId) {
+                                FilledTonalButton(
+                                    onClick = { watchJobId = j.id },
+                                    contentPadding = pad,
+                                    modifier = chipMod,
+                                ) {
+                                    Text(j.name, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
+                            } else {
+                                TextButton(
+                                    onClick = { watchJobId = j.id },
+                                    contentPadding = pad,
+                                    modifier = chipMod,
+                                ) {
+                                    Text(j.name, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                    Text(
+                        if (z) "命中关键字的新日志行且不在冷却期时自动跑该脚本（虚拟屏正被占用则等下一跳）。App 进程存活时生效。"
+                        else "Runs the script when a new matching log line appears (skipped while a script is running). Active while the app process lives.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val kw = watchKeyword.trim()
+                        val job = watchJobId
+                        val iv = watchInterval.toIntOrNull()?.coerceIn(2, 300) ?: 5
+                        val cd = watchCooldown.toIntOrNull()?.coerceIn(0, 3600) ?: 30
+                        showWatch = false
+                        if (kw.isNotEmpty() && job.isNotEmpty()) {
+                            bg.launch {
+                                val r = call(
+                                    "watchadd",
+                                    JSONObject().put("jobId", job).put("keyword", kw)
+                                        .put("intervalSec", iv).put("cooldownSec", cd),
+                                )
+                                error = if (r.optBoolean("ok", false)) "" else errOf(r)
+                                reloadWatches()
+                            }
+                        }
+                    },
+                    enabled = watchKeyword.isNotBlank() && watchJobId.isNotBlank(),
+                ) { Text(if (z) "创建" else "Create") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showWatch = false }) { Text(if (z) "取消" else "Cancel") }
             },
         )
     }

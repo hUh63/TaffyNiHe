@@ -240,7 +240,7 @@ internal object VirtualDisplayWatch {
         if (!r.success && r.stdout.isBlank()) {
             null
         } else {
-            r.stdout.lineSequence().filter { it.isNotBlank() }.takeLast(150).toList()
+            r.stdout.lineSequence().filter { it.isNotBlank() }.toList().takeLast(150)
         }
     }.getOrNull()
 

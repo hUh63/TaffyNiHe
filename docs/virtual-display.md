@@ -273,3 +273,25 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 
 `vd.jar` 来自上述上游仓库，MIT 许可，原样打包，版权声明见
 `app/src/main/assets/vdisplay/NOTICE.md`。
+
+## v1.8.40 虚拟屏实现排查与修复
+
+把「工具层 → 执行器 → 日志触发 → 设备脚本 → 宿主 → 页面」逐个文件过了一遍，修的要点：
+
+- **waittext 失败不再被盖成 ok=true**；`until=activity` 失败统一返回 error 对象。
+- **shot inline 缩略图**：PNG > 512KB 时附 ≤540px JPEG（`thumbnailBase64`），模型可以直接看屏。
+- **jobreport / jobstatus 重启后可查**：jobreport 从磁盘最新报告兜底；jobstatus 传历史 runId 读 `run-<id>.meta.json`。
+- **执行器**：报告「开始」时间补 `startedAt/endedAt`；`expect found` 每步重置 lastFound；joblog 截断后 seq 不再跳日志；
+  覆盖保存保留 vars/lastStatus/lastRunAt；job 文件读写加锁 + 原子写（touchJob 与保存不互相覆盖）。
+- **日志触发**：prime 失败不算已初始化（不会一上来就误触发历史命中）；读写整段加锁；
+  空闲 5s 醒一次、watches.json 未变不解析；**Application 启动就拉起线程**（重启后监听依然生效）；
+  老 ROM logcat 无 `-t N` 时回退 `tail -n 150`。
+- **taffy-vd.sh**：stop/screenon off 只在真开过「保持亮屏」时恢复（不覆盖用户原有设置）；
+  wait / waitstable / waittext 按真实时间计时（dump 1~3s 不再让超时漂移）；launch 兼容全限定 activity 名；
+  record 启动后 `kill -0` 校验进程存活；cur_disp / USAGE 补全。
+- **录制**：预估 > 48MB 直接拒绝 `record_too_large`；recordStop 返回 `{ok,file,bytes}` 或明确错误码。
+- **宿主**：首次截图失败不置 shotSeen（不会因 md5 缓存一直 unchanged）；deploy push 改 tmp+mv 原子落盘。
+- **UI**：自动化卡片 scope 随页面销毁取消；跑完/停止后按钮立刻可用（不用先点「收起」）；
+  回到页面自动接上后台运行进度；保存录制脚本失败不清空步骤；元素弹窗每次清空旧错误；
+  perform/轮询用 runCatchingCancellable；文本输入提示更新（非 ASCII 自动走 ADBKeyboard）。
+

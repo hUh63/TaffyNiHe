@@ -64,6 +64,9 @@ class SoReverseApplication : TaiXuApplication() {
         ToolStats.attachContext(this)
         RizinNativeEngine.configureGhidra(this)
         PermissionManager.init(this)
+        // 虚拟屏「日志触发」后台线程：进程存活就监听（空闲时 5s 只查一次 watches.json 的 mtime，开销接近 0）。
+        // 放在 Application 而不是虚拟屏页：用户不打开页面、重启 App 后监听同样生效。
+        runCatching { com.soreverse.mcp.mcp.VirtualDisplayWatch.ensureStarted(this) }
         val integrity = IntegrityGuard.verify(this)
         val verifyDoneAt = android.os.SystemClock.elapsedRealtime()
         // v1.3.55: 深度校验（ZIP 结构 + classes.dex CRC32 + v2/v3 真实验签 + 全量内容摘要）

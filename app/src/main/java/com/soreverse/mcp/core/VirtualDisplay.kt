@@ -119,7 +119,7 @@ internal object VirtualDisplay {
     private fun push(bytes: ByteArray, dest: String, mode: String): RootShell.Result {
         val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
         // base64 字符集不含引号/反斜杠/$，外层再经 PrivilegeManager 的 quoteArg 包裹是安全的
-        return exec("printf %s '$b64' | base64 -d > $dest && chmod $mode $dest", 30)
+        return exec("printf %s '$b64' | base64 -d > $dest.tmp && chmod $mode $dest.tmp && mv -f $dest.tmp $dest", 30)
     }
 
     private fun readAsset(ctx: Context, name: String): ByteArray? = runCatching {
@@ -358,13 +358,14 @@ internal object VirtualDisplay {
         // 设备侧 md5 缓存在 /data/local/tmp 跨进程保留：App 重启后第一张如果恰好与「上一轮
         // 最后一次截图」相同，会被判成 UNCHANGED 而拿不到画面。所以推模式首帧强制取图。
         val effForce = force || !shotSeen
-        shotSeen = true
         // force 是 $3，必须显式给 $2 占位（空包名也要传 ''），否则 1 会被当成包名
         val args = "shot " + shq(pkg) + (if (effForce) " 1" else "")
         val m = call(ctx, args, timeoutSec)
         if (m["OK"] == "false") return null
         if (m["UNCHANGED"] == "1") return Frame(false, null)
         val shot = downloadShot(ctx, m) ?: return null
+        // 拿到过一帧之后才认为「设备侧已有可对比的上一帧」；之前失败不算，否则界面可能一直空白
+        shotSeen = true
         return Frame(true, shot)
     }
 
@@ -584,16 +585,36 @@ internal object VirtualDisplay {
 
     // ── 录屏 ──
 
-    fun recordStart(ctx: Context, seconds: Int = 60, bitRate: Int = 4_000_000): JSONObject =
-        kvJson(call(ctx, "record start ${seconds.coerceIn(5, 180)} ${bitRate.coerceIn(500_000, 20_000_000)}", 25))
+    fun recordStart(ctx: Context, seconds: Int = 60, bitRate: Int = 4_000_000): JSONObject {
+        val sec = seconds.coerceIn(5, 180)
+        val br = bitRate.coerceIn(500_000, 20_000_000)
+        // 回传走特权 exec 分块 base64，单文件上限 48MB：预估超限就明确拒绝，而不是录完拿不回来
+        val estimate = sec.toLong() * br / 8L
+        if (estimate > MAX_REMOTE_BYTES) {
+            val o = errorJson("record_too_large")
+            o.put("estimateBytes", estimate)
+            o.put("limitBytes", MAX_REMOTE_BYTES)
+            o.put("hint", "预估 ${estimate / 1048576}MB 超过回传上限 ${MAX_REMOTE_BYTES / 1048576}MB，请降低码率或缩短时长")
+            return o
+        }
+        return kvJson(call(ctx, "record start $sec $br", 25))
+    }
 
-    /** 停止录屏并取回 mp4（设备侧文件删除）。 */
-    fun recordStop(ctx: Context): File? {
+    /** 停止录屏并取回 mp4（设备侧文件删除）。返回 {ok, file, bytes} 或 {ok=false, error}。 */
+    fun recordStop(ctx: Context): JSONObject {
         val m = call(ctx, "record stop", 90)
-        if (m["OK"] == "false") return null
-        val path = m["FILE"] ?: return null
+        if (m["OK"] == "false") return kvJson(m)
+        val path = m["FILE"] ?: return errorJson("no_recording")
         val size = m["SIZE"]?.toLongOrNull() ?: 0L
-        return saveRemote(ctx, path, size, "mp4")?.first
+        if (size <= 0L) return errorJson("record_empty")
+        if (size > MAX_REMOTE_BYTES) {
+            val o = errorJson("record_too_large")
+            o.put("bytes", size)
+            o.put("hint", "录制文件 ${size / 1048576}MB 超过回传上限 ${MAX_REMOTE_BYTES / 1048576}MB")
+            return o
+        }
+        val saved = saveRemote(ctx, path, size, "mp4") ?: return errorJson("record_fetch_failed")
+        return JSONObject().put("ok", true).put("file", saved.first.absolutePath).put("bytes", saved.second.size.toLong())
     }
 
     private fun readRemote(path: String, size: Long): ByteArray? {

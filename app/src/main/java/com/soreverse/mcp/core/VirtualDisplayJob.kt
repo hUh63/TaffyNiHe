@@ -125,6 +125,9 @@ internal object VirtualDisplayJob {
 
     private val startLock = Any()
 
+    /** 脚本文件读改写（save / touchJob / remove）串行化：touchJob 与 UI 保存并发时会丢更新。 */
+    private val fileLock = Any()
+
     @Volatile private var current: Run? = null
 
     /** 最近一次运行（结束后仍保留）：UI 轮询拿到 done/failed 才能正确显示结果。 */
@@ -202,31 +205,43 @@ internal object VirtualDisplayJob {
             System.currentTimeMillis().toString(36) + "-" + (100..999).random()
         }
         if (!validId(jid)) return null
-        val job = Job(jid, name.ifBlank { jid }, pkg, arr.toString(), System.currentTimeMillis(), vars.toString())
-        val f = fileOf(ctx, jid) ?: return null
-        val tmp = File(f.parentFile, f.name + ".tmp")
-        val okWrite = runCatching {
-            tmp.writeText(
-                JSONObject()
-                    .put("id", job.id)
-                    .put("name", job.name)
-                    .put("pkg", job.pkg)
-                    .put("steps", job.steps)
-                    .put("createdAt", job.createdAt)
-                    .put("vars", job.vars)
-                    .toString(),
+        synchronized(fileLock) {
+            val old = get(ctx, jid)
+            // 编辑保存（UI 只传 steps）时不能把已有的 vars / 上次运行状态清掉
+            val varsText = if (vars.length() == 0 && old != null && old.vars.isNotBlank()) old.vars else vars.toString()
+            val job = Job(
+                jid, name.ifBlank { jid }, pkg, arr.toString(), System.currentTimeMillis(), varsText,
+                old?.lastStatus ?: "", old?.lastRunAt ?: 0L,
             )
-            if (!tmp.renameTo(f)) {
-                f.writeText(tmp.readText())
-                tmp.delete()
-            }
-        }.isSuccess
-        return if (okWrite) job else null
+            val f = fileOf(ctx, jid) ?: return null
+            val tmp = File(f.parentFile, f.name + ".tmp")
+            val okWrite = runCatching {
+                tmp.writeText(
+                    JSONObject()
+                        .put("id", job.id)
+                        .put("name", job.name)
+                        .put("pkg", job.pkg)
+                        .put("steps", job.steps)
+                        .put("createdAt", job.createdAt)
+                        .put("vars", job.vars)
+                        .put("lastStatus", job.lastStatus)
+                        .put("lastRunAt", job.lastRunAt)
+                        .toString(),
+                )
+                if (!tmp.renameTo(f)) {
+                    f.writeText(tmp.readText())
+                    tmp.delete()
+                }
+            }.isSuccess
+            return if (okWrite) job else null
+        }
     }
 
     fun remove(ctx: Context, id: String): Boolean {
         val f = fileOf(ctx, id) ?: return false
-        return runCatching { f.delete() }.getOrDefault(false)
+        return synchronized(fileLock) {
+            runCatching { f.delete() }.getOrDefault(false)
+        }
     }
 
     // ── 执行 ──
@@ -490,7 +505,7 @@ internal object VirtualDisplayJob {
             val msg = if (okStep) detail(r) else errText(r)
             logAt(run, i, action, okStep, ms, msg)
             lastOk = okStep
-            if (r.has("found")) lastFound = r.optBoolean("found", false)
+            lastFound = r.optBoolean("found", false)
             vars["lastOk"] = if (okStep) "1" else "0"
             vars["last"] = msg
             r.optJSONObject("shot")?.optString("name")?.takeIf { it.isNotBlank() }?.let { vars["lastShot"] = it }
@@ -536,11 +551,18 @@ internal object VirtualDisplayJob {
     private fun touchJob(ctx: Context, jobId: String, status: String, at: Long) {
         val f = fileOf(ctx, jobId) ?: return
         if (!f.isFile) return
-        runCatching {
-            val o = JSONObject(f.readText())
-            o.put("lastStatus", status)
-            o.put("lastRunAt", at)
-            f.writeText(o.toString())
+        synchronized(fileLock) {
+            runCatching {
+                val o = JSONObject(f.readText())
+                o.put("lastStatus", status)
+                o.put("lastRunAt", at)
+                val tmp = File(f.parentFile, f.name + ".tmp")
+                tmp.writeText(o.toString())
+                if (!tmp.renameTo(f)) {
+                    f.writeText(tmp.readText())
+                    tmp.delete()
+                }
+            }
         }
     }
 
@@ -562,9 +584,25 @@ internal object VirtualDisplayJob {
 
     // ── 查询 ──
 
-    fun status(runId: String = ""): JSONObject {
-        val run = pick(runId) ?: return JSONObject().put("running", false)
-        return statusOf(run)
+    fun status(runId: String = "", ctx: Context? = null): JSONObject {
+        val run = pick(runId)
+        if (run != null) return statusOf(run)
+        if (runId.isNotBlank() && ctx != null) readMeta(ctx, runId)?.let { return it }
+        return JSONObject().put("running", false)
+    }
+
+    /** 进程重启 / 查历史 runId：从 run-<id>.meta.json 还原一份与 statusOf 同形的状态。 */
+    private fun readMeta(ctx: Context, runId: String): JSONObject? {
+        if (runId.isEmpty() || runId.length > 60 || runId.any { !(it.isLetterOrDigit() || it == '-') }) return null
+        val f = File(runsDir(ctx), "run-$runId.meta.json")
+        if (!f.isFile) return null
+        val o = runCatching { JSONObject(f.readText()) }.getOrNull() ?: return null
+        val ended = o.optLong("endedAt", 0L)
+        val started = o.optLong("startedAt", 0L)
+        if (ended > 0 && started > 0) o.put("elapsedMs", ended - started)
+        o.put("running", false)
+        o.put("fromDisk", true)
+        return o
     }
 
     /** 优先「正在跑的」，其次「刚跑完的」；指定了 runId 且都不匹配就返回空。 */
@@ -585,6 +623,8 @@ internal object VirtualDisplayJob {
         .put("index", run.index)
         .put("total", run.total)
         .put("failedAt", run.failedAt)
+        .put("startedAt", run.startedAt)
+        .put("endedAt", run.endedAt)
         .put("round", run.round)
         .put("rounds", run.rounds)
         .put("intervalSec", run.intervalSec)
@@ -612,6 +652,7 @@ internal object VirtualDisplayJob {
         val out = JSONArray()
         val from = if (arr.length() > n) arr.length() - n else 0
         for (i in from until arr.length()) out.put(arr.optJSONObject(i))
+        if (out.length() > 0) last = out.optJSONObject(out.length() - 1)?.optLong("seq") ?: last
         return JSONObject()
             .put("runId", run.runId)
             .put("running", run.running())

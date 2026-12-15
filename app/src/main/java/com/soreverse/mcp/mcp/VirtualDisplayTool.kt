@@ -1,6 +1,9 @@
 package com.soreverse.mcp.mcp
 
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import java.io.ByteArrayOutputStream
 import com.soreverse.mcp.core.VirtualDisplay
 import com.soreverse.mcp.core.VirtualDisplayJob
 import com.soreverse.mcp.core.VirtualDisplayReport
@@ -88,7 +91,7 @@ object VirtualDisplayTool {
                 "tap" bool "waittext: 找到后直接点击（默认 false）"
                 "wait" int "taptext: 先等该文字出现再点（秒，0=不等直接点）"
                 "lines" int "log: 尾部行数（默认 30）"
-                "inline" bool "shot: 同时返回 base64（服务端仍以文件为主）"
+                "inline" bool "shot: 同时返回 base64（≤512KB 整张；更大时给 ≤540px JPEG 缩略图 thumbnailBase64，服务端仍以文件为主）"
                 "query" str "apps: 按包名/应用名过滤"
                 "limit" int "apps: 返回条数（默认 60）"
                 "settleMs" int "open: 投放后等待首帧的毫秒数（默认 800）"
@@ -207,7 +210,7 @@ object VirtualDisplayTool {
                     ok(j.toJson().put("steps", JSONArray(j.steps)).put("pkg", j.pkg))
                 }
                 "jobrun" -> jobRun(ctx, args)
-                "jobstatus" -> ok(VirtualDisplayJob.status(args.optString("runId", "")))
+                "jobstatus" -> ok(VirtualDisplayJob.status(args.optString("runId", ""), ctx.context))
                 "joblog" -> ok(
                     VirtualDisplayJob.logs(
                         args.optString("runId", ""),
@@ -224,12 +227,17 @@ object VirtualDisplayTool {
                 "templates" -> ok(JSONObject().put("templates", VirtualDisplayTemplates.list()))
                 "jobreport" -> {
                     val wantJob = args.optString("jobId", "")
-                    val rid = args.optString("runId", "").ifBlank {
+                    var rid = args.optString("runId", "").ifBlank {
                         if (wantJob.isNotBlank()) {
                             VirtualDisplayReport.latestRunId(ctx.context, wantJob).orEmpty()
                         } else {
                             VirtualDisplayJob.status("").optString("runId")
                         }
+                    }
+                    if (rid.isBlank()) {
+                        // 进程重启 / 多次运行后内存里的 last 已不是想要的：直接按磁盘上最新的报告兜底
+                        val disk = VirtualDisplayReport.latestRunIdAny(ctx.context).orEmpty()
+                        if (disk.isNotBlank()) rid = disk
                     }
                     if (rid.isBlank()) return err("NO_RUN", "还没有运行记录")
                     val md = VirtualDisplayReport.read(ctx.context, rid)
@@ -268,7 +276,7 @@ object VirtualDisplayTool {
                 "waittext" -> {
                     val n = args.optString("text", "").ifBlank { args.optString("contains", "") }
                     if (n.isBlank()) return err("ARGUMENT_REQUIRED", "waittext 需要 text（要等它出现的文字 / content-desc / 资源 ID）", "text", n)
-                    ok(
+                    reply(
                         VirtualDisplay.waitText(
                             ctx.context, n, args.optInt("timeoutSec", 8), args.optInt("nth", 1), pkg,
                             tap = args.optBoolean("tap", false),
@@ -329,7 +337,7 @@ object VirtualDisplayTool {
             val t = args.optInt("timeoutSec", 12)
             val inline = args.optBoolean("inline", false)
             return when (what) {
-                "activity" -> VirtualDisplay.waitAct(ctx.context, pkg, args.optString("value", ""), t)
+                "activity" -> reply(VirtualDisplay.waitAct(ctx.context, pkg, args.optString("value", ""), t))
                 "stable" -> {
                     val f = VirtualDisplay.waitStable(ctx.context, pkg, t, args.optInt("stableMs", 700))
                         ?: return err("WAIT_FAILED", "等待失败：显示器未运行或截图不可用", "pkg", pkg)
@@ -358,9 +366,11 @@ object VirtualDisplayTool {
          * 失败现场：自动补一张截图（截图本身失败就忽略），事后能直接看出卡在哪一屏，
          * 而不是只有一行错误码。截图类步骤失败不需要再截（本来就是截不到）。
          */
+        private val noCrashShotActions = setOf("shot", "status", "snapshot", "tasks", "log", "ui")
+
         private fun withCrashShot(ctx: ToolContext, r: JSONObject, action: String = ""): JSONObject {
             if (r.optBoolean("ok", false)) return r
-            if (action in setOf("shot", "status", "snapshot", "tasks", "log", "ui")) return r
+            if (action in noCrashShotActions) return r
             runCatching {
                 VirtualDisplay.shot(ctx.context, "", force = true)?.shot?.let {
                     r.put("shot", shotJson(it, false))
@@ -468,7 +478,7 @@ object VirtualDisplayTool {
             if (waitSec <= 0) return ok(r.put("hint", "已转入后台执行。用 jobstatus / joblog 轮询，jobstop 停止。"))
             val deadline = System.currentTimeMillis() + waitSec.coerceIn(1, 120) * 1000L
             while (System.currentTimeMillis() < deadline) {
-                val st = VirtualDisplayJob.status(runId)
+                val st = VirtualDisplayJob.status(runId, ctx.context)
                 if (!st.optBoolean("running", false)) {
                     return ok(
                         st.put("waited", true)
@@ -478,7 +488,7 @@ object VirtualDisplayTool {
                 runCatching { Thread.sleep(400) }
             }
             return ok(
-                VirtualDisplayJob.status(runId).put("waited", false)
+                VirtualDisplayJob.status(runId, ctx.context).put("waited", false)
                     .put("hint", "等待超时但脚本仍在后台运行；用 jobstatus/joblog 继续查，或 jobstop 停止。"),
             )
         }
@@ -567,12 +577,9 @@ object VirtualDisplayTool {
         private fun record(ctx: ToolContext, args: JSONObject): JSONObject {
             val mode = args.optString("mode", "start").ifBlank { "start" }
             if (mode == "stop") {
-                val f = VirtualDisplay.recordStop(ctx.context)
-                    ?: return err("RECORD_STOP_FAILED", "没有正在进行的录制，或取回失败")
-                val o = JSONObject()
-                o.put("file", f.absolutePath)
-                o.put("bytes", f.length())
-                return ok(o)
+                val r = VirtualDisplay.recordStop(ctx.context)
+                return if (r.optBoolean("ok", false)) ok(r)
+                else reply(r)
             }
             val secs = args.optInt("timeoutSec", 60).coerceIn(5, 180)
             return reply(VirtualDisplay.recordStart(ctx.context, secs, args.optInt("bitRate", 4_000_000)))
@@ -588,6 +595,27 @@ object VirtualDisplayTool {
                         o.put("base64", android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP))
                     } else {
                         o.put("inlineSkipped", "file > 512KB")
+                    }
+                    // 大图（1080p PNG 常 1~3MB）整张内联会撑爆 MCP 响应：补一张 ≤540px 的 JPEG 缩略图，
+                    // 模型能直接「看见」这一屏，而不是只拿到一个文件路径。
+                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    if (bmp != null) {
+                        val maxW = 540
+                        val tw = if (bmp.width > maxW) maxW else bmp.width
+                        val th = if (bmp.width > maxW) (bmp.height.toLong() * maxW / bmp.width).toInt() else bmp.height
+                        val small = if (tw != bmp.width) Bitmap.createScaledBitmap(bmp, tw, th.coerceAtLeast(1), true) else bmp
+                        val bos = ByteArrayOutputStream()
+                        if (small.compress(Bitmap.CompressFormat.JPEG, 78, bos)) {
+                            val tb = bos.toByteArray()
+                            if (tb.size <= 400 * 1024) {
+                                o.put("thumbnailWidth", tw)
+                                o.put("thumbnailHeight", small.height)
+                                o.put("thumbnailMime", "image/jpeg")
+                                o.put("thumbnailBase64", android.util.Base64.encodeToString(tb, android.util.Base64.NO_WRAP))
+                            }
+                        }
+                        if (small !== bmp) small.recycle()
+                        bmp.recycle()
                     }
                 }
             }
@@ -653,6 +681,7 @@ object VirtualDisplayTool {
             val o = JSONObject()
             o.put("steps", results)
             o.put("count", results.length())
+            if (steps.length() > n) o.put("truncated", steps.length() - n)
             if (failedAt >= 0) o.put("failedAt", failedAt)
             return ok(o)
         }
@@ -704,7 +733,7 @@ object VirtualDisplayTool {
         }
 
         /**
-         * 可启动应用清单（5 分钟进程内缓存）。
+         * 可启动应用清单（30 分钟进程内缓存）。
          *
          * queryIntentActivities 在装了两三百个应用的机器上要几十到上百毫秒，
          * 而 AI 端经常连问几次「有哪些应用」—— 缓存掉这段重复解析。

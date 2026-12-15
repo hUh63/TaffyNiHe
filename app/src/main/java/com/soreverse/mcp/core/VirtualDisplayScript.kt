@@ -89,7 +89,7 @@ internal object VirtualDisplayScript {
      *  - `luma`：亮度均值 ≥ `minLuma`（默认 10）。
      */
     fun evalAssert(step: JSONObject, baseDir: File? = null): Pair<Boolean, String> {
-        val type = step.optString("type", "file").ifBlank { "file" }
+        val type = step.optString("type", "file").ifBlank { "file" }.lowercase()
         val rawPath = step.optString("path")
         if (rawPath.isBlank()) return false to "assert 需要 path"
         // 相对路径按 baseDir 解析：`path={{lastShot}}` 里只有文件名，直接 new File 会落到 App cwd（`/`）

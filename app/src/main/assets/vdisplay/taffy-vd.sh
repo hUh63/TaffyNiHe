@@ -58,7 +58,10 @@ locate() {
 }
 
 cur_disp() {
-  if [ -n "$1" ] && [ "$1" = "$(kv pkg)" ]; then kv display; return 0; fi
+  if [ -n "$1" ] && [ "$1" = "$(kv pkg)" ]; then
+    X=$(kv display)
+    [ -n "$X" ] && { echo "$X"; return 0; }
+  fi
   D=$(locate "$1")
   if [ -n "$D" ]; then echo "$D"; return 0; fi
   kv display
@@ -198,11 +201,16 @@ stop)
   fi
   sleep 0.5
   rm -f "$S" "$B/vdisplay.stop"
-  # 恢复被「保持亮屏」改动过的屏幕设置（原值存在 .orig_timeout）
-  svc power stayon false >/dev/null 2>&1
+  # 只有真的开过「保持亮屏」才恢复；否则会把用户原本的充电常亮等设置一并改掉
+  if [ -f "$B/.orig_timeout" ] || [ "$(kv stayon)" = "1" ]; then
+    svc power stayon false >/dev/null 2>&1
+  fi
   if [ -f "$B/.orig_timeout" ]; then
     OT=$(cat "$B/.orig_timeout" 2>/dev/null)
-    [ -n "$OT" ] && settings put system screen_off_timeout "$OT" >/dev/null 2>&1
+    case "$OT" in
+      ''|null|*[!0-9]*) ;;
+      *) settings put system screen_off_timeout "$OT" >/dev/null 2>&1 ;;
+    esac
     rm -f "$B/.orig_timeout"
   fi
   # 销毁显示会触发焦点重算，可能把已停放的任务重新顶到前台 —— 补一次恢复
@@ -251,7 +259,12 @@ launch)
   D=$(ensure)
   [ -z "$D" ] && { echo "STATE=FAIL"; echo "ERROR=no_display"; exit 1; }
   if [ -n "$3" ]; then
-    C="$PKG/$3"
+    case "$3" in
+      */*) C="$3" ;;
+      .*) C="$PKG/$3" ;;
+      "$PKG".*) C="$PKG/$3" ;;
+      *) C="$PKG/.$3" ;;
+    esac
   else
     C=$(cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$PKG" 2>/dev/null | tail -1)
   fi
@@ -372,11 +385,12 @@ wait)
   B=$SHOT_DIR/w-$D-b.png
   if ! shot_disp "$D" "$A"; then echo "OK=false"; echo "ERROR=shot_failed"; exit 1; fi
   H1=$(md5sum "$A" 2>/dev/null | cut -d' ' -f1)
+  T0=$(date +%s)
   EL=0
-  while [ $EL -lt $((T * 1000)) ]; do
+  while true; do
     sleep 0.4
-    EL=$((EL + 400))
     if ! shot_disp "$D" "$B"; then break; fi
+    EL=$(( ($(date +%s) - T0) * 1000 ))
     H2=$(md5sum "$B" 2>/dev/null | cut -d' ' -f1)
     if [ "$H1" != "$H2" ]; then
       echo "OK=true"; echo "CHANGED=1"; echo "SHOT=$B"
@@ -385,6 +399,7 @@ wait)
       rm -f "$A"
       exit 0
     fi
+    [ "$EL" -ge $((T * 1000)) ] && break
   done
   rm -f "$A" "$B"
   echo "OK=true"; echo "CHANGED=0"; echo "WAITED=$EL"; echo "DISPLAY=$D"
@@ -443,16 +458,19 @@ waitstable)
   B=$SHOT_DIR/s-$D-b.png
   if ! shot_disp "$D" "$A"; then echo "OK=false"; echo "ERROR=shot_failed"; exit 1; fi
   H1=$(md5sum "$A" 2>/dev/null | cut -d' ' -f1)
+  T0=$(date +%s)
+  LAST=$(date +%s)
   EL=0
   STABLE=0
-  while [ $EL -lt $((T * 1000)) ]; do
+  while true; do
     sleep 0.3
-    EL=$((EL + 300))
     if ! shot_disp "$D" "$B"; then break; fi
+    NOW=$(date +%s)
+    EL=$(( (NOW - T0) * 1000 ))
     H2=$(md5sum "$B" 2>/dev/null | cut -d' ' -f1)
     if [ "$H1" = "$H2" ]; then
-      STABLE=$((STABLE + 300))
-      if [ $STABLE -ge "$SM" ]; then
+      STABLE=$(( (NOW - LAST) * 1000 ))
+      if [ "$EL" -ge "$SM" ] && [ "$STABLE" -ge "$SM" ]; then
         echo "OK=true"; echo "STABLE=1"; echo "SHOT=$B"
         echo "SIZE=$(stat -c %s "$B" 2>/dev/null || echo 0)"
         echo "WAITED=$EL"; echo "DISPLAY=$D"
@@ -461,8 +479,10 @@ waitstable)
       fi
     else
       STABLE=0
+      LAST=$NOW
       H1=$H2
     fi
+    [ "$EL" -ge $((T * 1000)) ] && break
   done
   rm -f "$A" "$B"
   echo "OK=true"; echo "STABLE=0"; echo "WAITED=$EL"; echo "DISPLAY=$D"
@@ -526,12 +546,12 @@ waittext)
   [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
   mkdir -p "$SHOT_DIR" 2>/dev/null
   F=$SHOT_DIR/wait-$$-$(date +%s).xml
-  LIM=$(( T * 10 / 6 + 1 ))
+  T0=$(date +%s)
   TRY=0
   FOUND=0
   BAD=0
   B=""
-  while [ $TRY -lt $LIM ]; do
+  while true; do
     TRY=$((TRY + 1))
     if uiautomator dump --compressed "$F" >/dev/null 2>&1 && [ -s "$F" ]; then
       L=$(ui_find "$F" "$NK" "$NTH")
@@ -543,15 +563,19 @@ waittext)
     else
       BAD=$((BAD + 1))
     fi
+    NOW=$(date +%s)
+    [ $((NOW - T0)) -ge "$T" ] && break
     sleep 0.6
   done
   rm -f "$F"
+  WAITED=$(( ($(date +%s) - T0) * 1000 ))
+  [ "$WAITED" -gt $((T * 1000)) ] && WAITED=$((T * 1000))
   if [ "$FOUND" != "1" ] && [ "$TRY" -gt 0 ] && [ "$BAD" -ge "$TRY" ]; then
     echo "OK=false"; echo "ERROR=dump_failed"
     echo "HINT=uiautomator 需要系统可用的 Accessibility；部分 ROM 在虚拟屏上无法 dump"
     exit 1
   fi
-  echo "OK=true"; echo "FOUND=$FOUND"; echo "WAITED=$(( (TRY - 1) * 600 ))"; echo "NTH=$NTH"
+  echo "OK=true"; echo "FOUND=$FOUND"; echo "WAITED=$WAITED"; echo "NTH=$NTH"
   [ "$FOUND" = "1" ] && echo "BOUNDS=$B"
   ;;
 # 当前页面的节点清单（给人和 AI「看这一屏上有什么」）：
@@ -624,10 +648,15 @@ snapshot)
 screenon)
   MODE=$2
   if [ "$MODE" = "off" ]; then
-    svc power stayon false >/dev/null 2>&1
+    if [ -f "$B/.orig_timeout" ] || [ "$(kv stayon)" = "1" ]; then
+      svc power stayon false >/dev/null 2>&1
+    fi
     if [ -f "$B/.orig_timeout" ]; then
       OT=$(cat "$B/.orig_timeout" 2>/dev/null)
-      [ -n "$OT" ] && settings put system screen_off_timeout "$OT" >/dev/null 2>&1
+      case "$OT" in
+        ''|null|*[!0-9]*) ;;
+        *) settings put system screen_off_timeout "$OT" >/dev/null 2>&1 ;;
+      esac
       rm -f "$B/.orig_timeout"
     fi
     delkv stayon
@@ -726,10 +755,12 @@ record)
   P=$SHOT_DIR/rec-$(date +%s).mp4
   rm -f "$P"
   ( screenrecord --display-id "$D" --time-limit "$TL" --bit-rate "$BR" "$P" > "$SHOT_DIR/rec.log" 2>&1 & echo $! > "$SHOT_DIR/rec.pid" )
-  sleep 0.6
-  if [ -f "$SHOT_DIR/rec.pid" ]; then
-    echo "OK=true"; echo "FILE=$P"; echo "PID=$(cat "$SHOT_DIR/rec.pid" 2>/dev/null)"
+  sleep 0.8
+  RPID=$(cat "$SHOT_DIR/rec.pid" 2>/dev/null)
+  if [ -n "$RPID" ] && kill -0 "$RPID" 2>/dev/null; then
+    echo "OK=true"; echo "FILE=$P"; echo "PID=$RPID"
   else
+    rm -f "$SHOT_DIR/rec.pid"
     echo "OK=false"; echo "ERROR=record_start_failed"
     tail -n 3 "$SHOT_DIR/rec.log" 2>/dev/null | sed 's/^/LN=/'
   fi
@@ -782,7 +813,7 @@ takeover)
   ;;
 *)
   echo "ERROR=unknown_action"
-  echo "USAGE=start|stop|status|snapshot|info|diag|log|launch <pkg> [activity]|where [pkg]|tasks|tap x y [pkg]|longpress x y [pkg]|dtap x y [pkg]|swipe x1 y1 x2 y2 [ms] [pkg]|key CODE [pkg]|text S [pkg]|textb64 B64|ime|shot [pkg] [force]|wait [sec] [pkg]|screenon on|off|wake|park|parktask <taskId>|takeover|record start [sec] [bps]|record stop"
+  echo "USAGE=start|stop|status|snapshot|info|diag|log|launch <pkg> [activity]|where [pkg]|tasks|tap x y [pkg]|longpress x y [pkg]|dtap x y [pkg]|swipe x1 y1 x2 y2 [ms] [pkg]|key CODE [pkg]|text S [pkg]|textb64 B64|ime|shot [pkg] [force]|wait [sec] [pkg]|waitact [sec] [pkg] [activity]|waitstable [sec] [stableMs] [pkg]|ui <text>|uilist [pkg] [max]|taptext <text> [pkg] [nth]|waittext <text> [sec] [nth] [pkg]|screenon on|off|wake|park|parktask <taskId>|takeover|record start [sec] [bps]|record stop"
   exit 1
   ;;
 esac

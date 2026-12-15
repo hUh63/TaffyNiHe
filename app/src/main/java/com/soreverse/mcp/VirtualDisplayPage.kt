@@ -83,7 +83,9 @@ import androidx.compose.ui.window.DialogProperties
 import com.soreverse.mcp.core.UiTree
 import com.soreverse.mcp.core.VirtualDisplay
 import com.soreverse.mcp.core.VirtualDisplayJob
+import com.soreverse.mcp.core.runCatchingCancellable
 import com.soreverse.mcp.core.safeLaunch
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -162,8 +164,13 @@ internal fun VirtualDisplayPage(
             "package_required", "invalid_package" -> if (zh) "包名不合法" else "Invalid package"
             "invalid_coordinates" -> if (zh) "坐标不合法" else "Invalid coordinates"
             "not_found" -> if (zh) "界面上找不到这段文字（页面可能还没加载完）" else "Text not found on screen"
-            "dump_failed" -> if (zh) "无障碍层级 dump 失败（部分 ROM 不支持，可用坐标点击替代）" else "uiautomator dump failed"
             "bad_bounds" -> if (zh) "节点坐标解析失败（该节点可能没有 bounds）" else "Bad node bounds"
+            "record_too_large" -> if (zh) "录制体积超过回传上限（请降低码率或缩短时长）" else "Recording too large (lower bitrate or shorter)"
+            "record_start_failed" -> if (zh) "录屏启动失败（该 ROM 可能不支持虚拟屏录屏）" else "screenrecord failed to start"
+            "record_empty" -> if (zh) "录制文件为空（录制未真正开始）" else "Recording is empty"
+            "record_fetch_failed" -> if (zh) "录制文件取回失败" else "Failed to fetch recording"
+            "dump_empty" -> if (zh) "无障碍层级 dump 为空（画面可能还没渲染完）" else "Accessibility dump was empty"
+            "dump_failed" -> if (zh) "无障碍层级 dump 失败（部分 ROM 不支持，可用坐标点击替代）" else "uiautomator dump failed"
             "NON_ASCII_INPUT_UNSUPPORTED", "non_ascii_input_unsupported" ->
                 if (zh) "input text 只支持 ASCII；装 ADBKeyboard 并设为当前输入法后可自动输入中文"
                 else "input text only supports ASCII; install ADBKeyboard and set it as the current IME"
@@ -219,7 +226,7 @@ internal fun VirtualDisplayPage(
         error = ""
         scope.safeLaunch {
             val r = withContext(Dispatchers.IO) {
-                runCatching { block() }.getOrElse {
+                runCatchingCancellable { block() }.getOrElse {
                     JSONObject().put("ok", false).put("error", it.message ?: "failed")
                 }
             }
@@ -261,7 +268,7 @@ internal fun VirtualDisplayPage(
         // 状态本来就是分钟级变化的事件，2.5s 一次纯属浪费一次特权 shell —— 4s/10s 足够。
         while (isActive) {
             delay(if (status?.optBoolean("running", false) == true) 4000 else 10000)
-            runCatching { refreshStatusNow() }
+            runCatchingCancellable { refreshStatusNow() }
         }
     }
 
@@ -462,12 +469,8 @@ internal fun VirtualDisplayPage(
                                     return@perform JSONObject().put("ok", false)
                                         .put("error", dep["ERROR"] ?: "deploy_failed")
                                 }
-                                val r = VirtualDisplay.start(ctx)
-                                if (r.optBoolean("ok", false)) {
-                                    delay(600)
-                                    takeShot(auto = true)
-                                }
-                                r
+                                // 首次截图由 perform("start") 成功后的统一分支负责（这里 busy 还没释放，takeShot 会被挡掉）
+                                VirtualDisplay.start(ctx)
                             }
                         },
                         enabled = busy.isEmpty(),
@@ -799,10 +802,10 @@ internal fun VirtualDisplayPage(
                                         }
                                         r
                                     } else {
-                                        val f = VirtualDisplay.recordStop(ctx)
+                                        val r = VirtualDisplay.recordStop(ctx)
                                         recording = false
-                                        if (f != null) recPath = f.absolutePath
-                                        JSONObject().put("ok", f != null).put("file", f?.absolutePath ?: "")
+                                        if (r.optBoolean("ok", false)) recPath = r.optString("file")
+                                        r
                                     }
                                 }
                             }
@@ -1005,30 +1008,36 @@ internal fun VirtualDisplayPage(
 
     if (showNodes) {
         LaunchedEffect(showNodes) {
+            // 每次打开都从干净状态开始：上次的报错不能一直挂在弹窗里
+            nodesErr = ""
             nodesBusy = true
-            runCatching { withContext(Dispatchers.IO) { VirtualDisplay.uiList(ctx, pkg, 60) } }
-                .onSuccess { r ->
-                    if (r.optBoolean("ok", true)) {
-                        val arr = r.optJSONArray("nodes")
-                        val list = ArrayList<UiTree.Node>()
-                        if (arr != null) {
-                            for (i in 0 until arr.length()) {
-                                val o = arr.optJSONObject(i) ?: continue
-                                list.add(
-                                    UiTree.Node(
-                                        o.optString("text"), o.optString("desc"), o.optString("id"),
-                                        o.optString("bounds"), o.optInt("x"), o.optInt("y"),
-                                    ),
-                                )
-                            }
+            try {
+                val r = withContext(Dispatchers.IO) { VirtualDisplay.uiList(ctx, pkg, 60) }
+                if (r.optBoolean("ok", true)) {
+                    val arr = r.optJSONArray("nodes")
+                    val list = ArrayList<UiTree.Node>()
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val o = arr.optJSONObject(i) ?: continue
+                            list.add(
+                                UiTree.Node(
+                                    o.optString("text"), o.optString("desc"), o.optString("id"),
+                                    o.optString("bounds"), o.optInt("x"), o.optInt("y"),
+                                ),
+                            )
                         }
-                        nodes = list
-                    } else {
-                        nodesErr = failText(r)
                     }
+                    nodes = list
+                } else {
+                    nodesErr = failText(r)
                 }
-                .onFailure { nodesErr = it.message ?: (if (zh) "读取失败" else "Failed") }
-            nodesBusy = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                nodesErr = e.message ?: (if (zh) "读取失败" else "Failed")
+            } finally {
+                nodesBusy = false
+            }
         }
         Dialog(onDismissRequest = { showNodes = false }) {
             Column(
@@ -1110,12 +1119,12 @@ internal fun VirtualDisplayPage(
                     value = textValue,
                     onValueChange = { textValue = it },
                     singleLine = true,
-                    label = { Text(if (zh) "文本（仅 ASCII）" else "Text (ASCII only)") },
+                    label = { Text(if (zh) "文本（ASCII；非 ASCII 自动走 ADBKeyboard）" else "Text (ASCII; non-ASCII via ADBKeyboard)") },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    if (zh) "系统 input 命令不支持中文；中文请用应用内的 intent 直达，或安装 ADBKeyboard。"
-                    else "Android input does not support non-ASCII. Use an intent deep link or ADBKeyboard for CJK.",
+                    if (zh) "系统 input 命令只吃 ASCII；文本含中文时会自动检测当前输入法 —— 若已装并切换到 ADBKeyboard 就走 base64 广播输入，否则明确报错。"
+                    else "Input only takes ASCII; for CJK the app auto-detects ADBKeyboard and uses its base64 broadcast (otherwise errors clearly).",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

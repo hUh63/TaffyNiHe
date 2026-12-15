@@ -109,6 +109,18 @@ internal object VirtualDisplayReport {
         return bestId
     }
 
+    /**
+     * 磁盘上最近一次运行的 runId（按报告 .md 的修改时间）。
+     * 进程重启后内存里的 run 记录已空，jobreport 不传 runId 时用它兜底。
+     */
+    fun latestRunIdAny(ctx: Context): String? {
+        val dir = File(ctx.filesDir, "vd-jobs/runs")
+        val fs = dir.listFiles { f -> f.isFile && f.name.startsWith("run-") && f.name.endsWith(".md") }
+            ?: return null
+        val f = fs.maxByOrNull { it.lastModified() } ?: return null
+        return f.name.removePrefix("run-").removeSuffix(".md").ifBlank { null }
+    }
+
     /** 运行元信息（供 [latestRunId] 与列表使用）。 */
     fun writeMeta(ctx: Context, run: JSONObject) {
         runCatching {

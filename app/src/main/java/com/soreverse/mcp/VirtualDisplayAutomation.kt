@@ -35,6 +35,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +54,7 @@ import com.soreverse.mcp.mcp.ToolCatalog
 import com.soreverse.mcp.mcp.ToolContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -98,6 +100,7 @@ internal fun AutomationCard(
         )
     }
     val bg = remember { CoroutineScope(SupervisorJob() + Dispatchers.IO) }
+    DisposableEffect(Unit) { onDispose { bg.cancel() } }
 
     var jobs by remember { mutableStateOf<List<ScriptRow>>(emptyList()) }
     var templates by remember { mutableStateOf<List<TemplateRow>>(emptyList()) }
@@ -128,6 +131,9 @@ internal fun AutomationCard(
     var watchJobId by remember { mutableStateOf("") }
     var watchInterval by remember { mutableStateOf("5") }
     var watchCooldown by remember { mutableStateOf("30") }
+
+    /** 只有「真的在跑」才算忙：跑完/停止后按钮立刻可用（原来必须点「收起」才能再跑）。 */
+    val canRun = busy.isEmpty() && !(run?.optBoolean("running", false) == true)
 
     fun call(action: String, extra: JSONObject = JSONObject()): JSONObject {
         val h = ToolCatalog.byName["taffy_vdisplay"]
@@ -194,6 +200,7 @@ internal fun AutomationCard(
             if (cur.isNotBlank()) {
                 runId = cur
                 run = JSONObject().put("running", true)
+                error = ""
             }
             return
         }
@@ -207,6 +214,16 @@ internal fun AutomationCard(
         reloadJobs()
         reloadTemplates()
         reloadWatches()
+        // 回到页面时若后台还有脚本在跑（进程内状态），直接接上进度轮询
+        if (runId.isBlank()) {
+            val st = withContext(Dispatchers.IO) { call("jobstatus") }
+            if (st.optBoolean("running", false) && st.optString("runId").isNotBlank()) {
+                seq = 0L
+                lines = emptyList()
+                run = st
+                runId = st.optString("runId")
+            }
+        }
     }
 
     // 运行中：700ms 一轮，状态 + 增量日志（只传新增条目）
@@ -297,7 +314,7 @@ internal fun AutomationCard(
                                     bg.launch { launchRun(JSONObject().put("template", tp.id).put("pkg", pkg)) }
                                 }
                             },
-                            enabled = busy.isEmpty() && runId.isBlank(),
+                            enabled = canRun,
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier.heightIn(min = 30.dp),
                         ) {
@@ -451,7 +468,7 @@ internal fun AutomationCard(
                                     loopFor = j
                                 }
                             },
-                            enabled = busy.isEmpty() && runId.isBlank(),
+                            enabled = canRun,
                             modifier = Modifier.size(34.dp),
                         ) {
                             Icon(
@@ -472,7 +489,7 @@ internal fun AutomationCard(
                                     }
                                 }
                             },
-                            enabled = busy.isEmpty() && runId.isBlank(),
+                            enabled = canRun,
                             modifier = Modifier.size(34.dp),
                         ) {
                             Icon(Icons.Default.PlayArrow, null, Modifier.size(20.dp))
@@ -503,11 +520,13 @@ internal fun AutomationCard(
                                 bg.launch {
                                     val r = call("jobget", JSONObject().put("jobId", j.id))
                                     val arr = r.optJSONArray("steps")
-                                    editErr = ""
-                                    editNew = false
-                                    editRow = j
-                                    editText = arr?.toString(2) ?: "[]"
-                                    if (arr == null) editErr = errOf(r)
+                                    withContext(Dispatchers.Main) {
+                                        editErr = ""
+                                        editNew = false
+                                        editRow = j
+                                        editText = arr?.toString(2) ?: "[]"
+                                        if (arr == null) editErr = errOf(r)
+                                    }
                                 }
                             },
                             modifier = Modifier.size(34.dp),
@@ -922,12 +941,19 @@ internal fun AutomationCard(
                         (if (zh) "录制 " else "Recorded ") + java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
                     }
                     bg.launch {
-                        call(
+                        val r = call(
                             "jobsave",
                             JSONObject().put("jobName", name).put("pkg", pkg).put("steps", arr),
                         )
-                        reloadJobs()
-                        withContext(Dispatchers.Main) { onClearRecord() }
+                        if (r.optBoolean("ok", false)) {
+                            reloadJobs()
+                            withContext(Dispatchers.Main) {
+                                error = ""
+                                onClearRecord()
+                            }
+                        } else {
+                            withContext(Dispatchers.Main) { error = errOf(r) }
+                        }
                     }
                     showSave = false
                 }) { Text(if (zh) "保存" else "Save") }

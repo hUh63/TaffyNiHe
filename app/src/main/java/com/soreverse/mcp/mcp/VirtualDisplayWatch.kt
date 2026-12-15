@@ -69,40 +69,38 @@ internal object VirtualDisplayWatch {
         lastLine = o.optString("lastLine", ""),
     )
 
-    private fun load(ctx: Context): MutableList<Watch> {
+    /** 调用方必须持有 [lock]。 */
+    private fun loadLocked(ctx: Context): MutableList<Watch> {
         val out = ArrayList<Watch>()
-        synchronized(lock) {
-            runCatching {
-                val f = file(ctx)
-                if (!f.isFile) return@runCatching
-                val arr = JSONArray(f.readText())
-                for (i in 0 until arr.length()) {
-                    val o = arr.optJSONObject(i) ?: continue
-                    val w = fromJson(o)
-                    if (w.id.isNotBlank() && w.jobId.isNotBlank()) out.add(w)
-                }
+        runCatching {
+            val f = file(ctx)
+            if (!f.isFile) return@runCatching
+            val arr = JSONArray(f.readText())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val w = fromJson(o)
+                if (w.id.isNotBlank() && w.jobId.isNotBlank()) out.add(w)
             }
         }
         return out
     }
 
-    private fun save(ctx: Context, list: List<Watch>) {
-        synchronized(lock) {
-            runCatching {
-                val arr = JSONArray()
-                for (w in list) arr.put(w.toJson())
-                val f = file(ctx)
-                val tmp = File(f.parentFile, f.name + ".tmp")
-                tmp.writeText(arr.toString())
-                if (!tmp.renameTo(f)) {
-                    f.writeText(tmp.readText())
-                    tmp.delete()
-                }
+    /** 调用方必须持有 [lock]。 */
+    private fun saveLocked(ctx: Context, list: List<Watch>) {
+        runCatching {
+            val arr = JSONArray()
+            for (w in list) arr.put(w.toJson())
+            val f = file(ctx)
+            val tmp = File(f.parentFile, f.name + ".tmp")
+            tmp.writeText(arr.toString())
+            if (!tmp.renameTo(f)) {
+                f.writeText(tmp.readText())
+                tmp.delete()
             }
         }
     }
 
-    fun list(ctx: Context): List<Watch> = load(ctx)
+    fun list(ctx: Context): List<Watch> = synchronized(lock) { loadLocked(ctx) }
 
     /** 新增一条监听；脚本不存在或关键字为空返回 null。 */
     fun add(ctx: Context, jobId: String, keyword: String, intervalSec: Int, cooldownSec: Int): Watch? {
@@ -121,47 +119,51 @@ internal object VirtualDisplayWatch {
             lastFiredAt = 0L,
             lastLine = "",
         )
-        save(ctx, load(ctx) + w)
+        synchronized(lock) { saveLocked(ctx, loadLocked(ctx) + w) }
         ensureStarted(ctx)
         return w
     }
 
-    fun remove(ctx: Context, id: String): Boolean {
-        val cur = load(ctx)
+    fun remove(ctx: Context, id: String): Boolean = synchronized(lock) {
+        val cur = loadLocked(ctx)
         val next = cur.filterNot { it.id == id }
         if (next.size == cur.size) return false
-        save(ctx, next)
-        return true
+        saveLocked(ctx, next)
+        true
     }
 
     fun toggle(ctx: Context, id: String, enabled: Boolean?): Watch? {
         var hit: Watch? = null
-        val next = load(ctx).map {
-            if (it.id == id) {
-                val w = it.copy(enabled = enabled ?: !it.enabled)
-                hit = w
-                w
-            } else it
+        synchronized(lock) {
+            val next = loadLocked(ctx).map {
+                if (it.id == id) {
+                    val w = it.copy(enabled = enabled ?: !it.enabled)
+                    hit = w
+                    w
+                } else it
+            }
+            saveLocked(ctx, next)
         }
-        save(ctx, next)
         if (hit != null) ensureStarted(ctx)
         return hit
     }
 
     private fun touch(ctx: Context, id: String, line: String?, fired: Boolean, at: Long): Watch? {
         var hit: Watch? = null
-        val next = load(ctx).map {
-            if (it.id == id) {
-                val w = if (fired) {
-                    it.copy(firedCount = it.firedCount + 1, lastFiredAt = at, lastLine = line ?: it.lastLine)
-                } else {
-                    it.copy(lastLine = line ?: it.lastLine)
-                }
-                hit = w
-                w
-            } else it
+        synchronized(lock) {
+            val next = loadLocked(ctx).map {
+                if (it.id == id) {
+                    val w = if (fired) {
+                        it.copy(firedCount = it.firedCount + 1, lastFiredAt = at, lastLine = line ?: it.lastLine)
+                    } else {
+                        it.copy(lastLine = line ?: it.lastLine)
+                    }
+                    hit = w
+                    w
+                } else it
+            }
+            saveLocked(ctx, next)
         }
-        save(ctx, next)
         return hit
     }
 
@@ -176,43 +178,69 @@ internal object VirtualDisplayWatch {
         }
     }
 
-    /** 监听循环：1 秒一跳，每条监听按自己的 intervalSec 节拍取日志。 */
+    /**
+     * 监听循环：活跃时 1 秒一跳，每条监听按自己的 intervalSec 节拍取日志。
+     *
+     * 空闲（没有启用的监听）时 5 秒才醒一次，且 watches.json 没变就不重新解析 ——
+     * 用户没配监听时这条线程的开销接近 0；App 启动时就可以安全拉起（见 SoReverseApplication）。
+     */
     private fun loop(ctx: Context) {
         val lastPoll = HashMap<String, Long>()
         val primed = HashSet<String>()
+        var cachedMtime = -1L
+        var cached: List<Watch> = emptyList()
         while (true) {
+            var hasEnabled = false
             runCatching {
                 val now = System.currentTimeMillis()
-                for (w in load(ctx)) {
+                val f = file(ctx)
+                val mt = if (f.isFile) f.lastModified() else 0L
+                if (mt != cachedMtime) {
+                    cachedMtime = mt
+                    cached = list(ctx)
+                }
+                val watchList = cached
+                if (watchList.isNotEmpty()) {
+                    val ids = watchList.mapTo(HashSet()) { it.id }
+                    lastPoll.keys.retainAll(ids)
+                    primed.retainAll(ids)
+                }
+                for (w in watchList) {
                     if (!w.enabled) continue
+                    hasEnabled = true
                     val prev = lastPoll[w.id] ?: 0L
                     if (now - prev < w.intervalSec * 1000L) continue
                     lastPoll[w.id] = now
                     if (w.id !in primed) {
-                        primed.add(w.id)
-                        prime(ctx, w)
+                        // prime 失败（无通道/取日志超时）不算已初始化：下一跳重试，避免把历史命中行当成新事件
+                        if (prime(ctx, w)) primed.add(w.id)
                     } else {
                         poll(ctx, w, now)
                     }
                 }
             }
-            runCatching { Thread.sleep(1000) }
+            runCatching { Thread.sleep(if (hasEnabled) 1000L else 5000L) }
         }
     }
 
-    /** 首次见到这条监听：把当前最后一条命中行记为基线，不从历史日志触发。 */
-    private fun prime(ctx: Context, w: Watch) {
-        val lines = readTail(ctx) ?: return
-        val hit = VirtualDisplayScript.pickHit(lines, w.keyword) ?: return
-        if (hit != w.lastLine) touch(ctx, w.id, hit, fired = false, at = System.currentTimeMillis())
+    /** 首次见到这条监听：把当前最后一条命中行记为基线，不从历史日志触发。返回是否成功建立基线。 */
+    private fun prime(ctx: Context, w: Watch): Boolean {
+        val lines = readTail(ctx) ?: return false
+        val hit = VirtualDisplayScript.pickHit(lines, w.keyword)
+        if (hit != null && hit != w.lastLine) touch(ctx, w.id, hit, fired = false, at = System.currentTimeMillis())
+        return true
     }
 
     private fun readTail(ctx: Context): List<String>? = runCatching {
-        val r = PermissionManager.exec("logcat -d -t 150 -v brief", 12)
+        var r = PermissionManager.exec("logcat -d -t 150 -v brief", 12)
+        if (!r.success && r.stdout.isBlank()) {
+            // 老 ROM 的 logcat 不支持 -t N：退回「全量 | tail」（输出有界）
+            r = PermissionManager.exec("logcat -d -v brief | tail -n 150", 15)
+        }
         if (!r.success && r.stdout.isBlank()) {
             null
         } else {
-            r.stdout.lineSequence().filter { it.isNotBlank() }.toList()
+            r.stdout.lineSequence().filter { it.isNotBlank() }.takeLast(150).toList()
         }
     }.getOrNull()
 

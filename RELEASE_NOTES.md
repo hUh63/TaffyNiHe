@@ -1,3 +1,59 @@
+## 塔菲逆核 v1.8.40 —— 虚拟屏实现完整排查：16 处修复 + 后台自动化收口
+
+这一版把虚拟屏整条链路（工具层 → 执行器 → 日志触发 → 设备脚本 → 宿主 → 页面）逐文件过了一遍，
+修掉的是「会让你以为它成功了 / 数据会被悄悄改掉 / 后台其实没在跑」这一类问题。
+
+### 工具层（taffy_vdisplay）
+- **waittext 失败不再被盖成 ok=true**：改走统一 reply() 收口（dump_failed / no_display 现在如实报错）；
+  until=activity 的失败也不再返回裸字符串 error。
+- **shot inline 大图也能"看见"**：PNG 超过 512KB 时附一张 ≤540px 的 JPEG 缩略图
+  （thumbnailBase64 / thumbnailWidth / thumbnailHeight / thumbnailMime），模型不用先读文件就能看这一屏。
+- **jobreport / jobstatus 重启后仍可查**：jobreport 不传 runId 时从磁盘上最新报告兜底；
+  jobstatus 传历史 runId 时从 run-<id>.meta.json 还原状态（fromDisk=true）。
+- flow 超过 20 步时返回 truncated 计数（不再静默截断）。
+
+### 执行器（VirtualDisplayJob）
+- **报告头部「开始」不再永远是「-」**：statusOf 补 startedAt / endedAt。
+- **expect found / notfound 不再沿用旧值**：每步都会重置 lastFound（上一步没有 found 字段就是 false）。
+- **增量日志不再丢条目**：joblog 截断到 limit 时 seq 取「最后一条已返回日志」的序号，
+  下次从那里继续拉；原来会直接跳过没展示的部分。
+- **覆盖保存不丢元数据**：jobsave 覆盖已有脚本时保留 vars / lastStatus / lastRunAt。
+- **脚本文件读写加锁 + 原子写**：save / touchJob / remove 共用一把锁，touchJob 也走 tmp+rename，
+  与 UI 编辑保存并发不再互相覆盖。
+
+### 日志触发（VirtualDisplayWatch）
+- **无通道 / 取日志超时不再让监听一上来就误触发**：prime 失败不算已初始化，下一次再建基线。
+- **读改写整段加锁**：add / remove / toggle / touch 并发不再丢监听、丢计数。
+- **空闲近零开销 + 重启后继续生效**：没启用的监听时 5 秒才醒一次，watches.json 没变不重新解析；
+  后台线程在 Application 启动时就拉起（不用先进虚拟屏页）。
+- 老 ROM 的 logcat 不支持 `-t N` 时回退 `logcat -d -v brief | tail -n 150`。
+
+### 设备端脚本（taffy-vd.sh）
+- **stop / screenon off 只在真的开过「保持亮屏」时恢复**：不再把用户原本的充电常亮 / 息屏时间改掉；
+  恢复 screen_off_timeout 前校验是数字（settings 返回 null 不会写坏）。
+- **等待按真实时间计时**：wait / waitstable / waittext 原来按固定步长累加，
+  dump 要 1~3s 时实际等待会远超 timeoutSec（waittext 甚至会被上层超时杀掉）——现在都按 date +%s 计时。
+- **launch 的 activity 容错**：`.MainActivity`、`com.pkg.MainActivity`、裸类名都能正确定位。
+- **record 启动校验进程存活**：screenrecord 立刻失败不再假报 OK=true。
+- cur_disp 在包名命中但 display 为空时继续走 locate 兜底；USAGE 串补全。
+
+### 录制（record）
+- recordStart 预估体积超过 48MB 回传上限时直接明确拒绝 `record_too_large`（带预估/上限/hint），
+  而不是录完拿不回来；recordStop 返回 {ok,file,bytes} 或明确错误码
+  （no_recording / record_empty / record_too_large / record_fetch_failed）。
+
+### 宿主（VirtualDisplay.kt）
+- 首次截图失败不再把 shotSeen 置位（之前失败后因设备侧 md5 缓存可能一直返回 unchanged，界面永远空白）。
+- deploy 的 push 改成临时文件 + mv 原子落盘（写一半失败不留残缺 jar）。
+
+### 页面 UI
+- 自动化卡片的协程 scope 随页面销毁取消（原实现每次进出泄漏一个永不取消的 scope）；
+- **跑完/停止后按钮立刻可用**（原来必须点「收起」才能再跑）；回到页面自动接上正在后台跑的脚本进度；
+- 保存录制脚本失败不再清空录制步骤（错误会显示出来）；
+- 元素弹窗每次打开清空上次错误；perform / 状态轮询改用 runCatchingCancellable（取消不再被当成失败）；
+- 文本输入提示更新（非 ASCII 会按当前输入法走 ADBKeyboard 广播）；启动后统一由 perform 首次截图（去掉被 busy 挡掉的无用 takeShot）。
+
+---
 ## 塔菲逆核 v1.8.39 —— 日志触发：有事才跑
 
 ### `watchadd / watchlist / watchrm / watchtoggle`

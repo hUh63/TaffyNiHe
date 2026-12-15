@@ -261,7 +261,8 @@ internal object VirtualDisplayWatch {
         val res = runCatching {
             ToolCatalog.byName["taffy_vdisplay"]?.handle(
                 toolCtx,
-                JSONObject().put("action", "jobrun").put("jobId", w.jobId),
+                JSONObject().put("action", "jobrun").put("jobId", w.jobId)
+                    .put("note", "日志触发「${w.keyword.take(24)}」"),
             )
         }.getOrNull() ?: return
         // 只有真的启动了才记一次触发（JOB_BUSY 等失败留给下一跳重试）

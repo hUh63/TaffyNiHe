@@ -481,6 +481,13 @@ internal object VirtualDisplay {
     /** 唤醒屏幕并尝试解除锁屏。 */
     fun wake(ctx: Context): JSONObject = kvJson(call(ctx, "wake", 20))
 
+    /**
+     * 关闭系统动画缩放（窗口/过渡/动画时长 = 0）加速并稳定自动化；enable=false 恢复原值。
+     * 原值保存在设备侧，stop 时也会自动恢复。
+     */
+    fun anim(ctx: Context, enable: Boolean): JSONObject =
+        kvJson(call(ctx, "anim " + (if (enable) "1" else "0"), 25))
+
     /** 当前输入法（判断能否走 ADBKeyboard 输入非 ASCII）。 */
     fun currentIme(ctx: Context): String = call(ctx, "ime", 15)["IME"].orEmpty()
 

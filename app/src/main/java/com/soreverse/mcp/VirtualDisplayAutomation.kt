@@ -1,5 +1,7 @@
 package com.soreverse.mcp
 
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
@@ -119,6 +123,7 @@ internal fun AutomationCard(
     var showReport by remember { mutableStateOf(false) }
     var reportMd by remember { mutableStateOf("") }
     var reportFile by remember { mutableStateOf("") }
+    var reportShots by remember { mutableStateOf<List<String>>(emptyList()) }
     // 周期运行（定时巡检）：给某条脚本设间隔 + 轮数
     var loopFor by remember { mutableStateOf<ScriptRow?>(null) }
     var loopSec by remember { mutableStateOf("30") }
@@ -499,9 +504,18 @@ internal fun AutomationCard(
                                 bg.launch {
                                     val r = call("jobreport", JSONObject().put("jobId", j.id))
                                     val md = r.optString("markdown")
+                                    val arr = r.optJSONArray("shots")
+                                    val paths = ArrayList<String>()
+                                    if (arr != null) {
+                                        for (i in 0 until arr.length()) {
+                                            val p = arr.optJSONObject(i)?.optString("path").orEmpty()
+                                            if (p.isNotBlank()) paths.add(p)
+                                        }
+                                    }
                                     withContext(Dispatchers.Main) {
                                         reportMd = md.ifBlank { errOf(r) }
                                         reportFile = r.optString("file")
+                                        reportShots = paths
                                         showReport = true
                                     }
                                 }
@@ -830,6 +844,30 @@ internal fun AutomationCard(
                         fontSize = 10.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (reportShots.isNotEmpty()) {
+                        Text(
+                            if (zh) "截图（${reportShots.size}）" else "Screenshots (${reportShots.size})",
+                            fontFamily = FontFamily.Default,
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp),
+                        )
+                        Row(
+                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            for (p in reportShots) {
+                                val bmp = remember(p) { runCatching { BitmapFactory.decodeFile(p) }.getOrNull() }
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = p.substringAfterLast('/'),
+                                        modifier = Modifier.height(130.dp).widthIn(max = 220.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {

@@ -103,7 +103,7 @@ internal fun SettingsBackupRestorePage(
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.safeLaunch {
-            runCatching {
+            runCatchingCancellable {
                 val json = settings.toJsonString(maskSecrets = !includeSecrets)
                 val bytes = if (encryptEnabled && encryptPassword.isNotBlank()) {
                     withContext(Dispatchers.IO) {
@@ -134,7 +134,7 @@ internal fun SettingsBackupRestorePage(
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.safeLaunch {
-            runCatching {
+            runCatchingCancellable {
                 // 设置备份是一段 JSON（含密钥时也就几百 KB）。原来无上限 readBytes()，
                 // 用户误选一个几百 MB 的视频也会整块读进内存 —— 先按大小挡掉。
                 val bytes = withContext(Dispatchers.IO) {
@@ -236,7 +236,7 @@ internal fun SettingsBackupRestorePage(
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.safeLaunch {
-            runCatching {
+            runCatchingCancellable {
                 val local = withContext(Dispatchers.IO) {
                     val f = File(context.cacheDir, "picked-full-backup-${System.currentTimeMillis()}.zip")
                     val input = context.contentResolver.openInputStream(uri) ?: error("Cannot read input file")
@@ -297,7 +297,7 @@ internal fun SettingsBackupRestorePage(
                     onClick = {
                         scope.safeLaunch {
                             val bytes = pendingEncryptedBytes ?: return@safeLaunch
-                            runCatching {
+                            runCatchingCancellable {
                                 val json = withContext(Dispatchers.IO) {
                                     BackupCrypto.decrypt(bytes, decryptPassword)
                                 }

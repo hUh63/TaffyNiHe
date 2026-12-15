@@ -213,6 +213,14 @@ stop)
     esac
     rm -f "$B/.orig_timeout"
   fi
+  # 恢复被「关闭动画」改动过的系统设置
+  if [ -f "$B/.orig_anim" ]; then
+    . "$B/.orig_anim"
+    case "$WAS_WIN" in ''|null) ;; *) settings put global window_animation_scale "$WAS_WIN" >/dev/null 2>&1 ;; esac
+    case "$WAS_TRA" in ''|null) ;; *) settings put global transition_animation_scale "$WAS_TRA" >/dev/null 2>&1 ;; esac
+    case "$WAS_ANI" in ''|null) ;; *) settings put global animator_duration_scale "$WAS_ANI" >/dev/null 2>&1 ;; esac
+    rm -f "$B/.orig_anim"
+  fi
   # 销毁显示会触发焦点重算，可能把已停放的任务重新顶到前台 —— 补一次恢复
   if [ -f "$B/.restore" ]; then
     RG=$(cat "$B/.restore" 2>/dev/null)
@@ -680,6 +688,32 @@ wake)
   W=$(dumpsys power 2>/dev/null | sed -n 's/.*mWakefulness=\([A-Za-z]*\).*/\1/p' | head -1)
   echo "OK=true"; echo "WAKE=${W:-unknown}"
   ;;
+# 关闭系统动画缩放（0）加速/稳定自动化；off/0 恢复原值（原值存 .orig_anim，stop 时也会恢复）
+anim)
+  MODE=${2:-1}
+  if [ "$MODE" = "0" ] || [ "$MODE" = "off" ]; then
+    if [ -f "$B/.orig_anim" ]; then
+      . "$B/.orig_anim"
+      case "$WAS_WIN" in ''|null) ;; *) settings put global window_animation_scale "$WAS_WIN" >/dev/null 2>&1 ;; esac
+      case "$WAS_TRA" in ''|null) ;; *) settings put global transition_animation_scale "$WAS_TRA" >/dev/null 2>&1 ;; esac
+      case "$WAS_ANI" in ''|null) ;; *) settings put global animator_duration_scale "$WAS_ANI" >/dev/null 2>&1 ;; esac
+      rm -f "$B/.orig_anim"
+    fi
+    echo "OK=true"; echo "ANIM=0"
+    exit 0
+  fi
+  if [ ! -f "$B/.orig_anim" ]; then
+    {
+      echo "WAS_WIN=$(settings get global window_animation_scale 2>/dev/null)"
+      echo "WAS_TRA=$(settings get global transition_animation_scale 2>/dev/null)"
+      echo "WAS_ANI=$(settings get global animator_duration_scale 2>/dev/null)"
+    } > "$B/.orig_anim"
+  fi
+  settings put global window_animation_scale 0 >/dev/null 2>&1
+  settings put global transition_animation_scale 0 >/dev/null 2>&1
+  settings put global animator_duration_scale 0 >/dev/null 2>&1
+  echo "OK=true"; echo "ANIM=1"
+  ;;
 # 当前输入法（判断能否用 ADBKeyboard 输入非 ASCII）
 ime)
   echo "IME=$(settings get secure default_input_method 2>/dev/null)"
@@ -813,7 +847,7 @@ takeover)
   ;;
 *)
   echo "ERROR=unknown_action"
-  echo "USAGE=start|stop|status|snapshot|info|diag|log|launch <pkg> [activity]|where [pkg]|tasks|tap x y [pkg]|longpress x y [pkg]|dtap x y [pkg]|swipe x1 y1 x2 y2 [ms] [pkg]|key CODE [pkg]|text S [pkg]|textb64 B64|ime|shot [pkg] [force]|wait [sec] [pkg]|waitact [sec] [pkg] [activity]|waitstable [sec] [stableMs] [pkg]|ui <text>|uilist [pkg] [max]|taptext <text> [pkg] [nth]|waittext <text> [sec] [nth] [pkg]|screenon on|off|wake|park|parktask <taskId>|takeover|record start [sec] [bps]|record stop"
+  echo "USAGE=start|stop|status|snapshot|info|diag|log|launch <pkg> [activity]|where [pkg]|tasks|tap x y [pkg]|longpress x y [pkg]|dtap x y [pkg]|swipe x1 y1 x2 y2 [ms] [pkg]|key CODE [pkg]|text S [pkg]|textb64 B64|ime|shot [pkg] [force]|wait [sec] [pkg]|waitact [sec] [pkg] [activity]|waitstable [sec] [stableMs] [pkg]|ui <text>|uilist [pkg] [max]|taptext <text> [pkg] [nth]|waittext <text> [sec] [nth] [pkg]|screenon on|off|wake|anim on|off|park|parktask <taskId>|takeover|record start [sec] [bps]|record stop"
   exit 1
   ;;
 esac

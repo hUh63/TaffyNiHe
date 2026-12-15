@@ -65,6 +65,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.soreverse.mcp.core.runCatchingCancellable
 import com.soreverse.mcp.core.safeLaunch
 
 @Composable
@@ -139,7 +140,7 @@ internal fun LogsTab(t: UiText, settings: SettingsStore, onBack: (() -> Unit)? =
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.safeLaunch {
-            runCatching {
+            runCatchingCancellable {
                 val text = latestFiltered().joinToString("\n") { localizeLogLine(it, t.zh) }
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use { output ->

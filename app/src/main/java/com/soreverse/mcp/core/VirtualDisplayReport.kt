@@ -37,7 +37,6 @@ internal object VirtualDisplayReport {
         if (channel.isNotBlank()) sb.append("- 通道：").append(channel).append('\n')
         sb.append('\n').append("## 步骤").append('\n').append('\n')
         sb.append("| # | action | 结果 | 耗时 | 说明 |\n|---|---|---|---|---|\n")
-        val shots = ArrayList<String>()
         var i = 0
         for (e in lines) {
             if (i >= MAX_ROWS) break
@@ -50,21 +49,51 @@ internal object VirtualDisplayReport {
                 .append(if (ok) "ok" else "**失败**").append(" | ")
                 .append(e.optLong("ms", 0)).append("ms | ")
                 .append(msg.take(120)).append(" |\n")
-            val m = e.optString("msg")
-            val at = m.indexOf("shot ")
-            if (at >= 0) {
-                val shotName = m.substring(at + 5).substringBefore(' ').trim()
-                if (shotName.startsWith("cap-")) shots.add(shotName)
-            }
             i++
         }
+        val shots = shotNames(lines)
         if (shots.isNotEmpty()) {
             sb.append('\n').append("## 截图").append('\n').append('\n')
-            for (s in shots.distinct()) sb.append("- ").append(s).append('\n')
+            for (s in shots) sb.append("- ").append(s).append('\n')
         }
         sb.append('\n').append("---").append('\n').append('\n')
         sb.append("由塔菲逆核虚拟屏生成。截图保存在 App 私有目录 `files/vdisplay/`，可用文件工具读取。\n")
         return sb.toString()
+    }
+
+    /**
+     * 从运行日志里抽出截图文件名（去重、保持出现顺序）。
+     * 步骤成功摘要是 `shot cap-xxx.png ...`，失败现场补图也走同一格式。
+     */
+    fun shotNames(lines: List<JSONObject>): List<String> {
+        val out = ArrayList<String>()
+        for (e in lines) {
+            val m = e.optString("msg")
+            val at = m.indexOf("shot ")
+            if (at < 0) continue
+            val name = m.substring(at + 5).substringBefore(' ').trim()
+            if (name.startsWith("cap-") && name !in out) out.add(name)
+        }
+        return out
+    }
+
+    /** 从报告 markdown 的「## 截图」段解析截图文件名（jobreport 回传可预览的本地路径用）。 */
+    fun shotsInMarkdown(md: String): List<String> {
+        val out = ArrayList<String>()
+        var inSec = false
+        for (raw in md.lineSequence()) {
+            val l = raw.trim()
+            if (l.startsWith("## ")) {
+                inSec = l == "## 截图"
+                continue
+            }
+            if (!inSec) continue
+            if (!l.startsWith("- ")) continue
+            val n = l.substring(2).trim()
+            if (n.isEmpty()) continue
+            if (n.all { it.isLetterOrDigit() || it == '-' || it == '.' || it == '_' } && n !in out) out.add(n)
+        }
+        return out
     }
 
     fun write(ctx: Context, runId: String, md: String): File? = runCatching {

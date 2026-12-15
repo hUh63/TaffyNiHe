@@ -388,7 +388,7 @@ internal fun SettingsExtensionsPage(t: UiText, onDest: (SettingsDest) -> Unit) {
                 }
                 out
             }
-            val r = runCatching {
+            val r = runCatchingCancellable {
                 withContext(Dispatchers.IO) {
                     PythonRuntime.run(context, "", args = listOf(runner, pluginPy.absolutePath), timeoutSec = 180, extraEnv = env)
                 }

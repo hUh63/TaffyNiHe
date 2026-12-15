@@ -1,3 +1,21 @@
+## 塔菲逆核 v1.8.41 —— 虚拟屏报告内嵌截图 + 触发来源透传 + 动画加速开关 + 全仓取消安全收口
+
+### 虚拟屏
+- **运行报告内嵌截图**：`jobreport` 新增 `shots` 数组（报告中引用的截图 → 本地路径/大小，文件存在才给），
+  「最近一次运行报告」弹窗里直接横滑显示缩略图（原来只有文件名）。
+  报告生成与解析抽成纯函数 `VirtualDisplayReport.shotNames / shotsInMarkdown`，新增单测覆盖。
+- **触发来源透传**：`jobrun` 支持 `note` 备注（≤120 字），日志触发自动填「日志触发「关键字」」；
+  备注经 `Run` → `RunSummary` 写入任务历史摘要（任务页 / 首页「最近」一眼看出这次是谁触发的）。
+- **动画加速开关（`anim`）**：把系统窗口/过渡/动画时长缩放设为 0（自动化更稳更快），原值存设备侧
+  `.orig_anim`，`anim animOn=false` 或 `stop` 时自动恢复。对应 `taffy_vdisplay` 的 action=anim。
+- **记住上次包名**：虚拟屏页面的包名存 `vd_prefs`，重开 App / 重进页面自动填上次的应用。
+
+### 全仓取消安全
+- 扫描全仓 `runCatching { withContext(Dispatchers.IO) ... }` 类「把协程取消吞成业务失败」的写法，
+  把 11 处换成 `runCatchingCancellable`（LogsTab / SettingsBackupRestorePage ×4 / SettingsEditorPage ×2 /
+  SettingsExtensionsPage / SettingsStatsPages ×2）：页面切走/退出时取消会正确上抛，不再继续写已销毁的 UI 状态。
+
+---
 ## 塔菲逆核 v1.8.40 —— 虚拟屏实现完整排查：16 处修复 + 后台自动化收口
 
 这一版把虚拟屏整条链路（工具层 → 执行器 → 日志触发 → 设备脚本 → 宿主 → 页面）逐文件过了一遍，

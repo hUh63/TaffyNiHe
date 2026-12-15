@@ -76,6 +76,8 @@ internal object VirtualDisplayJob {
         val rounds: Int = 1,
         /** 周期运行的间隔秒数（0 = 轮与轮紧挨着跑）。 */
         val intervalSec: Int = 0,
+        /** 备注（来源说明，如「日志触发」；写进任务历史摘要）。 */
+        val note: String = "",
     ) {
         val startedAt: Long = System.currentTimeMillis()
         @Volatile var index: Int = 0
@@ -109,6 +111,8 @@ internal object VirtualDisplayJob {
         val reportPath: String,
         /** 周期运行的总轮数（1 = 单次；0 = 不限）。 */
         val rounds: Int = 1,
+        /** 来源备注（如「日志触发」）。 */
+        val note: String = "",
     )
 
     /**
@@ -259,6 +263,7 @@ internal object VirtualDisplayJob {
         intervalSec: Int = 0,
         rounds: Int = 1,
         keepGoing: Boolean = false,
+        note: String = "",
         runner: StepRunner,
     ): JSONObject {
         val arr = runCatching { JSONArray(job.steps) }.getOrNull()
@@ -281,6 +286,7 @@ internal object VirtualDisplayJob {
                 total = expanded.length(),
                 rounds = rounds.coerceAtLeast(0),
                 intervalSec = intervalSec.coerceIn(0, 3600),
+                note = note.trim().take(120),
             ).also { current = it }
         }
         val planText = when {
@@ -413,6 +419,7 @@ internal object VirtualDisplayJob {
                         endedAt = run.endedAt,
                         reportPath = reportPath,
                         rounds = run.rounds,
+                        note = run.note,
                     ),
                 )
             }

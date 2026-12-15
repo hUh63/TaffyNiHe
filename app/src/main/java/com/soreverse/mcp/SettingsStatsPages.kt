@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.soreverse.mcp.core.BoreTunnelService
 import com.soreverse.mcp.core.SettingsStore
+import com.soreverse.mcp.core.runCatchingCancellable
 import com.soreverse.mcp.core.safeLaunch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -104,7 +105,7 @@ internal fun ToolStatsSection(t: UiText, settings: SettingsStore) {
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.safeLaunch {
-            runCatching {
+            runCatchingCancellable {
                 val text = snapshot.toString(2)
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) }
@@ -322,7 +323,7 @@ internal fun TunnelStatsSection(t: UiText) {
     ) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.safeLaunch {
-            runCatching {
+            runCatchingCancellable {
                 val text = if (statsType == "cloudflare") cfStats.toString(2) else JSONObject().apply {
                     put("type", "bore")
                     put("running", boreRunning)

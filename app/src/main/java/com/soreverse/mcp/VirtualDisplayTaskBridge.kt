@@ -59,6 +59,7 @@ internal object VirtualDisplayTaskBridge {
             if (ev.rounds <= 0) sb.append(" · 周期运行")
             else sb.append(" · 周期 ").append(ev.rounds).append(" 轮")
         }
+        if (ev.note.isNotBlank()) sb.append(" · ").append(ev.note.take(40))
         return sb.toString()
     }
 }

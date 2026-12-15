@@ -743,7 +743,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                 appendOut("\n[快照 #${meta.id} 与当前内容一致，无需回退]\n")
                 return@safeLaunch
             }
-            runCatching { withContext(Dispatchers.IO) { EditorCheckpointStore.push(context, key, liveText(), if (zh) "回退前" else "before-rewind") } }
+            runCatchingCancellable { withContext(Dispatchers.IO) { EditorCheckpointStore.push(context, key, liveText(), if (zh) "回退前" else "before-rewind") } }
             setCode(text)
             checkpoints = withContext(Dispatchers.IO) { EditorCheckpointStore.list(context, key) }
             appendOut("\n[已回退到快照 #${meta.id} · ${meta.label} · ${meta.lines} 行]\n")
@@ -922,7 +922,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
         val savingTabs = tabs
         val activeDirty = code != savedCode
         // 正文写 autosave.json（> 200KB 的标签只留标题，正文省略并标注）；元信息写 SharedPreferences
-        runCatching {
+        runCatchingCancellable {
             withContext(Dispatchers.IO) {
                 val arr = JSONArray()
                 savingTabs.forEach { tb ->

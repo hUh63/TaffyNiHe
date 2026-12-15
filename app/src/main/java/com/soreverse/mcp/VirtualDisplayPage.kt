@@ -114,7 +114,9 @@ internal fun VirtualDisplayPage(
     var status by remember { mutableStateOf<JSONObject?>(null) }
     var busy by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
-    var pkg by rememberSaveable { mutableStateOf("") }
+    val vdPrefs = remember { ctx.applicationContext.getSharedPreferences("vd_prefs", android.content.Context.MODE_PRIVATE) }
+    // 记住上次使用的包名（跨进程）：重开页面不用重新选
+    var pkg by rememberSaveable { mutableStateOf(runCatching { vdPrefs.getString("last_pkg", "") ?: "" }.getOrDefault("")) }
     var shot by remember { mutableStateOf<VirtualDisplay.Shot?>(null) }
     var bitmap by remember { mutableStateOf<Bitmap?>(null) }
     var logs by remember { mutableStateOf("") }
@@ -141,6 +143,10 @@ internal fun VirtualDisplayPage(
     /** 后台脚本进度（读进程内状态，零特权调用）。 */
     var jobBadge by remember { mutableStateOf("") }
     val appFg = rememberAppForeground()
+
+    LaunchedEffect(pkg) {
+        if (pkg.isNotBlank()) runCatching { vdPrefs.edit().putString("last_pkg", pkg).apply() }
+    }
 
     val running = status?.optBoolean("running", false) == true
 

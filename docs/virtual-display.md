@@ -295,3 +295,11 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
   回到页面自动接上后台运行进度；保存录制脚本失败不清空步骤；元素弹窗每次清空旧错误；
   perform/轮询用 runCatchingCancellable；文本输入提示更新（非 ASCII 自动走 ADBKeyboard）。
 
+
+## v1.8.41 报告内嵌截图 / 触发来源 / 动画加速
+
+- `jobreport` 返回 `shots`（报告里的截图 → 本地路径），报告弹窗横滑显示缩略图；
+  `VirtualDisplayReport.shotNames / shotsInMarkdown` 纯函数 + 单测。
+- `jobrun note=...` 备注透传到任务历史摘要（日志触发自动带「日志触发「关键字」」）。
+- `anim` action：关闭系统动画缩放（0）加速自动化，原值保存，`anim false` 或 `stop` 恢复。
+- 虚拟屏页记住上次包名（`vd_prefs/last_pkg`）。

@@ -60,7 +60,7 @@ object VirtualDisplayTool {
     private val tool: ToolHandler = object : ToolHandler {
         override val meta = ToolMeta(
             "taffy_vdisplay",
-            "【虚拟屏·后台跑 App】在设备上创建一块隐藏虚拟屏（shell/root 身份，VirtualDisplay），把任意应用启动到这块屏上并注入点击/滑动/按键/文本，再把画面截图回传 —— 全程不占用用户正在用的主屏。action=status 查状态；start/stop 启停；launch 投放应用（可指定 Activity，不指定则用 launcher）；tap/swipe/key/text 注入操作（坐标空间与截图一致，等于主屏分辨率）；taptext 按文字/资源 ID 点击（坐标由无障碍层级现算，不用写死；nth 选第几个，wait 先等它出现再点）；waittext 等某段文字出现（可 tap=true 出现即点）；ui 不带文字时返回当前页面节点清单（文本/描述/资源ID/坐标，uilist 等价）；shot 截图并回传本地文件；park/takeover 搬回主屏；where/apps/tasks 查询；snapshot=状态+任务一次取；screenon/wake 绕过锁屏息屏；until=等画面变化/等稳定/等某 Activity 成为前台（一次调用替掉多次往返）；flow=一次串行多步。**后台自动化**：jobsave 保存脚本（步骤可含 action=tool 调其它工具，如日志/抓包/文件）、jobs/jobget/jobrm 管理、jobrun 后台执行（默认立即返回 runId，不需要停留在任何页面；intervalSec/rounds/keepGoing 可做周期巡检）；**事件触发**：watchadd 监听 logcat 关键字（命中新行且不在冷却期就自动 jobrun 指定脚本）、watchlist/watchrm/watchtoggle 管理（App 进程存活时生效，不抢占正在跑的脚本）、jobstatus/joblog/jobstop 查询与停止、templates 内置模板（probe/triage/cold-start）。虚拟屏不需要被看着：脚本在后台跑，页面关掉也继续。需要 root 或已授权的 Shizuku。",
+            "【虚拟屏·后台跑 App】在设备上创建一块隐藏虚拟屏（shell/root 身份，VirtualDisplay），把任意应用启动到这块屏上并注入点击/滑动/按键/文本，再把画面截图回传 —— 全程不占用用户正在用的主屏。action=status 查状态；start/stop 启停；launch 投放应用（可指定 Activity，不指定则用 launcher）；tap/swipe/key/text 注入操作（坐标空间与截图一致，等于主屏分辨率）；taptext 按文字/资源 ID 点击（坐标由无障碍层级现算，不用写死；nth 选第几个，wait 先等它出现再点）；waittext 等某段文字出现（可 tap=true 出现即点）；ui 不带文字时返回当前页面节点清单（文本/描述/资源ID/坐标，uilist 等价）；shot 截图并回传本地文件；park/takeover 搬回主屏；where/apps/tasks 查询；snapshot=状态+任务一次取；screenon/wake 绕过锁屏息屏；anim 关闭系统动画缩放加速自动化（可恢复）；until=等画面变化/等稳定/等某 Activity 成为前台（一次调用替掉多次往返）；flow=一次串行多步。**后台自动化**：jobsave 保存脚本（步骤可含 action=tool 调其它工具，如日志/抓包/文件）、jobs/jobget/jobrm 管理、jobrun 后台执行（默认立即返回 runId，不需要停留在任何页面；intervalSec/rounds/keepGoing 可做周期巡检）；**事件触发**：watchadd 监听 logcat 关键字（命中新行且不在冷却期就自动 jobrun 指定脚本）、watchlist/watchrm/watchtoggle 管理（App 进程存活时生效，不抢占正在跑的脚本）、jobstatus/joblog/jobstop 查询与停止、templates 内置模板（probe/triage/cold-start）。虚拟屏不需要被看着：脚本在后台跑，页面关掉也继续。需要 root 或已授权的 Shizuku。",
             "Hidden virtual display: create a shell/root-owned VirtualDisplay, launch any app onto it, inject taps/swipes/keys/text and capture screenshots without touching the user's foreground screen. action=status reports state; start/stop manage the display; launch puts an app (optional explicit activity, else its launcher) on it; tap/swipe/key/text inject input (same coordinate space as screenshots = main display size); taptext taps by text/content-desc/resource-id using bounds from the accessibility tree (nth picks the Nth match; wait seconds waits for it first); waittext waits until a text appears (tap=true taps it when found); ui without text returns the visible text nodes with coordinates; shot captures and returns a local file (inline=true also returns base64); park moves the task back to the main display in the background, takeover moves it back and brings it to front; where tells which display a package is on; apps lists launchable apps; diag/info/log are diagnostics. Requires root or granted Shizuku.",
             "runtime",
             ToolClass.EXTRA,
@@ -72,7 +72,7 @@ object VirtualDisplayTool {
                     "status", "start", "stop", "launch", "tap", "swipe", "key", "text",
                     "shot", "park", "takeover", "where", "apps", "info", "diag", "log", "deploy", "open",
                     "tasks", "parktask", "longpress", "doubletap", "wait", "record",
-                    "snapshot", "screenon", "wake", "ime", "flow", "until",
+                    "snapshot", "screenon", "wake", "anim", "ime", "flow", "until",
                     "jobsave", "jobs", "jobget", "jobrun", "jobstatus", "joblog", "jobstop", "jobrm", "templates",
                     "jobreport", "assert", "ui", "uilist", "taptext", "waittext", "watchadd", "watchlist", "watchrm", "watchtoggle",
                 )
@@ -101,6 +101,8 @@ object VirtualDisplayTool {
                 "timeoutSec" int "wait: 最多等多少秒（默认 20，上限 30）；record: 录制时长秒数（默认 60，上限 180）"
                 "bitRate" int "record: 码率（默认 4000000）"
                 "stayOn" bool "screenon: true 保持亮屏（默认），false 恢复系统设置"
+                "animOn" bool "anim: true（默认）= 关闭系统动画缩放（0）加速/稳定自动化（原值保存，stop 或 anim=false 恢复）；false = 恢复原值"
+                "note" str "jobrun: 备注（写进任务历史摘要，如触发来源「日志触发」）"
                 "steps" arr "flow/jobsave: 步骤数组，每项是一个参数对象（含 action 与参数）。flow 最多 20 步；jobsave 最多 200 步。步骤里 action=tool 可调其它工具（给 name 与 args）；另有 set/assert(file|size|text|pixel|notBlack|luma|ui)/expect(want=ok|fail|found|notfound)/repeat 由编排层处理"
                 "until".oneOf("until: change (默认，等画面变化) | stable (等画面稳定) | activity (等某 Activity 成为前台)", "change", "stable", "activity")
                 "stableMs" int "until=stable: 连续静止多少毫秒算稳定（默认 700）"
@@ -194,6 +196,7 @@ object VirtualDisplayTool {
                     ok(o)
                 }
                 "screenon" -> reply(VirtualDisplay.screenOn(ctx.context, args.optBoolean("stayOn", true)))
+                "anim" -> reply(VirtualDisplay.anim(ctx.context, args.optBoolean("animOn", true)))
                 "wake" -> reply(VirtualDisplay.wake(ctx.context))
                 "ime" -> ok(JSONObject().put("ime", VirtualDisplay.currentIme(ctx.context)))
                 "flow" -> flow(ctx, args)
@@ -243,11 +246,23 @@ object VirtualDisplayTool {
                     val md = VirtualDisplayReport.read(ctx.context, rid)
                         ?: return err("REPORT_NOT_FOUND", "找不到报告（运行记录可能已被清理）", "runId", rid)
                     val f = File(ctx.context.filesDir, "vd-jobs/runs/run-$rid.md")
+                    // 报告里引用的截图 → 回传本地路径（存在才给），UI 可直接显示缩略图
+                    val shotDir = VirtualDisplay.shotDir(ctx.context)
+                    val shots = JSONArray()
+                    for (n in VirtualDisplayReport.shotsInMarkdown(md)) {
+                        val sf = File(shotDir, n)
+                        shots.put(
+                            JSONObject().put("name", n)
+                                .put("path", if (sf.isFile) sf.absolutePath else "")
+                                .put("bytes", if (sf.isFile) sf.length() else 0L),
+                        )
+                    }
                     ok(
                         JSONObject()
                             .put("runId", rid)
                             .put("file", f.absolutePath)
-                            .put("markdown", md.take(12000)),
+                            .put("markdown", md.take(12000))
+                            .put("shots", shots),
                     )
                 }
                 "tool" -> runStep(ctx, args)
@@ -471,6 +486,7 @@ object VirtualDisplayTool {
                 args.optInt("intervalSec", 0),
                 args.optInt("rounds", 1),
                 args.optBoolean("keepGoing", false),
+                args.optString("note", "").take(120),
             ) { step -> runStep(ctx, step) }
             if (!r.optBoolean("ok", false)) return r
             val runId = r.optString("runId")

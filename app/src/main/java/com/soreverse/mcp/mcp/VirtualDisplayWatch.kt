@@ -187,6 +187,9 @@ internal object VirtualDisplayWatch {
     private fun loop(ctx: Context) {
         val lastPoll = HashMap<String, Long>()
         val primed = HashSet<String>()
+        // 脚本是否存在：15s 缓存一次，避免每个监听每跳都读一遍 job 文件（磁盘 IO）
+        val jobCheckedAt = HashMap<String, Long>()
+        val jobExists = HashMap<String, Boolean>()
         var cachedMtime = -1L
         var cached: List<Watch> = emptyList()
         while (true) {
@@ -215,7 +218,12 @@ internal object VirtualDisplayWatch {
                         // prime 失败（无通道/取日志超时）不算已初始化：下一跳重试，避免把历史命中行当成新事件
                         if (prime(ctx, w)) primed.add(w.id)
                     } else {
-                        poll(ctx, w, now)
+                        val chk = jobCheckedAt[w.jobId] ?: 0L
+                        if (now - chk > 15_000L || w.jobId !in jobExists) {
+                            jobCheckedAt[w.jobId] = now
+                            jobExists[w.jobId] = VirtualDisplayJob.get(ctx, w.jobId) != null
+                        }
+                        if (jobExists[w.jobId] == true) poll(ctx, w, now)
                     }
                 }
             }
@@ -248,7 +256,6 @@ internal object VirtualDisplayWatch {
         if (now - w.lastFiredAt < w.cooldownSec * 1000L) return
         // 虚拟屏正被脚本占用：等它空出来再看（触发型任务不抢占正在跑的巡检）
         if (VirtualDisplayJob.isRunning()) return
-        if (VirtualDisplayJob.get(ctx, w.jobId) == null) return
         val lines = readTail(ctx) ?: return
         val hit = VirtualDisplayScript.pickHit(lines, w.keyword) ?: return
         if (hit == w.lastLine) return

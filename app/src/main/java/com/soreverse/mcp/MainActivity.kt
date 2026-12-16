@@ -798,6 +798,7 @@ internal fun SoReverseApp(
                                     onHome = { tab = MainTab.Home; toolCategory = null },
                                     onLogs = { showLogs = true },
                                     onOpenEditor = { settingsDest = SettingsDest.Root; toolCategory = null; tab = MainTab.Editor },
+                                    onOpenChat = { settingsDest = SettingsDest.Root; toolCategory = null; tab = MainTab.Chat },
                                 )
                             }
                         }

@@ -106,6 +106,7 @@ internal fun VirtualDisplayPage(
     t: UiText,
     onOpenPermissions: () -> Unit = {},
     onDest: (SettingsDest) -> Unit = {},
+    onOpenChat: () -> Unit = {},
 ) {
     val zh = t.zh
     val ctx = LocalContext.current
@@ -263,6 +264,41 @@ internal fun VirtualDisplayPage(
     fun tapAt(vx: Int, vy: Int) {
         rec(JSONObject().put("action", "tap").put("x", vx).put("y", vy))
         perform("tap") { VirtualDisplay.tap(ctx, vx, vy, pkg) }
+    }
+
+    /** 把当前屏（节点坐标 / 是否可点 / 最近截图）交给 AI 对话页，直接问下一步怎么做。 */
+    fun askAi() {
+        if (busy.isNotEmpty()) return
+        busy = "ai"
+        scope.safeLaunch {
+            val r = runCatchingCancellable {
+                withContext(Dispatchers.IO) { VirtualDisplay.uiList(ctx, pkg, 40) }
+            }.getOrNull()
+            val list = ArrayList<UiTree.Node>()
+            if (r != null && r.optBoolean("ok", true)) {
+                val arr = r.optJSONArray("nodes")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        list.add(
+                            UiTree.Node(
+                                o.optString("text"), o.optString("desc"), o.optString("id"),
+                                o.optString("bounds"), o.optInt("x"), o.optInt("y"),
+                                clickable = o.optBoolean("clickable", false),
+                            ),
+                        )
+                    }
+                }
+            }
+            busy = ""
+            ChatBridge.pending.value = UiTree.screenPrompt(
+                pkg = pkg,
+                displayId = status?.optInt("displayId", -1) ?: -1,
+                nodes = list,
+                shotPath = shot?.file?.absolutePath.orEmpty(),
+            )
+            onOpenChat()
+        }
     }
 
     // 进入页面 / 回到前台：先拿状态；若已运行且还没有画面则顺手截一张
@@ -611,6 +647,9 @@ internal fun VirtualDisplayPage(
                             }
                             OutlinedButton(onClick = { onDest(SettingsDest.DexExplorer) }, enabled = busy.isEmpty()) {
                                 Text(if (zh) "DEX / APK" else "DEX", style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedButton(onClick = { askAi() }, enabled = busy.isEmpty()) {
+                                Text(if (zh) "问 AI" else "Ask AI", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -1029,6 +1068,7 @@ internal fun VirtualDisplayPage(
                                 UiTree.Node(
                                     o.optString("text"), o.optString("desc"), o.optString("id"),
                                     o.optString("bounds"), o.optInt("x"), o.optInt("y"),
+                                    clickable = o.optBoolean("clickable", false),
                                 ),
                             )
                         }
@@ -1094,6 +1134,14 @@ internal fun VirtualDisplayPage(
                                         modifier = Modifier.weight(1f),
                                         maxLines = 1,
                                     )
+                                    if (n.clickable) {
+                                        Text(
+                                            if (zh) "可点" else "tappable",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(end = 6.dp),
+                                        )
+                                    }
                                     Text(
                                         "${n.cx},${n.cy}",
                                         style = MaterialTheme.typography.labelSmall,

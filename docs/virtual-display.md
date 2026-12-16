@@ -303,3 +303,9 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 - `jobrun note=...` 备注透传到任务历史摘要（日志触发自动带「日志触发「关键字」」）。
 - `anim` action：关闭系统动画缩放（0）加速自动化，原值保存，`anim false` 或 `stop` 恢复。
 - 虚拟屏页记住上次包名（`vd_prefs/last_pkg`）。
+
+## v1.8.42 虚拟屏「问 AI」+ 控件可点标注
+
+- 应用运行区新增「问 AI」：`uiList` → `UiTree.screenPrompt()` → `ChatBridge.pending` → 切 AI 标签自动发送。
+- `ui_nodes` 解析 `clickable`（第 5 列），`UiTree.Node.clickable`，元素弹窗标「可点」。
+- 日志触发脚本存在性检查 15s 缓存。

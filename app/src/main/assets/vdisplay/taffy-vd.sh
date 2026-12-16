@@ -87,27 +87,28 @@ ui_bounds_xy() {
   printf '%s' "$1" | sed -n 's/.*\[\([0-9-]*\),\([0-9-]*\)\]\[\([0-9-]*\),\([0-9-]*\)\].*/\1 \2 \3 \4/p'
 }
 
-# XML → NODE<i>=text|desc|id|bounds（只保留有文字的节点，最多 $2 个）
+# XML → NODE<i>=text|desc|id|bounds|clickable（只保留有文字的节点，最多 $2 个）
 ui_nodes() {
   F=$1; MAX=${2:-60}
   command -v awk >/dev/null 2>&1 || return 0
   tr '>' '\n' < "$F" 2>/dev/null | grep '^<node ' | awk -v max="$MAX" -F'"' '
     BEGIN { n = 0 }
     {
-      t = ""; d = ""; rid = ""; b = ""
+      t = ""; d = ""; rid = ""; b = ""; cl = 0
       for (i = 2; i < NF; i += 2) {
         nm = $(i - 1)
         if (nm ~ / text=$/) t = $i
         else if (nm ~ / content-desc=$/) d = $i
         else if (nm ~ / resource-id=$/) rid = $i
         else if (nm ~ / bounds=$/) b = $i
+        else if (nm ~ / clickable=$/) cl = ($i == "true") ? 1 : 0
       }
       if (t == "" && d == "" && rid == "") next
       if (b == "") next
       gsub(/\|/, "/", t); gsub(/\|/, "/", d); gsub(/\|/, "/", rid)
       gsub(/[\r\n]/, " ", t); gsub(/[\r\n]/, " ", d); gsub(/[\r\n]/, " ", rid)
       n++
-      if (n <= max) printf "NODE%d=%s|%s|%s|%s\n", n, t, d, rid, b
+      if (n <= max) printf "NODE%d=%s|%s|%s|%s|%s\n", n, t, d, rid, b, cl
     }'
 }
 

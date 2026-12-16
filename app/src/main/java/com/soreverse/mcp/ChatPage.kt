@@ -61,6 +61,7 @@ import com.soreverse.mcp.core.AiEngineFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -82,6 +83,16 @@ internal object ChatMemory {
     val job = AtomicReference<Job?>(null)
     /** 是否已经从磁盘恢复过（每进程只恢复一次，避免覆盖正在进行的对话）。 */
     val restored = mutableStateOf(false)
+}
+
+/**
+ * 跨页「发一条消息给 AI 对话」的通道。
+ *
+ * 虚拟屏页把当前画面/节点/截图路径拼成提示词投进来，ChatPage 进入组合后消费并直接发送 ——
+ * 不需要用户复制粘贴，也不需要虚拟屏页持有 AI 引擎。
+ */
+internal object ChatBridge {
+    val pending = mutableStateOf<String?>(null)
 }
 
 /** 把 Rikka 的富文本部件拼成纯文本（落盘与「复制」都只需要文本）。 */
@@ -285,6 +296,27 @@ internal fun ChatPage(
                 }
             },
         )
+    }
+
+    // 其它页面投递过来的提示词（如虚拟屏「问 AI」）：进入对话页后自动发送
+    val chatPending by ChatBridge.pending
+    LaunchedEffect(chatPending) {
+        val text = chatPending ?: return@LaunchedEffect
+        // 等首次会话恢复拿定主意（restored 在恢复开始时同步置位；我们发出消息后恢复逻辑不会再覆盖）
+        var waited = 0
+        while (!ChatMemory.restored.value && waited < 1000) {
+            delay(20)
+            waited += 20
+        }
+        // 正在流式输出时等它结束（最多 20s），避免用户消息被丢弃
+        while (sending && waited < 21_000) {
+            delay(200)
+            waited += 200
+        }
+        ChatBridge.pending.value = null
+        if (sending) return@LaunchedEffect
+        input = text
+        send()
     }
 
     // 首次进入恢复上次会话：进程内已恢复过就跳过（否则切走再回来会把正在进行的对话覆盖掉）

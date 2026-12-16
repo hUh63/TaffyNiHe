@@ -138,6 +138,7 @@ internal fun SettingsHub(
     onDest: (SettingsDest) -> Unit,
     onLogs: () -> Unit = {},
     onOpenEditor: () -> Unit = {},
+    onOpenChat: () -> Unit = {},
     onBack: () -> Unit,
     onHome: (() -> Unit)? = null,
 ) {
@@ -326,6 +327,7 @@ internal fun SettingsHub(
                     t,
                     onOpenPermissions = { onDest(SettingsDest.Permissions) },
                     onDest = onDest,
+                    onOpenChat = onOpenChat,
                 )
             }
             SettingsDest.Root -> Unit

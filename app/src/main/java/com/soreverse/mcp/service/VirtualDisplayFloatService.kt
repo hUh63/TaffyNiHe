@@ -32,6 +32,7 @@ import com.soreverse.mcp.core.AppLog
 import com.soreverse.mcp.core.VdView
 import com.soreverse.mcp.core.VdViewMode
 import com.soreverse.mcp.core.VirtualDisplay
+import com.soreverse.mcp.core.VirtualDisplayStream
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -132,6 +133,7 @@ class VirtualDisplayFloatService : Service() {
     override fun onDestroy() {
         alive.set(false)
         isRunning = false
+        runCatching { VirtualDisplayStream.stop() }
         runCatching { frameThread?.interrupt() }
         frameThread = null
         root?.let { v -> runCatching { wm?.removeView(v) } }
@@ -290,6 +292,11 @@ class VirtualDisplayFloatService : Service() {
 
     // ──────────────── 实时帧循环 ────────────────
 
+    /**
+     * 帧源：优先接入 [VirtualDisplayStream] 设备侧推流（30~60fps，JPEG → 本地 socket，回调在主线程），
+     * 起不来时回落到 liveFrame 单帧轮询（静止画面设备侧只算 md5，不整帧回传）。
+     * 暂停时断开帧流省带宽/CPU，恢复后再重连。
+     */
     private fun startFrameLoop() {
         val t = Thread({
             while (alive.get()) {
@@ -300,17 +307,37 @@ class VirtualDisplayFloatService : Service() {
                         break
                     }
                     if (paused.get()) {
+                        VirtualDisplayStream.stop()
                         Thread.sleep(400)
                         continue
                     }
-                    val f = VirtualDisplay.liveFrame(app, pkg)
-                    val s = f?.shot
-                    if (f?.changed == true && s != null) {
-                        val bmp = runCatching { BitmapFactory.decodeFile(s.file.absolutePath) }.getOrNull()
-                        if (bmp != null) main.post { updateFrame(bmp) }
-                    } else {
-                        // 静止画面：设备侧只回 md5 相同，不整帧回传；也别把特权 shell 打满
-                        Thread.sleep(320)
+                    val streamed = VirtualDisplayStream.start(app, maxFps = 30, quality = 75, maxWidth = 480, onFrame = { bmp ->
+                        if (!paused.get()) updateFrame(bmp)
+                    })
+                    if (streamed) {
+                        while (alive.get() && !paused.get() && VirtualDisplayStream.running) {
+                            Thread.sleep(250)
+                        }
+                        VirtualDisplayStream.stop()
+                        if (!alive.get()) break
+                        if (paused.get()) continue
+                        // 流意外断了：稍等重来（会重新尝试帧流，失败则下一次走下面的回落）
+                        Thread.sleep(300)
+                        continue
+                    }
+                    if (!alive.get()) break
+                    // 回落：liveFrame 单帧轮询（最多 ~15s 后回头再试一次帧流）
+                    var polls = 0
+                    while (alive.get() && !paused.get() && polls < 30) {
+                        val f = VirtualDisplay.liveFrame(app, pkg)
+                        val s = f?.shot
+                        if (f?.changed == true && s != null) {
+                            val bmp = runCatching { BitmapFactory.decodeFile(s.file.absolutePath) }.getOrNull()
+                            if (bmp != null) main.post { if (!paused.get()) updateFrame(bmp) }
+                        } else {
+                            Thread.sleep(320)
+                        }
+                        polls++
                     }
                 } catch (_: InterruptedException) {
                     break
@@ -318,6 +345,7 @@ class VirtualDisplayFloatService : Service() {
                     runCatching { Thread.sleep(600) }
                 }
             }
+            VirtualDisplayStream.stop()
         }, "taffy-vd-float-frames").apply { isDaemon = true }
         frameThread = t
         t.start()

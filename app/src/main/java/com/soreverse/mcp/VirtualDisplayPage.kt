@@ -85,6 +85,7 @@ import com.soreverse.mcp.core.UiTree
 import com.soreverse.mcp.core.VdView
 import com.soreverse.mcp.core.VdViewMode
 import com.soreverse.mcp.core.VirtualDisplay
+import com.soreverse.mcp.core.VirtualDisplayStream
 import com.soreverse.mcp.core.VirtualDisplayJob
 import com.soreverse.mcp.core.runCatchingCancellable
 import com.soreverse.mcp.core.safeLaunch
@@ -136,13 +137,17 @@ internal fun VirtualDisplayPage(
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     var apps by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var autoShot by rememberSaveable { mutableStateOf(false) }
-    // 实时显示（单飞循环，设备侧 md5 去重省整帧传输）+ 帧率读数
+    // 实时显示（设备侧推流帧流，回落单飞 md5 轮询）+ 帧率 / 抓帧路线读数
     var realtime by rememberSaveable { mutableStateOf(false) }
     var liveFps by remember { mutableStateOf(0) }
+    var liveMode by remember { mutableStateOf("") }
     // 视图适配模式（fit 自适应 / fill 填满 / stretch 拉伸 / custom 自定义缩放平移），跨次打开记住
     var viewMode by rememberSaveable { mutableStateOf(runCatching { vdPrefs.getString("view_mode", "fit") ?: "fit" }.getOrDefault("fit")) }
     var zoom by remember { mutableStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
+    // 自定义视图大小（dp）：宽 0 = 铺满可用宽度；高默认 400dp。用户可自由改宽高，不只是比例。
+    var viewW by rememberSaveable { mutableStateOf(runCatching { vdPrefs.getInt("view_w", 0) }.getOrDefault(0)) }
+    var viewH by rememberSaveable { mutableStateOf(runCatching { vdPrefs.getInt("view_h", 400) }.getOrDefault(400)) }
     var floatOn by remember { mutableStateOf(runCatching { com.soreverse.mcp.service.VirtualDisplayFloatService.isRunning }.getOrDefault(false)) }
     var tasks by remember { mutableStateOf<List<VirtualDisplay.TaskRow>>(emptyList()) }
     var fullView by remember { mutableStateOf(false) }
@@ -391,37 +396,69 @@ internal fun VirtualDisplayPage(
         }
     }
 
-    // 实时显示：单飞循环（一帧完成再取下一帧）。静止画面设备侧只算 md5 不回传整帧（changed=false），
-    // 变了才下载并解码 —— 不靠固定轮询间隔硬刷特权 shell，画面越活跃帧率越高。
+    // 实时显示（v1.8.45）：优先走设备侧推流（镜像抓帧 → JPEG → 本地 socket，30~60fps）；
+    // 起不来（无通道 / 助手启动超时）时回落到「设备侧 md5 去重 + 单飞 liveFrame」轮询。
     LaunchedEffect(realtime, running, appFg, enabled) {
-        if (!realtime || !running || !appFg || !enabled) return@LaunchedEffect
-        var frames = 0
-        var t0 = System.currentTimeMillis()
+        if (!realtime || !running || !appFg || !enabled) {
+            VirtualDisplayStream.stop()
+            return@LaunchedEffect
+        }
         liveFps = 0
-        while (isActive) {
-            val f = withContext(Dispatchers.IO) {
-                runCatchingCancellable { VirtualDisplay.liveFrame(ctx, pkg) }.getOrNull()
+        liveMode = ""
+        try {
+            val streamed = withContext(Dispatchers.IO) {
+                VirtualDisplayStream.start(
+                    ctx,
+                    maxFps = 30,
+                    quality = 75,
+                    maxWidth = 540,
+                    onFrame = { b ->
+                        bitmap = b
+                        blackHint = com.soreverse.mcp.core.ScreenLuma.looksBlack(b)
+                    },
+                )
             }
-            val s = f?.shot
-            if (f?.changed == true && s != null) {
-                val b = withContext(Dispatchers.IO) {
-                    runCatching { BitmapFactory.decodeFile(s.file.absolutePath) }.getOrNull()
+            if (streamed) {
+                liveMode = VirtualDisplayStream.mode
+                while (isActive && VirtualDisplayStream.running) {
+                    delay(500)
+                    liveFps = VirtualDisplayStream.fps
+                    if (liveMode.isEmpty()) liveMode = VirtualDisplayStream.mode
                 }
-                if (b != null) {
-                    shot = s
-                    bitmap = b
-                    blackHint = com.soreverse.mcp.core.ScreenLuma.looksBlack(b)
-                    frames++
-                    val now = System.currentTimeMillis()
-                    if (now - t0 >= 2000) {
-                        liveFps = ((frames * 1000L) / (now - t0)).toInt()
-                        frames = 0
-                        t0 = now
+                VirtualDisplayStream.stop()
+                if (!isActive) return@LaunchedEffect
+            }
+            // 回落：老的 liveFrame 单飞轮询
+            liveMode = "poll"
+            var frames = 0
+            var t0 = System.currentTimeMillis()
+            while (isActive) {
+                val f = withContext(Dispatchers.IO) {
+                    runCatchingCancellable { VirtualDisplay.liveFrame(ctx, pkg) }.getOrNull()
+                }
+                val s = f?.shot
+                if (f?.changed == true && s != null) {
+                    val b = withContext(Dispatchers.IO) {
+                        runCatching { BitmapFactory.decodeFile(s.file.absolutePath) }.getOrNull()
                     }
+                    if (b != null) {
+                        shot = s
+                        bitmap = b
+                        blackHint = com.soreverse.mcp.core.ScreenLuma.looksBlack(b)
+                        frames++
+                        val now = System.currentTimeMillis()
+                        if (now - t0 >= 2000) {
+                            liveFps = ((frames * 1000L) / (now - t0)).toInt()
+                            frames = 0
+                            t0 = now
+                        }
+                    }
+                } else {
+                    delay(350)
                 }
-            } else {
-                delay(350)
             }
+        } finally {
+            VirtualDisplayStream.stop()
         }
     }
 
@@ -430,6 +467,11 @@ internal fun VirtualDisplayPage(
         runCatching { vdPrefs.edit().putString("view_mode", viewMode).apply() }
         zoom = 1f
         pan = Offset.Zero
+    }
+
+    // 自定义视图宽高：持久化
+    LaunchedEffect(viewW, viewH) {
+        runCatching { vdPrefs.edit().putInt("view_w", viewW).putInt("view_h", viewH).apply() }
     }
 
     // 应用列表只加载一次（查询 launcher 应用，按名称排序）
@@ -852,7 +894,17 @@ internal fun VirtualDisplayPage(
                             )
                             Text(
                                 if (zh) {
-                                    if (realtime && running && liveFps > 0) "实时 $liveFps fps" else "实时显示"
+                                    if (realtime && running && liveMode.isNotEmpty()) {
+                                        val m = when (liveMode) {
+                                            "mirror" -> "镜像"
+                                            "png" -> "兜底"
+                                            "poll" -> "轮询"
+                                            else -> liveMode
+                                        }
+                                        if (liveFps > 0) "实时 $liveFps fps · $m" else "实时 · $m"
+                                    } else {
+                                        "实时显示"
+                                    }
                                 } else "Live",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (realtime) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -919,9 +971,34 @@ internal fun VirtualDisplayPage(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 RemoteKey("+", null, true) { zoom = (zoom * 1.25f).coerceIn(0.5f, 6f) }
+                                // 自定义视图大小（宽/高独立调节；宽=满宽或固定 dp）
+                                RemoteKey(if (zh) "宽−" else "W−", null, true) {
+                                    viewW = ((if (viewW <= 0) 320 else viewW) - 40).coerceIn(160, 1200)
+                                }
+                                Text(
+                                    if (viewW > 0) "${viewW}dp" else (if (zh) "满宽" else "Full"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                RemoteKey(if (zh) "宽+" else "W+", null, true) {
+                                    viewW = ((if (viewW <= 0) 320 else viewW) + 40).coerceIn(160, 1200)
+                                }
+                                RemoteKey(if (zh) "高−" else "H−", null, true) {
+                                    viewH = (viewH - 40).coerceIn(160, 1600)
+                                }
+                                Text(
+                                    "${viewH}dp",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                RemoteKey(if (zh) "高+" else "H+", null, true) {
+                                    viewH = (viewH + 40).coerceIn(160, 1600)
+                                }
                                 RemoteKey(if (zh) "复位" else "Reset", null, true) {
                                     zoom = 1f
                                     pan = Offset.Zero
+                                    viewW = 0
+                                    viewH = 400
                                 }
                             }
                         }
@@ -952,13 +1029,16 @@ internal fun VirtualDisplayPage(
                             } else {
                                 null
                             }
-                            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                            BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                 val maxH = 470.dp
                                 val fitW = if (maxWidth / ratio <= maxH) maxWidth else maxH * ratio
-                                val boxMod = if (vmMode == VdViewMode.FIT) {
-                                    Modifier.width(fitW).aspectRatio(ratio)
-                                } else {
-                                    Modifier.fillMaxWidth().height(400.dp)
+                                val boxMod = when (vmMode) {
+                                    VdViewMode.FIT -> Modifier.width(fitW).aspectRatio(ratio)
+                                    VdViewMode.FILL, VdViewMode.STRETCH -> Modifier.fillMaxWidth().height(400.dp)
+                                    VdViewMode.CUSTOM -> {
+                                        val wMod = if (viewW > 0) Modifier.width(viewW.dp) else Modifier.fillMaxWidth()
+                                        wMod.height(viewH.dp)
+                                    }
                                 }
                                 Box(
                                     boxMod

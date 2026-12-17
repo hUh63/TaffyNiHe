@@ -1,3 +1,34 @@
+## 塔菲逆核 v1.8.45 —— 高帧率虚拟屏帧流（镜像/兜底）+ 自定义视图宽高 + 全仓同类问题复核
+
+### 高帧率实时显示：设备侧推流（不再是「一帧一次 shell 往返」）
+- 新增 `core/VdStreamMain`（设备侧助手，app_process 以 shell/root uid 运行）：
+  - **mirror 路线**：反射 `SurfaceControl.createDisplay/setDisplaySurface/setDisplayProjection/setDisplayLayerStack`
+    把虚拟屏 layer stack 镜像到进程内 `ImageReader(RGBA_8888)`，屏幕更新即出帧（理论跟刷新率一致），
+    `acquireLatestImage` 自动丢旧帧保低延迟；
+  - **png 兜底**：镜像不可用时退回逐帧 `screencap -d <id> -p <tmp.png>`（约 4~8fps，仍远快于旧方式）；
+  - 帧在设备侧下采样到 maxWidth（默认 540，小窗 480）并压 JPEG（质量 75），按 `[4字节长度][JPEG]` 写回。
+- 新增 `core/VirtualDisplayStream`（App 侧）：127.0.0.1 临时 ServerSocket + 特权通道后台拉起助手
+  （`sh -c "setsid sh -c \"CLASSPATH=<apk> app_process ...\" ... &"`，兼容 ShizukuUserService 的
+  `sh -c` 解析与 RootShell 的 su 会话），读帧解码后主线程回调 Bitmap；握手回报当前路线
+  （mirror / png），可测帧率，异常自动收尾。
+- 页面「实时显示」：优先帧流（状态行显示 `实时 N fps · 镜像/兜底`），帧流起不来回落原 liveFrame 单飞轮询
+  （显示 `实时 · 轮询`）；关闭开关/离开页面/切后台都会停流并关掉助手进程。
+- 悬浮小窗同样接入帧流（`maxWidth=480`，暂停时断流省资源，恢复重连；流断自动回落 liveFrame 轮询）。
+- ProGuard 保 `VdStreamMain` 类与 `main` 方法（R8 裁剪/改名会让 app_process 找不到入口）。
+
+### 自定义视图大小（不只是比例）
+- 自定义模式新增**视图宽高独立调节**：`宽−` / 当前宽度（或「满宽」）/ `宽+`、`高−` / 当前高度 / `高+`、`复位`；
+  宽度 0 = 铺满可用宽度，宽 160~1200dp、高 160~1600dp，`vd_prefs/view_w`、`view_h` 跨次记住。
+- 自定义模式框体因此变成用户指定尺寸（BoxWithConstraints 居中），双指缩放/平移与单指点按/滑动映射不变。
+
+### 全仓同类问题复核
+- 重新抓取 403 个源文件（7.2MB）跑模式扫描：
+  - suspend 函数内 `catch(Exception|Throwable)` 吞取消：仅剩 SSE/网关写心跳失败等 6 处「观察者回调」，
+    均非可取消挂起链，无同类漏洞；
+  - `runCatching` 内挂起调用：6 处均为非挂起工具函数/`runBlocking` 包装，误报；
+  - 单引用函数（「写了没接线」特征）：10 处均为历史已登记保留或测试引用，本轮不盲删。
+
+---
 ## 塔菲逆核 v1.8.44 —— 虚拟屏实时显示 + 自适应/自定义视图 + 悬浮小窗（小窗模式）
 
 ### 实时显示

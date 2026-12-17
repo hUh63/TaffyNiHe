@@ -1,0 +1,198 @@
+package com.soreverse.mcp.core
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.DataInputStream
+import java.io.IOException
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * 虚拟屏「实时帧流」客户端（App 侧）。
+ *
+ * 旧的实时方式是一帧一个特权 shell 往返（截图 PNG → base64 分块回传 → 解码），帧率被
+ * 截图与往返开销卡在 1~2fps。这里改成**设备侧推流**：
+ *  - App 在 127.0.0.1 开一个临时 ServerSocket；
+ *  - 用特权通道后台拉起 [VdStreamMain]（app_process，shell/root uid）连回来；
+ *  - 助手用 SurfaceControl 镜像 + ImageReader 以显示刷新节拍抓帧（失败退化为 screencap PNG 循环），
+ *    下采样成 `maxWidth` 并压成 JPEG，按 `[4字节长度][JPEG]` 连续推送；
+ *  - App 侧只负责解 JPEG → 在主线程回调 Bitmap，帧率可到 30~60fps（远高于旧方式）。
+ *
+ * 用不上时（无通道 / 虚拟屏没跑 / 总开关关闭）[start] 直接返回 false，调用方回落旧轮询。
+ */
+internal object VirtualDisplayStream {
+
+    private val main = Handler(Looper.getMainLooper())
+    private val runFlag = AtomicBoolean(false)
+
+    @Volatile private var server: ServerSocket? = null
+    @Volatile private var client: Socket? = null
+    @Volatile private var reader: Thread? = null
+    @Volatile private var frameSink: ((Bitmap) -> Unit)? = null
+    @Volatile private var stopSink: (() -> Unit)? = null
+
+    @Volatile var running: Boolean = false
+        private set
+    @Volatile var fps: Int = 0
+        private set
+    /** 助手当前走的抓帧路线：mirror（镜像）/ png（screencap 兜底） */
+    @Volatile var mode: String = ""
+        private set
+    @Volatile var lastError: String = ""
+        private set
+    @Volatile var lastFrameAt: Long = 0L
+        private set
+
+    /**
+     * 启动帧流（阻塞等待助手连回，最多约 3.5s，**必须在 IO 线程调用**）。
+     *
+     * @param onFrame 在主线程回调；每帧一个已解码 Bitmap（调用方不要长期持有旧帧以外的引用）
+     * @param onStop 流意外结束时在主线程回调（主动 [stop] 不会触发）
+     */
+    fun start(
+        ctx: Context,
+        maxFps: Int = 30,
+        quality: Int = 75,
+        maxWidth: Int = 540,
+        onFrame: (Bitmap) -> Unit,
+        onStop: () -> Unit = {},
+    ): Boolean {
+        stop()
+        lastError = ""
+        fps = 0
+        mode = ""
+        lastFrameAt = 0L
+        val app = ctx.applicationContext
+        if (!VirtualDisplay.isEnabled(app)) {
+            lastError = "disabled"
+            return false
+        }
+        if (!VirtualDisplay.available()) {
+            lastError = "no_privileged_channel"
+            return false
+        }
+        val st = runCatching { VirtualDisplay.status(app) }.getOrNull()
+        if (st == null || !st.optBoolean("running", false)) {
+            lastError = "not_running"
+            return false
+        }
+        val disp = st.optInt("displayId", -1)
+        if (disp < 0) {
+            lastError = "no_display"
+            return false
+        }
+        val apk = runCatching {
+            app.packageManager.getApplicationInfo(app.packageName, 0).sourceDir
+        }.getOrNull().orEmpty()
+        if (apk.isBlank() || !java.io.File(apk).canRead()) {
+            lastError = "no_apk_path"
+            return false
+        }
+        return try {
+            val serverSock = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
+            serverSock.soTimeout = 3500
+            server = serverSock
+            val port = serverSock.localPort
+            val cls = VdStreamMain::class.java.name
+            val q = apk.replace("'", "")
+            // 设备侧后台拉起助手：setsid 脱离会话 + 重定向 stdin/stdout，父 shell 立刻返回。
+            // 包装成 `sh -c "..."` 是因为 ShizukuUserService.execProcess 只对 sh -c 前缀走 shell 解析，
+            // 其余命令会被 Runtime.exec(String) 按空格切开（引号与 & 全部失效）。
+            val inner = "setsid sh -c \"CLASSPATH='$q' app_process -Djava.class.path='$q' /system/bin $cls " +
+                "$port $disp ${maxFps.coerceIn(1, 120)} ${quality.coerceIn(30, 100)} ${maxWidth.coerceIn(160, 2400)}\" " +
+                ">/dev/null 2>&1 < /dev/null &"
+            val esc = inner.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$").replace("`", "\\`")
+            val cmd = "sh -c \"$esc\""
+            runCatching { PermissionManager.exec(cmd, 20) }
+            val sock = serverSock.accept()
+            client = sock
+            frameSink = onFrame
+            stopSink = onStop
+            runFlag.set(true)
+            running = true
+            val t = Thread({ readLoop(sock) }, "taffy-vd-stream").apply { isDaemon = true }
+            reader = t
+            t.start()
+            true
+        } catch (e: Throwable) {
+            lastError = if (e is java.net.SocketTimeoutException) "helper_timeout" else (e.message ?: e.javaClass.simpleName)
+            cleanup(false)
+            false
+        }
+    }
+
+    fun stop() {
+        runFlag.set(false)
+        runCatching { reader?.interrupt() }
+        reader = null
+        cleanup(false)
+    }
+
+    fun status(): JSONObject = JSONObject()
+        .put("running", running)
+        .put("fps", fps)
+        .put("mode", mode)
+        .put("error", lastError)
+        .put("lastFrameAt", lastFrameAt)
+
+    private fun readLoop(sock: Socket) {
+        try {
+            sock.tcpNoDelay = true
+            val din = DataInputStream(BufferedInputStream(sock.getInputStream(), 1 shl 16))
+            val hsLen = din.readInt()
+            if (hsLen in 1..32) {
+                val hb = ByteArray(hsLen)
+                din.readFully(hb)
+                mode = String(hb, Charsets.UTF_8)
+            } else {
+                throw IOException("bad handshake")
+            }
+            var frames = 0
+            var t0 = System.currentTimeMillis()
+            while (runFlag.get()) {
+                val len = din.readInt()
+                if (len <= 0 || len > 8 * 1024 * 1024) break
+                val buf = ByteArray(len)
+                din.readFully(buf)
+                val bmp = runCatching { BitmapFactory.decodeByteArray(buf, 0, len) }.getOrNull() ?: continue
+                frames++
+                lastFrameAt = System.currentTimeMillis()
+                val now = System.currentTimeMillis()
+                if (now - t0 >= 1000) {
+                    fps = ((frames * 1000L) / (now - t0)).toInt()
+                    frames = 0
+                    t0 = now
+                }
+                val cb = frameSink
+                if (cb != null) main.post { runCatching { cb(bmp) } }
+            }
+        } catch (_: Throwable) {
+            // 对端断开 / 被 stop
+        } finally {
+            cleanup(true)
+        }
+    }
+
+    private fun cleanup(notify: Boolean) {
+        val wasRunning = runFlag.getAndSet(false) || running
+        running = false
+        fps = 0
+        runCatching { client?.close() }
+        runCatching { server?.close() }
+        client = null
+        server = null
+        if (notify && wasRunning) {
+            val cb = stopSink
+            if (cb != null) main.post { runCatching { cb() } }
+        }
+        frameSink = null
+        stopSink = null
+    }
+}

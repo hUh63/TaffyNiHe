@@ -186,3 +186,9 @@
 # 资源/XML 解析用不到，但类还在引用链上（skipResources 只是运行时不走），保留 message 类
 -keep class com.google.protobuf.** { *; }
 -dontwarn com.google.protobuf.**
+
+# v1.8.45 设备侧帧流助手：由 app_process 按类名加载（CLASSPATH=apk），R8 不能删/改名
+-keep class com.soreverse.mcp.core.VdStreamMain { *; }
+-keepclassmembers class com.soreverse.mcp.core.VdStreamMain {
+    public static void main(java.lang.String[]);
+}

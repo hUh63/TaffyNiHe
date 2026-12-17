@@ -30,6 +30,26 @@ metrics 自适配。把任意应用 `am start --display <id>` 投上去之后：
 - 后台日志监听线程不再读 logcat（线程保留，打开开关后自动继续）；
 - 关闭时会把在跑的脚本与虚拟屏本身停掉，且不做任何特权 shell 调用（`status`/`snapshot` 不会触发部署）。
 
+## 高帧率实时帧流（v1.8.45）
+
+旧实时是「一帧一个特权 shell 往返 + base64 分块回传」，帧率卡在 1~2fps。v1.8.45 换成**设备侧推流**：
+
+- App 在 127.0.0.1 开临时 ServerSocket；用特权通道后台拉起 `com.soreverse.mcp.core.VdStreamMain`
+  （`CLASSPATH=<apk> app_process ...`，shell/root uid）。
+- 助手抓帧两条路，自动降级：
+  1. **mirror**（优先）：反射 `SurfaceControl.createDisplay` + `setDisplayLayerStack` 把虚拟屏的 layer stack
+     镜像到进程内 `ImageReader(RGBA_8888)`，屏幕一更新就能取到帧（理论跟刷新率一致）；
+  2. **png**（兜底）：按帧 `screencap -d <id> -p <tmp.png>`（约 4~8fps，仍比旧方式快数倍）。
+- 帧在助手侧按 `maxWidth` 下采样并压 JPEG，按 `[4字节长度][JPEG]` 连续写 socket；App 侧解码后主线程回调。
+- 页面「实时显示」与悬浮小窗都优先用帧流（帧率显示 `实时 N fps · 镜像/兜底/轮询`），起不来时自动回落旧轮询。
+- 实测峰值受设备 GPU/编码影响：镜像路线在小窗尺寸（480~540px 宽、JPEG 75）下可达 30~60fps。
+
+## 自定义视图大小（v1.8.45）
+
+自定义视图除了双指缩放/平移外，新增**宽/高独立调节**：`宽− / 满宽或 Ndp / 宽+`、`高− / Ndp / 高+`、`复位`，
+宽 0 = 铺满可用宽度，高度最小 160dp、最大 1600dp（`vd_prefs/view_w`、`view_h` 持久化）。悬浮小窗本身就是
+任意宽高可拖拽调节。
+
 ## 实时显示 / 自适应视图 / 悬浮小窗（v1.8.44）
 
 - **实时显示**：画面卡片新增「实时显示」开关（与 3s 自动刷新互斥）。采用单飞循环（一帧完成再取下一帧），
@@ -357,3 +377,9 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 - 页面：实时开关 + 帧率读数、视图模式 chip、自定义 −/+/复位 + 双指缩放平移（remoteTouch 支持双指）。
 - `VirtualDisplayFloatService`：悬浮小窗（移动/缩放/收起/暂停/关闭/点按滑动注入/自动定高），
   `taffy_vdisplay action=float`；总开关关闭时停止小窗。
+
+## v1.8.45 高帧率帧流 + 自定义视图宽高
+
+- 新增设备侧帧流助手 `VdStreamMain`（SurfaceControl 镜像 + ImageReader，失败退 screencap PNG）与 App 侧
+  `VirtualDisplayStream`；页面实时显示与悬浮小窗优先走帧流，失败自动回落 liveFrame 轮询。
+- 实时读数显示帧率与抓帧路线；自定义视图新增宽/高独立调节并持久化。

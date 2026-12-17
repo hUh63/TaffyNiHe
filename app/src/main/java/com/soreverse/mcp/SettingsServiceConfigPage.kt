@@ -79,8 +79,11 @@ internal fun SettingsServiceConfigPage(
     val selectedNames = remember(advNames) {
         com.soreverse.mcp.mcp.ToolAdvertise.nameSet(advNames)
     }
-    val offSet = remember(settings.disabledTools) {
-        com.soreverse.mcp.mcp.ToolAdvertise.disabledSet(settings.disabledTools)
+    val offSet = remember(settings.disabledTools, settings.virtualDisplayEnabled) {
+        com.soreverse.mcp.mcp.ToolAdvertise.effectiveDisabled(
+            com.soreverse.mcp.mcp.ToolAdvertise.disabledSet(settings.disabledTools),
+            settings.virtualDisplayEnabled,
+        )
     }
     // 与服务端 tools() 同一份判定（ToolAdvertise）：界面上的数字就是客户端实际收到的条数
     val advertisedCount = remember(selectedCats, selectedNames, leanNow, offSet) {

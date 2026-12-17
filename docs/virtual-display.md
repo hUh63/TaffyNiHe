@@ -15,6 +15,21 @@ metrics 自适配。把任意应用 `am start --display <id>` 投上去之后：
 
 > 虚拟屏不是分身、不是沙箱：屏上的 App 就是用户自己的那个 App（同一份数据、同一个账号）。
 
+## 总开关：可以单独启用或关闭（v1.8.43）
+
+设置 → 虚拟屏 页首的状态卡里有 **「启用虚拟屏功能」** 开关（`SettingsStore.virtualDisplayEnabled`，默认开启）。
+
+关闭后：
+
+- 本页只保留开关与关闭提示，轮询 / 自动截图 / 操作按钮全部停用；
+- MCP 客户端 `tools/list` 里不再出现 `taffy_vdisplay`（`ToolAdvertise.effectiveDisabled`，
+  **不写进** `disabledTools`，重新打开即恢复；工具检索与设置页的「客户端可见 N」同口径）；
+- 直接调用 `taffy_vdisplay` 返回 `VDISPLAY_DISABLED`，但查询类与清理类动作
+  （`status`/`diag`/`info`/`log`/`templates`/`jobs`/`jobget`/`jobstatus`/`joblog`/`jobstop`/`jobrm`/
+  `watchlist`/`watchrm`/`watchtoggle`/`stop`）仍放行，`status` 在关闭态直接返回 `enabled=false/running=false`；
+- 后台日志监听线程不再读 logcat（线程保留，打开开关后自动继续）；
+- 关闭时会把在跑的脚本与虚拟屏本身停掉，且不做任何特权 shell 调用（`status`/`snapshot` 不会触发部署）。
+
 ## 为什么必须走 root / Shizuku
 
 `DisplayManager.createVirtualDisplay` 只允许屏的 owner（进程 uid）承载其他应用的
@@ -309,3 +324,13 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 - 应用运行区新增「问 AI」：`uiList` → `UiTree.screenPrompt()` → `ChatBridge.pending` → 切 AI 标签自动发送。
 - `ui_nodes` 解析 `clickable`（第 5 列），`UiTree.Node.clickable`，元素弹窗标「可点」。
 - 日志触发脚本存在性检查 15s 缓存。
+
+## v1.8.43 虚拟屏总开关 + 广告/后台联动
+
+- `SettingsStore.virtualDisplayEnabled`（默认 true）+ `VirtualDisplay.isEnabled(ctx)`。
+- 虚拟屏页状态卡新增「启用虚拟屏功能」开关：关闭时停脚本/停屏、清空状态、不轮询；
+  `LaunchedEffect(appFg, enabled)` 与自动截图都带 `enabled` 门控。
+- `ToolAdvertise.effectiveDisabled`：关闭时 `taffy_vdisplay` 不广告（不污染 `disabledTools`），
+  `McpHttpServer` / `ToolFindTool` / `McpToolListView` / `SettingsServiceConfigPage` 同口径。
+- `taffy_vdisplay` 关闭态：查询/清理动作放行，其余返回 `VDISPLAY_DISABLED`；`status` 不再走特权 shell。
+- 日志监听：`ensureStarted` 与 `loop` 都看开关，关闭时不读 logcat。

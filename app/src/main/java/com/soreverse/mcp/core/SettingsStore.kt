@@ -496,6 +496,15 @@ class SettingsStore(context: Context) {
         get() = prefs.getString("disabledTools", "") ?: ""
         set(value) = prefs.edit().putString("disabledTools", value).apply()
 
+    /**
+     * 虚拟屏（隐藏 display）功能总开关。默认开启。
+     * 关闭后：taffy_vdisplay 从 tools/list 消失（调用返回 VDISPLAY_DISABLED，清理类动作仍可用）、
+     * 后台日志监听线程停转、设置页只保留开关本身。
+     */
+    var virtualDisplayEnabled: Boolean
+        get() = prefs.getBoolean("virtualDisplayEnabled", true)
+        set(value) = prefs.edit().putBoolean("virtualDisplayEnabled", value).apply()
+
     /** 破坏性工具拦截（借鉴 fler 的 destructive-tools）。默认关闭，不改变原工作流；
      *  开启后 McpHttpServer 拒绝 ToolSafety.isDestructive(name) 的调用（写/删/签名等）。 */
     var blockDestructiveTools: Boolean
@@ -1013,6 +1022,7 @@ class SettingsStore(context: Context) {
                 .put("requestTimeoutMs", requestTimeoutMs)
                 .put("toolCallRateLimitPerMin", toolCallRateLimitPerMin)
                 .put("disabledTools", disabledTools)
+                .put("virtualDisplayEnabled", virtualDisplayEnabled)
                 .put("scanApks", scanApks)
                 .put("scanSubdirectories", scanSubdirectories)
                 .put("maxScanDepth", maxScanDepth)
@@ -1158,6 +1168,7 @@ class SettingsStore(context: Context) {
         applyInt(engine, "requestTimeoutMs") { requestTimeoutMs = it }
         applyInt(engine, "toolCallRateLimitPerMin") { toolCallRateLimitPerMin = it }
         applyStr(engine, "disabledTools") { disabledTools = it }
+        applyBool(engine, "virtualDisplayEnabled") { virtualDisplayEnabled = it }
         applyBool(engine, "scanApks") { scanApks = it }
         applyBool(engine, "scanSubdirectories") { scanSubdirectories = it }
         applyInt(engine, "maxScanDepth") { maxScanDepth = it }
@@ -1211,7 +1222,7 @@ class SettingsStore(context: Context) {
             "wakeLockEnabled", "bootAutoStart", "defaultLimit", "stringLimit", "disasmLimit",
             "disasmMaxBytes", "emulationEnabled", "leanTools", "adaptiveLeanTools", "toolAdvertiseCategories", "toolAdvertiseNames", "logLevel",
             "tunnelMode", "tunnelAutoStart", "tunnelTargetPort", "tunnelNamedToken", "tunnelProtocol",
-            "apkMcpUrl", "apkMcpToken", "apkMcpAutoProbe", "apkMcpMergeTools", "disabledTools",
+            "apkMcpUrl", "apkMcpToken", "apkMcpAutoProbe", "apkMcpMergeTools", "disabledTools", "virtualDisplayEnabled",
             "maxConcurrentTools", "requestTimeoutMs", "toolResultMaxChars", "toolCallRateLimitPerMin",
         )
         for (key in flatKeys) {
@@ -1258,6 +1269,7 @@ class SettingsStore(context: Context) {
                 "apkMcpAutoProbe" -> { apkMcpAutoProbe = patch.optBoolean(key); touch(key) }
                 "apkMcpMergeTools" -> { apkMcpMergeTools = patch.optBoolean(key); touch(key) }
                 "disabledTools" -> { disabledTools = patch.optString(key); touch(key) }
+                "virtualDisplayEnabled" -> { virtualDisplayEnabled = patch.optBoolean(key); touch(key) }
                 "maxConcurrentTools" -> { maxConcurrentTools = patch.optInt(key); touch(key) }
                 "requestTimeoutMs" -> { requestTimeoutMs = patch.optInt(key); touch(key) }
                 "toolResultMaxChars" -> { toolResultMaxChars = patch.optInt(key); touch(key) }

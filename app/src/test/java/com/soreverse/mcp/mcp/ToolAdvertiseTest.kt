@@ -141,6 +141,19 @@ class ToolAdvertiseTest {
     }
 
     @Test
+    fun virtualDisplaySwitchHidesToolWithoutMutatingUserDisabled() {
+        val base = setOf("taffy_other_tool")
+        val off = ToolAdvertise.effectiveDisabled(base, virtualDisplayEnabled = false)
+        assertTrue("taffy_vdisplay" in off)
+        assertTrue("taffy_other_tool" in off)
+        // 原始禁用集合不被修改（重新打开开关后 taffy_vdisplay 要回来）
+        assertEquals(setOf("taffy_other_tool"), base)
+        assertEquals(base, ToolAdvertise.effectiveDisabled(base, virtualDisplayEnabled = true))
+        // 用户已手动禁用时不会重复/丢失
+        assertEquals(setOf("taffy_vdisplay"), ToolAdvertise.effectiveDisabled(setOf("taffy_vdisplay"), virtualDisplayEnabled = false))
+    }
+
+    @Test
     fun countMatchesPredicate() {
         val cats = setOf("analyze")
         val expected = ToolCatalog.ALL.count { ToolAdvertise.isAdvertised(it, cats, noNames, false, noDisabled) }

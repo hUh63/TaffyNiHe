@@ -1,3 +1,37 @@
+## 塔菲逆核 v1.8.43 —— 虚拟屏总开关（单独启用/关闭）+ 广告/后台/MCP 联动 + 全仓同类问题排查
+
+### 虚拟屏可以单独启用或关闭（深度融合）
+- 新增设置项 `SettingsStore.virtualDisplayEnabled`（默认开启）与 `VirtualDisplay.isEnabled(ctx)`。
+- 虚拟屏页（设置 → 虚拟屏）状态卡新增 **「启用虚拟屏功能」** 开关：
+  关闭后本页只保留开关与提示（轮询 / 自动截图 / 操作按钮全部停用），并停掉正在跑的后台脚本与虚拟屏本身；
+  关闭态不做任何特权 shell 调用（直接清空界面状态，`status` 不让它触发部署）。
+- 与 MCP 工具广告联动：`ToolAdvertise.effectiveDisabled(base, virtualDisplayEnabled)` 把 `taffy_vdisplay`
+  视为禁用（**不写进** `settings.disabledTools`，重新打开开关立即恢复）。服务端 `tools/list`、统一模式清单、
+  `taffy_tool_find` 的 advertised 标注与 `advertisedCount`、工具清单页与设置页的「客户端可见 N」全部走同一份口径；
+  会话缓存键也带上开关状态（关/开后立即刷新，不会返回旧列表）。
+- `taffy_vdisplay` 关闭态调用：查询与清理动作仍放行（`status`/`diag`/`info`/`log`/`templates`/`jobs`/`jobget`/
+  `jobstatus`/`joblog`/`jobstop`/`jobrm`/`watchlist`/`watchrm`/`watchtoggle`/`stop`），其余返回 `VDISPLAY_DISABLED`
+  并附 nextActions；`status` 在关闭态直接返回 `{enabled:false, running:false}`，不触发脚本部署。
+- 后台日志监听：`ensureStarted` 与 `loop` 两处都看开关 —— 关闭时线程不读 logcat（保留线程，重新打开自动继续）。
+- 设置快照 / 配置补丁 / `flatKeys` 都支持 `virtualDisplayEnabled`。
+
+### 测试
+- `ToolAdvertiseTest` 新增 `virtualDisplaySwitchHidesToolWithoutMutatingUserDisabled`：
+  关闭时不修改原始禁用集合、重新打开恢复、与手动禁用叠加不重复。
+
+### 全仓同类问题排查（源码级）
+- 复核历史已修 bug 类型的同类模式：
+  - `suspend fun` 内 `catch(Exception|Throwable)` 吞取消 —— 61 处逐一核对，`GitHubUpdateManager`/`FullBackup`
+    等均已显式 rethrow `CancellationException`；
+  - `runCatching { ... }` 内调用挂起函数 —— 6 处均为非挂起工具函数或 `runBlocking` 包装，误报；
+  - `listFiles()` 未判空、`readText()/readBytes()` 无上限、共享 `SimpleDateFormat` —— 自有代码无新增命中
+    （`StreamLimits` 已有统一有界读入口）；
+  - 分析页视图仍由 `key(tools.sharedWorkspaceId)` 包裹，跨文件状态不会串。
+
+### 文档
+- `docs/virtual-display.md` 新增「总开关：可以单独启用或关闭」章节。
+
+---
 ## 塔菲逆核 v1.8.42 —— 虚拟屏「问 AI」闭环 + 控件可点标注
 
 ### 虚拟屏 → AI 对话（深度融合）

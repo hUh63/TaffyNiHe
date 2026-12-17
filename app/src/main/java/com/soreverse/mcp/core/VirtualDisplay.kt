@@ -31,6 +31,10 @@ import java.security.MessageDigest
  */
 internal object VirtualDisplay {
 
+    /** 功能总开关（设置 → 虚拟屏）。关闭时工具不广告、入口拒绝、后台监听停转。默认开启。 */
+    fun isEnabled(ctx: Context): Boolean =
+        runCatching { SettingsStore(ctx.applicationContext).virtualDisplayEnabled }.getOrDefault(true)
+
     const val BASE = "/data/local/tmp"
     const val SCRIPT = "$BASE/taffy-vd.sh"
     const val JAR = "$BASE/vd.jar"

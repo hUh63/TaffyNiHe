@@ -57,10 +57,17 @@ object VirtualDisplayTool {
         return r
     }
 
+    /** 虚拟屏总开关关闭时仍放行的 action：查询类 + 清理类（停脚本/停监听/停屏），不产生特权动作。 */
+    private val DISABLED_STILL_ALLOWED = setOf(
+        "status", "diag", "info", "log", "templates",
+        "jobs", "jobget", "jobstatus", "joblog", "jobstop", "jobrm",
+        "watchlist", "watchrm", "watchtoggle", "stop",
+    )
+
     private val tool: ToolHandler = object : ToolHandler {
         override val meta = ToolMeta(
             "taffy_vdisplay",
-            "【虚拟屏·后台跑 App】在设备上创建一块隐藏虚拟屏（shell/root 身份，VirtualDisplay），把任意应用启动到这块屏上并注入点击/滑动/按键/文本，再把画面截图回传 —— 全程不占用用户正在用的主屏。action=status 查状态；start/stop 启停；launch 投放应用（可指定 Activity，不指定则用 launcher）；tap/swipe/key/text 注入操作（坐标空间与截图一致，等于主屏分辨率）；taptext 按文字/资源 ID 点击（坐标由无障碍层级现算，不用写死；nth 选第几个，wait 先等它出现再点）；waittext 等某段文字出现（可 tap=true 出现即点）；ui 不带文字时返回当前页面节点清单（文本/描述/资源ID/坐标/是否可点，uilist 等价）；shot 截图并回传本地文件；park/takeover 搬回主屏；where/apps/tasks 查询；snapshot=状态+任务一次取；screenon/wake 绕过锁屏息屏；anim 关闭系统动画缩放加速自动化（可恢复）；until=等画面变化/等稳定/等某 Activity 成为前台（一次调用替掉多次往返）；flow=一次串行多步。**后台自动化**：jobsave 保存脚本（步骤可含 action=tool 调其它工具，如日志/抓包/文件）、jobs/jobget/jobrm 管理、jobrun 后台执行（默认立即返回 runId，不需要停留在任何页面；intervalSec/rounds/keepGoing 可做周期巡检）；**事件触发**：watchadd 监听 logcat 关键字（命中新行且不在冷却期就自动 jobrun 指定脚本）、watchlist/watchrm/watchtoggle 管理（App 进程存活时生效，不抢占正在跑的脚本）、jobstatus/joblog/jobstop 查询与停止、templates 内置模板（probe/triage/cold-start）。虚拟屏不需要被看着：脚本在后台跑，页面关掉也继续。需要 root 或已授权的 Shizuku。",
+            "【虚拟屏·后台跑 App】在设备上创建一块隐藏虚拟屏（shell/root 身份，VirtualDisplay），把任意应用启动到这块屏上并注入点击/滑动/按键/文本，再把画面截图回传 —— 全程不占用用户正在用的主屏。action=status 查状态；start/stop 启停；launch 投放应用（可指定 Activity，不指定则用 launcher）；tap/swipe/key/text 注入操作（坐标空间与截图一致，等于主屏分辨率）；taptext 按文字/资源 ID 点击（坐标由无障碍层级现算，不用写死；nth 选第几个，wait 先等它出现再点）；waittext 等某段文字出现（可 tap=true 出现即点）；ui 不带文字时返回当前页面节点清单（文本/描述/资源ID/坐标/是否可点，uilist 等价）；shot 截图并回传本地文件；park/takeover 搬回主屏；where/apps/tasks 查询；snapshot=状态+任务一次取；screenon/wake 绕过锁屏息屏；anim 关闭系统动画缩放加速自动化（可恢复）；until=等画面变化/等稳定/等某 Activity 成为前台（一次调用替掉多次往返）；flow=一次串行多步。**后台自动化**：jobsave 保存脚本（步骤可含 action=tool 调其它工具，如日志/抓包/文件）、jobs/jobget/jobrm 管理、jobrun 后台执行（默认立即返回 runId，不需要停留在任何页面；intervalSec/rounds/keepGoing 可做周期巡检）；**事件触发**：watchadd 监听 logcat 关键字（命中新行且不在冷却期就自动 jobrun 指定脚本）、watchlist/watchrm/watchtoggle 管理（App 进程存活时生效，不抢占正在跑的脚本）、jobstatus/joblog/jobstop 查询与停止、templates 内置模板（probe/triage/cold-start）。虚拟屏不需要被看着：脚本在后台跑，页面关掉也继续。可在「设置 → 虚拟屏」的「启用虚拟屏」开关整体关闭（关闭后本工具不广告，调用返回 VDISPLAY_DISABLED）。需要 root 或已授权的 Shizuku。",
             "Hidden virtual display: create a shell/root-owned VirtualDisplay, launch any app onto it, inject taps/swipes/keys/text and capture screenshots without touching the user's foreground screen. action=status reports state; start/stop manage the display; launch puts an app (optional explicit activity, else its launcher) on it; tap/swipe/key/text inject input (same coordinate space as screenshots = main display size); taptext taps by text/content-desc/resource-id using bounds from the accessibility tree (nth picks the Nth match; wait seconds waits for it first); waittext waits until a text appears (tap=true taps it when found); ui without text returns the visible text nodes with coordinates and a clickable flag; shot captures and returns a local file (inline=true also returns base64); park moves the task back to the main display in the background, takeover moves it back and brings it to front; where tells which display a package is on; apps lists launchable apps; diag/info/log are diagnostics. Requires root or granted Shizuku.",
             "runtime",
             ToolClass.EXTRA,
@@ -135,8 +142,28 @@ object VirtualDisplayTool {
         override fun handle(ctx: ToolContext, args: JSONObject): JSONObject {
             val action = args.optString("action", "status").ifBlank { "status" }
             val pkg = args.optString("pkg", "")
+            val enabled = VirtualDisplay.isEnabled(ctx.context)
+            if (!enabled && action !in DISABLED_STILL_ALLOWED) {
+                return err(
+                    "VDISPLAY_DISABLED",
+                    "虚拟屏功能已关闭（设置 → 虚拟屏 的「启用虚拟屏」开关）。",
+                    "action", action,
+                    "nextActions" to JSONArray().put("打开 设置 → 虚拟屏，开启「启用虚拟屏」后重试"),
+                )
+            }
             return when (action) {
-                "status" -> reply(VirtualDisplay.status(ctx.context))
+                "status" -> {
+                    if (!enabled) {
+                        reply(
+                            JSONObject().put("ok", true).put("enabled", false).put("running", false)
+                                .put("note", "virtual display disabled by settings"),
+                        )
+                    } else {
+                        val st = VirtualDisplay.status(ctx.context)
+                        if (!st.has("enabled")) st.put("enabled", true)
+                        reply(st)
+                    }
+                }
                 "start" -> {
                     if (!VirtualDisplay.available()) return noChannel()
                     val depl = VirtualDisplay.deploy(ctx.context)

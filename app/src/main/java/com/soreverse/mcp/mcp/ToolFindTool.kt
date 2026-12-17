@@ -79,7 +79,10 @@ object ToolFindTool {
             val advNames = settings.toolAdvertiseNames
             val advCatSet = ToolAdvertise.catSet(advCats)
             val advNameSet = ToolAdvertise.nameSet(advNames)
-            val disabledSet = ToolAdvertise.disabledSet(settings.disabledTools)
+            val disabledSet = ToolAdvertise.effectiveDisabled(
+                ToolAdvertise.disabledSet(settings.disabledTools),
+                settings.virtualDisplayEnabled,
+            )
             if (presetKey.equals("list", true)) {
                 val arr = JSONArray()
                 ToolAdvertisePresets.all.forEach { p ->

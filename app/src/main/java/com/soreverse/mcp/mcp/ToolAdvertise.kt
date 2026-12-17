@@ -67,6 +67,14 @@ object ToolAdvertise {
     fun countOfPreset(preset: ToolAdvertisePresets.Preset, lean: Boolean, disabled: Set<String>): Int =
         count(preset.categories.toSet(), preset.names.toSet(), lean, disabled)
 
+    /**
+     * 叠加「功能级开关」后的有效禁用集合（目前只有虚拟屏总开关）：
+     * 关闭虚拟屏时 taffy_vdisplay 不广告 —— 与服务端的 disabledTools 同等对待，
+     * 但**不写进** settings.disabledTools（避免和用户手动禁用混淆，重新打开开关即恢复）。
+     */
+    fun effectiveDisabled(base: Set<String>, virtualDisplayEnabled: Boolean): Set<String> =
+        if (virtualDisplayEnabled || "taffy_vdisplay" in base) base else base + "taffy_vdisplay"
+
     /** 白名单里在目录中不存在的名字（工具改名或写错时，设置页据此提示，而不是静默少工具）。 */
     fun unknownNames(names: Set<String>): List<String> {
         if (names.isEmpty()) return emptyList()

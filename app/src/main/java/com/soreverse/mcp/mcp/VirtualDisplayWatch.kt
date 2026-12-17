@@ -4,6 +4,7 @@ import android.content.Context
 import com.soreverse.mcp.core.EngineProvider
 import com.soreverse.mcp.core.PermissionManager
 import com.soreverse.mcp.core.SettingsStore
+import com.soreverse.mcp.core.VirtualDisplay
 import com.soreverse.mcp.core.VirtualDisplayJob
 import com.soreverse.mcp.core.VirtualDisplayScript
 import org.json.JSONArray
@@ -168,6 +169,8 @@ internal object VirtualDisplayWatch {
     }
 
     fun ensureStarted(ctx: Context) {
+        // 虚拟屏功能关闭时不拉起监听线程（打开开关后由调用方再次 ensureStarted）
+        if (!VirtualDisplay.isEnabled(ctx)) return
         if (thread?.isAlive == true) return
         synchronized(lock) {
             if (thread?.isAlive == true) return
@@ -194,6 +197,11 @@ internal object VirtualDisplayWatch {
         var cached: List<Watch> = emptyList()
         while (true) {
             var hasEnabled = false
+            // 虚拟屏总开关关闭：不取日志、不轮询任何监听（线程仍存活，重新打开开关后自动继续）
+            if (!VirtualDisplay.isEnabled(ctx)) {
+                runCatching { Thread.sleep(5000L) }
+                continue
+            }
             runCatching {
                 val now = System.currentTimeMillis()
                 val f = file(ctx)

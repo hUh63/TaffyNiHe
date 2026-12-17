@@ -143,6 +143,10 @@ internal fun VirtualDisplayPage(
     var blackHint by remember { mutableStateOf(false) }
     /** 后台脚本进度（读进程内状态，零特权调用）。 */
     var jobBadge by remember { mutableStateOf("") }
+    // 虚拟屏功能总开关（设置 → 虚拟屏）：关闭后本页只保留开关，轮询/截图/MCP/后台监听全部停掉
+    var enabled by remember {
+        mutableStateOf(runCatching { com.soreverse.mcp.core.SettingsStore(ctx.applicationContext).virtualDisplayEnabled }.getOrDefault(true))
+    }
     val appFg = rememberAppForeground()
 
     LaunchedEffect(pkg) {
@@ -197,6 +201,31 @@ internal fun VirtualDisplayPage(
         }.getOrDefault("")
         if (st.optBoolean("running") && st.optString("pkg").isNotBlank() && pkg.isBlank()) {
             pkg = st.optString("pkg")
+        }
+    }
+
+    fun setEnabled(on: Boolean) {
+        enabled = on
+        runCatching { com.soreverse.mcp.core.SettingsStore(ctx.applicationContext).virtualDisplayEnabled = on }
+        if (on) {
+            runCatching { com.soreverse.mcp.mcp.VirtualDisplayWatch.ensureStarted(ctx) }
+        } else {
+            // 关闭：停掉后台脚本与虚拟屏本身，清掉错误与自动刷新
+            error = ""
+            autoShot = false
+            runCatching { VirtualDisplayJob.stop() }
+            scope.safeLaunch {
+                busy = ""
+                // 只有真的在跑才走特权调用；关闭态不做任何 shell（status/snapshot 会触发部署）
+                if (status?.optBoolean("running", false) == true) {
+                    withContext(Dispatchers.IO) { runCatchingCancellable { VirtualDisplay.stop(ctx) } }
+                }
+                status = null
+                tasks = emptyList()
+                shot = null
+                bitmap = null
+                jobBadge = ""
+            }
         }
     }
 
@@ -302,8 +331,8 @@ internal fun VirtualDisplayPage(
     }
 
     // 进入页面 / 回到前台：先拿状态；若已运行且还没有画面则顺手截一张
-    LaunchedEffect(appFg) {
-        if (!appFg) return@LaunchedEffect
+    LaunchedEffect(appFg, enabled) {
+        if (!appFg || !enabled) return@LaunchedEffect
         refreshStatusNow()
         if (status?.optBoolean("running", false) == true && bitmap == null) takeShot(auto = true)
         // 轻量轮询：只为更新「运行状态/已运行时长/当前应用/后台脚本进度」。
@@ -315,8 +344,8 @@ internal fun VirtualDisplayPage(
     }
 
     // 自动刷新画面（用户显式打开才跑）：3s 一张，与手动操作互斥，避免叠加截图
-    LaunchedEffect(autoShot, running, appFg) {
-        if (!autoShot || !running || !appFg) return@LaunchedEffect
+    LaunchedEffect(autoShot, running, appFg, enabled) {
+        if (!autoShot || !running || !appFg || !enabled) return@LaunchedEffect
         while (isActive) {
             delay(3000)
             if (busy.isEmpty()) takeShot(auto = true)
@@ -383,6 +412,21 @@ internal fun VirtualDisplayPage(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (zh) "启用虚拟屏功能" else "Enable virtual display",
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                if (zh) "关闭后本页操作隐藏、taffy_vdisplay 不再向 MCP 客户端广告，后台监听停转"
+                                else "When off, controls hide, taffy_vdisplay is not advertised to MCP clients and watchers pause",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(checked = enabled, onCheckedChange = { setEnabled(it) })
                     }
                     val s = status
                     if (s != null) {
@@ -461,6 +505,26 @@ internal fun VirtualDisplayPage(
                 }
             }
         }
+
+        if (!enabled) {
+            item("off") {
+                GlassGroup {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            if (zh) "虚拟屏已关闭" else "Virtual display is off",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            if (zh) "界面控制、MCP 工具（taffy_vdisplay）与后台日志监听均已停用；打开上面的开关即可恢复。"
+                            else "Controls, the taffy_vdisplay MCP tool and background log watchers are paused. Turn the switch above on to resume.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        if (enabled) {
 
         if (error.isNotBlank()) {
             item("error") {
@@ -908,6 +972,7 @@ internal fun VirtualDisplayPage(
                     }
                 }
             }
+        }
         }
     }
 

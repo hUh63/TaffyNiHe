@@ -796,17 +796,21 @@ internal fun McpToolListView(zh: Boolean, category: String?, onClose: () -> Unit
 
     // 客户端实际能看到的数量（lean / 分类收窄 / 禁用三者共同决定）：
     // App 里的清单始终是全量目录，不写清楚会让人以为「客户端少了一批工具」。
-    val advertisedNow = remember(disabledSet, settings.leanTools, settings.toolAdvertiseCategories, settings.toolAdvertiseNames) {
+    // 虚拟屏总开关关闭时 taffy_vdisplay 不广告（与设置里手动禁用区分：不写进 disabledTools）
+    val effectiveOff = remember(disabledSet, settings.virtualDisplayEnabled) {
+        com.soreverse.mcp.mcp.ToolAdvertise.effectiveDisabled(disabledSet, settings.virtualDisplayEnabled)
+    }
+    val advertisedNow = remember(effectiveOff, settings.leanTools, settings.toolAdvertiseCategories, settings.toolAdvertiseNames) {
         // 与服务端 tools() 同一份判定（ToolAdvertise）：含名字白名单，META 永远广告
         ToolAdvertise.count(
             ToolAdvertise.catSet(settings.toolAdvertiseCategories),
             ToolAdvertise.nameSet(settings.toolAdvertiseNames),
             settings.leanTools,
-            disabledSet,
+            effectiveOff,
         )
     }
     val narrowed = settings.leanTools || settings.toolAdvertiseCategories.isNotBlank() ||
-        settings.toolAdvertiseNames.isNotBlank() || disabledSet.isNotEmpty()
+        settings.toolAdvertiseNames.isNotBlank() || effectiveOff.isNotEmpty()
     // 广告范围的页内快捷切换：改完 settings 不会触发重组，用一个版本号把派生值带出来
     var scopeRev by remember { mutableStateOf(0) }
     val activePresetKey = remember(scopeRev, settings.toolAdvertiseCategories, settings.toolAdvertiseNames) {
@@ -833,7 +837,7 @@ internal fun McpToolListView(zh: Boolean, category: String?, onClose: () -> Unit
             subtitle = when {
                 disabledOnly -> if (zh) "已禁用 ${shown.size} 个" else "${shown.size} disabled"
                 // 注意：分支里的 if/else 必须写在同一行，换行会让 Kotlin 把 `else` 判给内层 if
-                disabledSet.isNotEmpty() -> if (zh) "共 ${shown.size} 个工具 · 禁用 ${disabledSet.size} · 客户端可见 $advertisedNow" else "${shown.size} tools (${disabledSet.size} disabled, $advertisedNow advertised)"
+                effectiveOff.isNotEmpty() -> if (zh) "共 ${shown.size} 个工具 · 禁用 ${effectiveOff.size} · 客户端可见 $advertisedNow" else "${shown.size} tools (${effectiveOff.size} disabled, $advertisedNow advertised)"
                 narrowed -> if (zh) "共 ${shown.size} 个工具 · 客户端可见 $advertisedNow" else "${shown.size} tools ($advertisedNow advertised)"
                 else -> if (zh) "共 ${shown.size} 个工具" else "${shown.size} tools"
             },

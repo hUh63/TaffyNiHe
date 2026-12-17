@@ -1347,12 +1347,12 @@ $historyRows
         val advCats = settings.toolAdvertiseCategories
         // 禁用的工具有变化时缓存必须失效，否则客户端继续看到旧列表
         val advNames = settings.toolAdvertiseNames
-        val key = "$includeCategory|$lean|${settings.apkMcpMergeTools}|${settings.apkMcpAutoProbe}|$mergedHash|${settings.disabledTools}|$advCats|$advNames"
+        val key = "$includeCategory|$lean|${settings.apkMcpMergeTools}|${settings.apkMcpAutoProbe}|$mergedHash|${settings.disabledTools}|${settings.virtualDisplayEnabled}|$advCats|$advNames"
         toolsCacheValue?.takeIf { toolsCacheKey == key }?.let { return it }
         val out = JSONArray()
         // 禁用集合只算一次：原来每个工具都 split 一遍 disabledTools（143 次字符串切分/分配），
         // 缓存未命中的首个 tools/list 请求会把这段白开销乘上工具总数。
-        val disabled = parseDisabledTools(settings)
+        val disabled = ToolAdvertise.effectiveDisabled(parseDisabledTools(settings), settings.virtualDisplayEnabled)
         val advCatSet = ToolAdvertise.catSet(advCats)
         val advNameSet = ToolAdvertise.nameSet(settings.toolAdvertiseNames)
         ToolCatalog.ALL.forEach { handler ->
@@ -1698,14 +1698,14 @@ $historyRows
 
     private fun unifiedToolDescriptor(): JSONObject {
         val settings = settingsRef
-        val disabled = parseDisabledTools(settings)
+        val disabled = ToolAdvertise.effectiveDisabled(parseDisabledTools(settings), settings.virtualDisplayEnabled)
         val advCats = settings.toolAdvertiseCategories
         val advNames = settings.toolAdvertiseNames
         val advCatSet = ToolAdvertise.catSet(advCats)
         val advNameSet = ToolAdvertise.nameSet(advNames)
         // 统一模式的描述里内嵌整份工具清单，字符串很大：配置不变时没必要每个请求都重建。
         // 缓存键用桥接指纹（不复制 ToolDef），命中时连 mergedTools() 都不用跑。
-        val key = "${settings.disabledTools}|$advCats|$advNames|${settings.leanTools}|${apkBridge.mergedSignature()}"
+        val key = "${settings.disabledTools}|${settings.virtualDisplayEnabled}|$advCats|$advNames|${settings.leanTools}|${apkBridge.mergedSignature()}"
         unifiedCacheValue?.takeIf { unifiedCacheKey == key }?.let { return it }
         val mergedNames = apkBridge.mergedTools().map { it.name }
         val allNames = mutableListOf<String>()

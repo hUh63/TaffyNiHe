@@ -100,6 +100,16 @@
         </service>
 
         <service
+            android:name=".service.VirtualDisplayFloatService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <!-- 虚拟屏悬浮小窗：在其他应用之上实时显示虚拟屏画面并注入点按/滑动 -->
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Floating mini-window mirroring the hidden virtual display with live frames and touch injection" />
+        </service>
+
+        <service
             android:name=".blutter.BlutterRunnerService"
             android:exported="false"
             android:isolatedProcess="true"

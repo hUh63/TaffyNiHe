@@ -1,0 +1,477 @@
+package com.soreverse.mcp.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.soreverse.mcp.MainActivity
+import com.soreverse.mcp.core.AppLog
+import com.soreverse.mcp.core.VdView
+import com.soreverse.mcp.core.VdViewMode
+import com.soreverse.mcp.core.VirtualDisplay
+import org.json.JSONObject
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * 虚拟屏**悬浮小窗**（类似系统小窗模式）：把虚拟屏画面挂到「其他应用之上」的悬浮窗里，
+ * 可拖动标题栏移动、拖右下角调节大小、钮收起/暂停/关闭，画面实时刷新；
+ * 在小窗画面上点按/拖动 = 直接向虚拟屏注入 tap/swipe（映射公式与页面共用 [VdView]）。
+ *
+ * 为什么用原生 View 而不是 Compose：Service 里挂 ComposeView 需要自造 LifecycleOwner，
+ * 宿主 App 切后台后容易崩；小窗只是「一张图 + 标题栏 + 缩放手柄」，原生 View 更稳更快。
+ */
+class VirtualDisplayFloatService : Service() {
+
+    companion object {
+        const val ACTION_STOP = "com.soreverse.mcp.action.VD_FLOAT_STOP"
+        private const val CHANNEL_ID = "taffy_vd_float"
+        private const val NOTIF_ID = 0x4144
+        private const val EXTRA_PKG = "pkg"
+
+        /** 小窗是否在显示（进程内；页面轮询/状态读取它）。 */
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
+        /** 启动小窗（需已授予悬浮窗权限；虚拟屏总开关关闭时拒绝）。 */
+        fun start(ctx: Context, pkg: String = ""): Boolean {
+            val app = ctx.applicationContext
+            if (!VirtualDisplay.isEnabled(app)) return false
+            if (!Settings.canDrawOverlays(app)) return false
+            return runCatching {
+                val i = Intent(app, VirtualDisplayFloatService::class.java).putExtra(EXTRA_PKG, pkg)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) app.startForegroundService(i) else app.startService(i)
+                true
+            }.getOrDefault(false)
+        }
+
+        fun stop(ctx: Context) {
+            runCatching {
+                val app = ctx.applicationContext
+                app.stopService(Intent(app, VirtualDisplayFloatService::class.java))
+            }
+        }
+
+        fun status(ctx: Context): JSONObject = JSONObject()
+            .put("running", isRunning)
+            .put("overlayGranted", Settings.canDrawOverlays(ctx))
+            .put("enabled", VirtualDisplay.isEnabled(ctx))
+    }
+
+    private var wm: WindowManager? = null
+    private var root: LinearLayout? = null
+    private var content: FrameLayout? = null
+    private var image: ImageView? = null
+    private var hint: TextView? = null
+    private var pauseBtn: TextView? = null
+    private var params: WindowManager.LayoutParams? = null
+
+    private val main = Handler(Looper.getMainLooper())
+    private val io = Executors.newSingleThreadExecutor()
+    private val alive = AtomicBoolean(true)
+    private val paused = AtomicBoolean(false)
+    private var pkg: String = ""
+    private var frameThread: Thread? = null
+
+    private var bmpW = 0
+    private var bmpH = 0
+    private var userResized = false
+    private var contentVisible = true
+    private var savedHeight = 0
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        pkg = ""
+        startAsForeground()
+        if (!Settings.canDrawOverlays(this)) {
+            AppLog.w("虚拟屏小窗", "没有悬浮窗权限，无法显示")
+            stopSelf()
+            return
+        }
+        isRunning = true
+        attachWindow()
+        startFrameLoop()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        val p = intent?.getStringExtra(EXTRA_PKG)
+        if (!p.isNullOrBlank()) pkg = p
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        alive.set(false)
+        isRunning = false
+        runCatching { frameThread?.interrupt() }
+        frameThread = null
+        root?.let { v -> runCatching { wm?.removeView(v) } }
+        root = null
+        runCatching { io.shutdownNow() }
+        super.onDestroy()
+    }
+
+    // ──────────────── 前台通知 ────────────────
+
+    private fun startAsForeground() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(CHANNEL_ID, "虚拟屏小窗", NotificationManager.IMPORTANCE_LOW)
+            ch.setShowBadge(false)
+            nm.createNotificationChannel(ch)
+        }
+        val pi = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notif: Notification = Notification.Builder(this, CHANNEL_ID)
+            .setContentTitle("塔菲逆核 · 虚拟屏小窗")
+            .setContentText("点此返回应用；小窗标题栏 ✕ 可关闭")
+            .setSmallIcon(android.R.drawable.ic_menu_manage)
+            .setContentIntent(pi)
+            .setOngoing(true)
+            .build()
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(NOTIF_ID, notif)
+        }
+    }
+
+    // ──────────────── 悬浮窗 ────────────────
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun screenW(): Int = resources.displayMetrics.widthPixels
+    private fun screenH(): Int = resources.displayMetrics.heightPixels
+
+    private fun attachWindow() {
+        val wm0 = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        wm = wm0
+        val initW = dp(180)
+        val initH = dp(360)
+        val lp = WindowManager.LayoutParams(
+            initW, initH,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = (screenW() - initW).coerceAtLeast(dp(8))
+            y = dp(120)
+        }
+        params = lp
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                cornerRadius = dp(12).toFloat()
+                setColor(Color.parseColor("#F2101216"))
+                setStroke(dp(1), Color.parseColor("#40FFFFFF"))
+            }
+            clipToOutline = true
+        }
+
+        // 标题栏（拖动手柄）
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), 0, dp(4), 0)
+        }
+        val handle = TextView(this).apply {
+            text = "⠿"
+            setTextColor(Color.parseColor("#B3FFFFFF"))
+            textSize = 13f
+            setPadding(dp(2), dp(2), dp(6), dp(2))
+        }
+        bar.addView(handle)
+        val title = TextView(this).apply {
+            text = "虚拟屏小窗"
+            setTextColor(Color.parseColor("#E6FFFFFF"))
+            textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        bar.addView(title, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val pause = TextView(this).apply {
+            text = "⏸"
+            setTextColor(Color.parseColor("#B3FFFFFF"))
+            textSize = 13f
+            setPadding(dp(7), dp(2), dp(7), dp(2))
+            setOnClickListener { togglePause() }
+        }
+        pauseBtn = pause
+        bar.addView(pause)
+        val minBtn = TextView(this).apply {
+            text = "▁"
+            setTextColor(Color.parseColor("#B3FFFFFF"))
+            textSize = 13f
+            setPadding(dp(7), dp(2), dp(7), dp(2))
+            setOnClickListener { toggleCollapse() }
+        }
+        bar.addView(minBtn)
+        val closeBtn = TextView(this).apply {
+            text = "✕"
+            setTextColor(Color.parseColor("#FF8A80"))
+            textSize = 13f
+            setPadding(dp(7), dp(2), dp(7), dp(2))
+            setOnClickListener { stopSelf() }
+        }
+        bar.addView(closeBtn)
+        bar.setOnTouchListener(DragListener())
+        container.addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(32)))
+
+        // 内容区：ImageView（画面）+ 提示文字 + 右下角缩放手柄
+        val frame = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+        }
+        val iv = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.BLACK)
+        }
+        iv.setOnTouchListener(ScreenTouchListener())
+        frame.addView(iv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        val tv = TextView(this).apply {
+            text = "等待画面…"
+            setTextColor(Color.parseColor("#80FFFFFF"))
+            textSize = 11f
+            gravity = Gravity.CENTER
+        }
+        frame.addView(tv, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        val corner = TextView(this).apply {
+            text = "◢"
+            setTextColor(Color.parseColor("#CCFFFFFF"))
+            textSize = 14f
+            setPadding(dp(6), dp(2), dp(4), dp(2))
+            setOnTouchListener(ResizeListener())
+        }
+        frame.addView(corner, FrameLayout.LayoutParams(dp(28), dp(28), Gravity.BOTTOM or Gravity.END))
+        content = frame
+        image = iv
+        hint = tv
+        container.addView(frame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        root = container
+        runCatching { wm0.addView(container, lp) }.onFailure { e ->
+            AppLog.w("虚拟屏小窗", "添加悬浮窗失败: ${e.message}")
+            stopSelf()
+        }
+    }
+
+    // ──────────────── 实时帧循环 ────────────────
+
+    private fun startFrameLoop() {
+        val t = Thread({
+            while (alive.get()) {
+                try {
+                    val app = applicationContext
+                    if (!VirtualDisplay.isEnabled(app)) {
+                        main.post { stopSelf() }
+                        break
+                    }
+                    if (paused.get()) {
+                        Thread.sleep(400)
+                        continue
+                    }
+                    val f = VirtualDisplay.liveFrame(app, pkg)
+                    val s = f?.shot
+                    if (f?.changed == true && s != null) {
+                        val bmp = runCatching { BitmapFactory.decodeFile(s.file.absolutePath) }.getOrNull()
+                        if (bmp != null) main.post { updateFrame(bmp) }
+                    } else {
+                        // 静止画面：设备侧只回 md5 相同，不整帧回传；也别把特权 shell 打满
+                        Thread.sleep(320)
+                    }
+                } catch (_: InterruptedException) {
+                    break
+                } catch (_: Throwable) {
+                    runCatching { Thread.sleep(600) }
+                }
+            }
+        }, "taffy-vd-float-frames").apply { isDaemon = true }
+        frameThread = t
+        t.start()
+    }
+
+    private fun updateFrame(bmp: Bitmap) {
+        if (!alive.get()) return
+        bmpW = bmp.width
+        bmpH = bmp.height
+        image?.setImageBitmap(bmp)
+        hint?.visibility = View.GONE
+        // 未手动调过尺寸时：按画面比例自动定高（像小窗一样贴合屏幕比例）
+        val lp = params ?: return
+        if (!userResized && contentVisible && bmpW > 0 && bmpH > 0) {
+            val titleH = dp(32)
+            val want = titleH + (lp.width.toLong() * bmpH / bmpW).toInt().coerceAtLeast(dp(120))
+            val newH = want.coerceAtMost(screenH() - dp(40))
+            if (kotlin.math.abs(newH - lp.height) > dp(4)) {
+                lp.height = newH
+                runCatching { wm?.updateViewLayout(root, lp) }
+            }
+        }
+    }
+
+    // ──────────────── 交互 ────────────────
+
+    private inner class DragListener : View.OnTouchListener {
+        private var downRawX = 0f
+        private var downRawY = 0f
+        private var startX = 0
+        private var startY = 0
+
+        override fun onTouch(v: View, e: MotionEvent): Boolean {
+            val lp = params ?: return false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = e.rawX
+                    downRawY = e.rawY
+                    startX = lp.x
+                    startY = lp.y
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val nx = startX + (e.rawX - downRawX).toInt()
+                    val ny = startY + (e.rawY - downRawY).toInt()
+                    val w = root?.width ?: lp.width
+                    lp.x = nx.coerceIn(-w + dp(48), screenW() - dp(48))
+                    lp.y = ny.coerceIn(0, (screenH() - dp(48)).coerceAtLeast(0))
+                    runCatching { wm?.updateViewLayout(root, lp) }
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> return true
+            }
+            return false
+        }
+    }
+
+    private inner class ResizeListener : View.OnTouchListener {
+        private var downRawX = 0f
+        private var downRawY = 0f
+        private var startW = 0
+        private var startH = 0
+
+        override fun onTouch(v: View, e: MotionEvent): Boolean {
+            val lp = params ?: return false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downRawX = e.rawX
+                    downRawY = e.rawY
+                    startW = lp.width
+                    startH = lp.height
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    userResized = true
+                    val nw = (startW + (e.rawX - downRawX).toInt()).coerceIn(dp(120), (screenW() * 0.92f).toInt())
+                    val nh = (startH + (e.rawY - downRawY).toInt()).coerceIn(dp(160), (screenH() * 0.92f).toInt())
+                    lp.width = nw
+                    lp.height = nh
+                    runCatching { wm?.updateViewLayout(root, lp) }
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> return true
+            }
+            return false
+        }
+    }
+
+    /** 画面上点按/拖动 → 虚拟屏注入（坐标换算与页面共用 [VdView]，小窗内始终用 FIT 适配）。 */
+    private inner class ScreenTouchListener : View.OnTouchListener {
+        private var downX = 0f
+        private var downY = 0f
+        private var lastX = 0f
+        private var lastY = 0f
+        private var moved = false
+        private var downAt = 0L
+
+        override fun onTouch(v: View, e: MotionEvent): Boolean {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.x
+                    downY = e.y
+                    lastX = e.x
+                    lastY = e.y
+                    moved = false
+                    downAt = System.currentTimeMillis()
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    lastX = e.x
+                    lastY = e.y
+                    if (Math.hypot((lastX - downX).toDouble(), (lastY - downY).toDouble()) > dp(5)) moved = true
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    val bw = bmpW
+                    val bh = bmpH
+                    if (bw > 0 && bh > 0) {
+                        val m = VdView.mapFor(VdViewMode.FIT, v.width.toFloat(), v.height.toFloat(), bw, bh)
+                        val app = applicationContext
+                        if (moved) {
+                            val (x1, y1) = m.toDevice(downX, downY, bw, bh)
+                            val (x2, y2) = m.toDevice(lastX, lastY, bw, bh)
+                            val ms = (System.currentTimeMillis() - downAt).toInt().coerceIn(80, 3000)
+                            io.execute { runCatching { VirtualDisplay.swipe(app, x1, y1, x2, y2, ms, pkg) } }
+                        } else {
+                            val (x, y) = m.toDevice(downX, downY, bw, bh)
+                            io.execute { runCatching { VirtualDisplay.tap(app, x, y, pkg) } }
+                        }
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> return true
+            }
+            return false
+        }
+    }
+
+    private fun togglePause() {
+        val p = !paused.get()
+        paused.set(p)
+        pauseBtn?.text = if (p) "▶" else "⏸"
+    }
+
+    private fun toggleCollapse() {
+        val lp = params ?: return
+        contentVisible = !contentVisible
+        content?.visibility = if (contentVisible) View.VISIBLE else View.GONE
+        if (contentVisible) {
+            if (savedHeight > 0) lp.height = savedHeight
+        } else {
+            savedHeight = lp.height
+            lp.height = dp(32)
+        }
+        runCatching { wm?.updateViewLayout(root, lp) }
+    }
+}

@@ -30,6 +30,21 @@ metrics 自适配。把任意应用 `am start --display <id>` 投上去之后：
 - 后台日志监听线程不再读 logcat（线程保留，打开开关后自动继续）；
 - 关闭时会把在跑的脚本与虚拟屏本身停掉，且不做任何特权 shell 调用（`status`/`snapshot` 不会触发部署）。
 
+## 实时显示 / 自适应视图 / 悬浮小窗（v1.8.44）
+
+- **实时显示**：画面卡片新增「实时显示」开关（与 3s 自动刷新互斥）。采用单飞循环（一帧完成再取下一帧），
+  静止画面设备侧只回 md5 相同（不整帧回传、也不硬刷特权 shell），画面变化时立刻下载刷新；
+  行内显示实时帧率。整帧传输分块从 160KB 提到 384KB（binder 限额内），往返次数降到 1/3；
+  实时帧固定覆盖写 `<shotDir>/live.png`，不产生一堆临时截图。
+- **自适应视图 / 自定义**：视图模式 适应（默认，等比完整、留黑边）/ 填满（等比裁切）/ 拉伸（非等比）/
+  自定义（双指缩放 50%~600% + 双指拖动平移，另有 −/+/复位 按钮）。映射公式抽成纯函数 `VdView`
+  （`core/VirtualDisplayView.kt`，含单测）——页面与悬浮小窗共用，任何适配模式下点按/滑动落点都准确。
+- **悬浮小窗**（类似系统小窗模式）：`VirtualDisplayFloatService`（前台服务 + TYPE_APPLICATION_OVERLAY）。
+  小窗可拖标题栏移动、拖右下角 ◢ 调节大小、▁ 收起成标题条、⏸ 暂停实时刷新、✕ 关闭；
+  画面实时刷新、按画面比例自动定高（手动调过尺寸后不再自动改）；在小窗画面上点按/拖动直接注入 tap/swipe。
+  MCP：`taffy_vdisplay action=float floatOn=true|false`。需要「显示在其他应用上层」权限；
+  虚拟屏总开关关闭时自动停掉小窗。
+
 ## 为什么必须走 root / Shizuku
 
 `DisplayManager.createVirtualDisplay` 只允许屏的 owner（进程 uid）承载其他应用的
@@ -334,3 +349,11 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
   `McpHttpServer` / `ToolFindTool` / `McpToolListView` / `SettingsServiceConfigPage` 同口径。
 - `taffy_vdisplay` 关闭态：查询/清理动作放行，其余返回 `VDISPLAY_DISABLED`；`status` 不再走特权 shell。
 - 日志监听：`ensureStarted` 与 `loop` 都看开关，关闭时不读 logcat。
+
+## v1.8.44 实时显示 + 自适应/自定义视图 + 悬浮小窗
+
+- `VirtualDisplay.liveFrame`：设备侧 md5 去重（静止不传整帧），固定覆盖写 live.png；分块 160KB→384KB。
+- `VdView` / `VdViewMode` 纯函数映射（FIT/FILL/STRETCH/CUSTOM）+ 单测 `VirtualDisplayViewTest`。
+- 页面：实时开关 + 帧率读数、视图模式 chip、自定义 −/+/复位 + 双指缩放平移（remoteTouch 支持双指）。
+- `VirtualDisplayFloatService`：悬浮小窗（移动/缩放/收起/暂停/关闭/点按滑动注入/自动定高），
+  `taffy_vdisplay action=float`；总开关关闭时停止小窗。

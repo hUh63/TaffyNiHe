@@ -1,3 +1,40 @@
+## 塔菲逆核 v1.8.44 —— 虚拟屏实时显示 + 自适应/自定义视图 + 悬浮小窗（小窗模式）
+
+### 实时显示
+- 画面卡片新增 **「实时显示」** 开关（与 3s「自动」刷新互斥）：
+  单飞循环「一帧取完再取下一帧」；静止画面设备侧只回 `UNCHANGED=1`（不整帧回传，也不会把特权 shell 打满），
+  画面一变立刻下载并刷新；开启时行内显示实时帧率（`实时 N fps`）。
+- 新增 `VirtualDisplay.liveFrame(ctx, pkg)`：设备侧 md5 去重 + 固定覆盖写 `<shotDir>/live.png`
+  （不产生一堆临时截图、不进 pruneShots 计数）。
+- 截图分块 `CHUNK` 160KB → 384KB（base64 约 512KB，仍在 binder 1MB 限额内）：
+  一帧整帧下载的 shell 往返次数降到 1/3，实时与普通截图都受益。
+
+### 自适应视图与自定义视图
+- 新增纯函数 `core/VirtualDisplayView.kt`（`VdViewMode` / `VdViewMap` / `VdView.mapFor`）：
+  - **适应**（自适应，默认）：等比完整显示、居中留黑边；
+  - **填满**：等比裁切铺满视图框；
+  - **拉伸**：非等比拉满；
+  - **自定义**：在适应基础上缩放 50%~600% + 平移（双指缩放/双指拖动，另有 − / + / 复位 按钮）。
+- 点击/滑动落点映射统一走 `VdView.mapFor().toDevice()`（裁剪/拉伸/缩放下都准确定位到设备画面像素）；
+  视图模式跨次打开记住（`vd_prefs/view_mode`）。
+- `remoteTouch` 支持多指：双指（仅自定义模式）缩放平移并吞掉事件，单指仍是 tap/swipe。
+- 新增单测 `VirtualDisplayViewTest`（7 条：模式回退/各模式映射/裁剪/缩放平移/越界夹紧/零输入安全）。
+
+### 悬浮小窗（类似系统小窗模式）
+- 新增 `service/VirtualDisplayFloatService`（前台服务，`TYPE_APPLICATION_OVERLAY`，specialUse）：
+  - 实时刷新虚拟屏画面（复用 `liveFrame`）；首次拿到画面按比例自动定高（手动调过尺寸后不再自动改）；
+  - 标题栏拖动移动（带屏幕边界夹紧）；右下角 ◢ 拖动调节大小（120dp~92% 屏宽/高）；
+  - ▁ 收起成标题条（再点恢复原高度）；⏸ 暂停/继续实时刷新；✕ 关闭；
+  - 在小窗画面上点按/拖动 = 直接向虚拟屏注入 tap/swipe（与页面共用 `VdView` 映射公式）；
+  - 虚拟屏总开关关闭时自动停止小窗。
+- 页面：画面卡片新增「悬浮窗」开关（无悬浮窗权限时提示并跳到系统授权页）；关闭虚拟屏总开关时一并关小窗。
+- MCP：`taffy_vdisplay action=float floatOn=true|false`（未授权返回 `overlay_permission_required`）。
+- Manifest 注册 `VirtualDisplayFloatService`（specialUse 子类型说明）。
+
+### 维护
+- 清理 GitHub 旧 Release / 旧 tag（只保留最新版）。
+
+---
 ## 塔菲逆核 v1.8.43 —— 虚拟屏总开关（单独启用/关闭）+ 广告/后台/MCP 联动 + 全仓同类问题排查
 
 ### 虚拟屏可以单独启用或关闭（深度融合）

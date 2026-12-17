@@ -44,8 +44,12 @@ internal object VirtualDisplay {
     private const val ASSET_JAR = "$ASSET_DIR/vd.jar"
     private const val ASSET_SH = "$ASSET_DIR/taffy-vd.sh"
 
-    /** 单块原始字节数：base64 后约 213KB，远小于 binder 事务上限（1MB）。 */
-    private const val CHUNK = 160 * 1024
+    /**
+     * 单块原始字节数：base64 后约 512KB，仍在 binder 事务上限（1MB）之内。
+     * 原来是 160KB（base64 213KB）—— 一帧 PNG 要 5~12 次 shell 往返，实时显示时往返开销比截图本身还大；
+     * 提到 384KB 后整帧传输的往返次数降到 1/3。
+     */
+    private const val CHUNK = 384 * 1024
 
     /** 单张截图上限（防止把整个内存吃满）。 */
     private const val MAX_REMOTE_BYTES = 48L * 1024 * 1024
@@ -371,6 +375,49 @@ internal object VirtualDisplay {
         // 拿到过一帧之后才认为「设备侧已有可对比的上一帧」；之前失败不算，否则界面可能一直空白
         shotSeen = true
         return Frame(true, shot)
+    }
+
+    /**
+     * 实时显示用的一帧：设备侧 md5 没变只回 changed=false（不回传整帧），变了才下载。
+     *
+     * 与 [shot] 的区别：
+     *  - 不强制取图（force 不传）→ 静止画面省掉整帧传输；
+     *  - 落盘固定写 `<shotDir>/live.png`（覆盖写，不产生一堆临时截图，也不进 pruneShots 计数）。
+     */
+    fun liveFrame(ctx: Context, pkg: String = "", timeoutSec: Long = 45): Frame? {
+        val m = call(ctx, "shot " + shq(pkg), timeoutSec)
+        if (m["OK"] == "false") return null
+        if (m["UNCHANGED"] == "1") return Frame(false, null)
+        val path = m["SHOT"] ?: return null
+        val size = m["SIZE"]?.toLongOrNull() ?: 0L
+        if (path.isBlank() || !path.startsWith(BASE)) return null
+        val bytes = readRemote(path, size)
+        exec("rm -f $path", 10)
+        if (bytes == null) return null
+        shotSeen = true
+        val dir = shotDir(ctx)
+        val f = File(dir, "live.png")
+        val okWrite = runCatching {
+            val tmp = File(dir, "live.png.tmp")
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(f)) {
+                f.writeBytes(bytes)
+                tmp.delete()
+            }
+        }.isSuccess
+        if (!okWrite) return null
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        return Frame(
+            true,
+            Shot(
+                f,
+                opts.outWidth.coerceAtLeast(0),
+                opts.outHeight.coerceAtLeast(0),
+                bytes.size.toLong(),
+                m["DISPLAY"]?.toIntOrNull() ?: -1,
+            ),
+        )
     }
 
     /**

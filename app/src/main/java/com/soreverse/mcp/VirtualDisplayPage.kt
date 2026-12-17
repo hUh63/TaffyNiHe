@@ -64,6 +64,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -81,6 +82,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.soreverse.mcp.core.UiTree
+import com.soreverse.mcp.core.VdView
+import com.soreverse.mcp.core.VdViewMode
 import com.soreverse.mcp.core.VirtualDisplay
 import com.soreverse.mcp.core.VirtualDisplayJob
 import com.soreverse.mcp.core.runCatchingCancellable
@@ -133,6 +136,14 @@ internal fun VirtualDisplayPage(
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     var apps by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
     var autoShot by rememberSaveable { mutableStateOf(false) }
+    // 实时显示（单飞循环，设备侧 md5 去重省整帧传输）+ 帧率读数
+    var realtime by rememberSaveable { mutableStateOf(false) }
+    var liveFps by remember { mutableStateOf(0) }
+    // 视图适配模式（fit 自适应 / fill 填满 / stretch 拉伸 / custom 自定义缩放平移），跨次打开记住
+    var viewMode by rememberSaveable { mutableStateOf(runCatching { vdPrefs.getString("view_mode", "fit") ?: "fit" }.getOrDefault("fit")) }
+    var zoom by remember { mutableStateOf(1f) }
+    var pan by remember { mutableStateOf(Offset.Zero) }
+    var floatOn by remember { mutableStateOf(runCatching { com.soreverse.mcp.service.VirtualDisplayFloatService.isRunning }.getOrDefault(false)) }
     var tasks by remember { mutableStateOf<List<VirtualDisplay.TaskRow>>(emptyList()) }
     var fullView by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
@@ -199,6 +210,7 @@ internal fun VirtualDisplayPage(
             val js = VirtualDisplayJob.status()
             if (js.optBoolean("running", false)) "${js.optInt("index", 0)}/${js.optInt("total", 0)}" else ""
         }.getOrDefault("")
+        floatOn = runCatching { com.soreverse.mcp.service.VirtualDisplayFloatService.isRunning }.getOrDefault(false)
         if (st.optBoolean("running") && st.optString("pkg").isNotBlank() && pkg.isBlank()) {
             pkg = st.optString("pkg")
         }
@@ -214,6 +226,8 @@ internal fun VirtualDisplayPage(
             error = ""
             autoShot = false
             runCatching { VirtualDisplayJob.stop() }
+            runCatching { com.soreverse.mcp.service.VirtualDisplayFloatService.stop(ctx) }
+            floatOn = false
             scope.safeLaunch {
                 busy = ""
                 // 只有真的在跑才走特权调用；关闭态不做任何 shell（status/snapshot 会触发部署）
@@ -330,6 +344,31 @@ internal fun VirtualDisplayPage(
         }
     }
 
+    /** 开/关悬浮小窗（没有悬浮窗权限时引导去系统授权页）。 */
+    fun toggleFloat() {
+        val svc = com.soreverse.mcp.service.VirtualDisplayFloatService
+        if (floatOn || svc.isRunning) {
+            svc.stop(ctx)
+            floatOn = false
+            return
+        }
+        if (!android.provider.Settings.canDrawOverlays(ctx)) {
+            error = if (zh) "需要「显示在其他应用上层」权限：请在系统设置里允许塔菲逆核显示悬浮窗后重试"
+            else "Overlay permission required: allow 'Display over other apps' and retry"
+            runCatching {
+                val i = Intent(
+                    android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    android.net.Uri.parse("package:" + ctx.packageName),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                ctx.startActivity(i)
+            }
+            return
+        }
+        val started = svc.start(ctx, pkg)
+        floatOn = started
+        if (!started) error = if (zh) "悬浮窗启动失败" else "Failed to start floating window"
+    }
+
     // 进入页面 / 回到前台：先拿状态；若已运行且还没有画面则顺手截一张
     LaunchedEffect(appFg, enabled) {
         if (!appFg || !enabled) return@LaunchedEffect
@@ -344,12 +383,53 @@ internal fun VirtualDisplayPage(
     }
 
     // 自动刷新画面（用户显式打开才跑）：3s 一张，与手动操作互斥，避免叠加截图
-    LaunchedEffect(autoShot, running, appFg, enabled) {
-        if (!autoShot || !running || !appFg || !enabled) return@LaunchedEffect
+    LaunchedEffect(autoShot, running, appFg, enabled, realtime) {
+        if (!autoShot || realtime || !running || !appFg || !enabled) return@LaunchedEffect
         while (isActive) {
             delay(3000)
             if (busy.isEmpty()) takeShot(auto = true)
         }
+    }
+
+    // 实时显示：单飞循环（一帧完成再取下一帧）。静止画面设备侧只算 md5 不回传整帧（changed=false），
+    // 变了才下载并解码 —— 不靠固定轮询间隔硬刷特权 shell，画面越活跃帧率越高。
+    LaunchedEffect(realtime, running, appFg, enabled) {
+        if (!realtime || !running || !appFg || !enabled) return@LaunchedEffect
+        var frames = 0
+        var t0 = System.currentTimeMillis()
+        liveFps = 0
+        while (isActive) {
+            val f = withContext(Dispatchers.IO) {
+                runCatchingCancellable { VirtualDisplay.liveFrame(ctx, pkg) }.getOrNull()
+            }
+            val s = f?.shot
+            if (f?.changed == true && s != null) {
+                val b = withContext(Dispatchers.IO) {
+                    runCatching { BitmapFactory.decodeFile(s.file.absolutePath) }.getOrNull()
+                }
+                if (b != null) {
+                    shot = s
+                    bitmap = b
+                    blackHint = com.soreverse.mcp.core.ScreenLuma.looksBlack(b)
+                    frames++
+                    val now = System.currentTimeMillis()
+                    if (now - t0 >= 2000) {
+                        liveFps = ((frames * 1000L) / (now - t0)).toInt()
+                        frames = 0
+                        t0 = now
+                    }
+                }
+            } else {
+                delay(350)
+            }
+        }
+    }
+
+    // 视图模式变化：记住选择并把自定义缩放/平移复位
+    LaunchedEffect(viewMode) {
+        runCatching { vdPrefs.edit().putString("view_mode", viewMode).apply() }
+        zoom = 1f
+        pan = Offset.Zero
     }
 
     // 应用列表只加载一次（查询 launcher 应用，按名称排序）
@@ -748,6 +828,7 @@ internal fun VirtualDisplayPage(
             }
 
             item("screen") {
+                val vmMode = VdViewMode.of(viewMode)
                 GlassGroup(title = if (zh) "画面" else "Screen") {
                     Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (blackHint) {
@@ -770,16 +851,79 @@ internal fun VirtualDisplayPage(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(
-                                if (zh) "自动刷新" else "Auto",
+                                if (zh) {
+                                    if (realtime && running && liveFps > 0) "实时 $liveFps fps" else "实时显示"
+                                } else "Live",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (realtime) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Spacer(Modifier.width(6.dp))
                             Switch(
-                                checked = autoShot,
-                                onCheckedChange = { autoShot = it },
-                                enabled = running,
+                                checked = realtime,
+                                onCheckedChange = { v ->
+                                    realtime = v
+                                    if (v) autoShot = false
+                                },
+                                enabled = running && enabled,
                             )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                if (zh) "视图" else "View",
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                if (zh) "悬浮窗" else "Float",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (floatOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Switch(
+                                checked = floatOn,
+                                onCheckedChange = { toggleFloat() },
+                                enabled = running && enabled,
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (zh) "自动" else "Auto",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Switch(
+                                checked = autoShot,
+                                onCheckedChange = { v ->
+                                    autoShot = v
+                                    if (v) realtime = false
+                                },
+                                enabled = running && enabled && !realtime,
+                            )
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            VdViewMode.entries.forEach { m ->
+                                val on = vmMode == m
+                                RemoteKey((if (zh) m.zh else m.en) + (if (on) " ✓" else ""), null, true) {
+                                    viewMode = m.key
+                                }
+                            }
+                            if (vmMode == VdViewMode.CUSTOM && bitmap != null) {
+                                RemoteKey("−", null, true) { zoom = (zoom / 1.25f).coerceIn(0.5f, 6f) }
+                                Text(
+                                    "${(zoom * 100).toInt()}%",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                RemoteKey("+", null, true) { zoom = (zoom * 1.25f).coerceIn(0.5f, 6f) }
+                                RemoteKey(if (zh) "复位" else "Reset", null, true) {
+                                    zoom = 1f
+                                    pan = Offset.Zero
+                                }
+                            }
                         }
                         val bmp = bitmap
                         if (bmp == null) {
@@ -798,54 +942,86 @@ internal fun VirtualDisplayPage(
                                 )
                             }
                         } else {
-                            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                BoxWithConstraints {
-                                    val maxH = 470.dp
-                                    val ratio = if (bmp.height > 0) bmp.width.toFloat() / bmp.height else 0.5f
-                                    val w = if (maxWidth / ratio <= maxH) maxWidth else maxH * ratio
-                                    Box(
+                            val ratio = if (bmp.height > 0) bmp.width.toFloat() / bmp.height else 0.5f
+                            // 自定义视图的双指缩放/平移回调（单指仍是 tap/swipe）
+                            val xform: ((Float, Offset) -> Unit)? = if (vmMode == VdViewMode.CUSTOM) {
+                                { z, d ->
+                                    zoom = (zoom * z).coerceIn(0.5f, 6f)
+                                    pan = Offset(pan.x + d.x, pan.y + d.y)
+                                }
+                            } else {
+                                null
+                            }
+                            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                                val maxH = 470.dp
+                                val fitW = if (maxWidth / ratio <= maxH) maxWidth else maxH * ratio
+                                val boxMod = if (vmMode == VdViewMode.FIT) {
+                                    Modifier.width(fitW).aspectRatio(ratio)
+                                } else {
+                                    Modifier.fillMaxWidth().height(400.dp)
+                                }
+                                Box(
+                                    boxMod
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(Color.Black, RoundedCornerShape(8.dp))
+                                        .onSizeChanged { boxSize = it }
+                                        .pointerInput(bmp, vmMode) {
+                                            remoteTouch(
+                                                onTap = { off ->
+                                                    if (boxSize.width > 0 && boxSize.height > 0) {
+                                                        val m = VdView.mapFor(
+                                                            vmMode, boxSize.width.toFloat(), boxSize.height.toFloat(),
+                                                            bmp.width, bmp.height, zoom, pan.x, pan.y,
+                                                        )
+                                                        val (vx, vy) = m.toDevice(off.x, off.y, bmp.width, bmp.height)
+                                                        tapAt(vx, vy)
+                                                    }
+                                                },
+                                                onSwipe = { a, b, ms ->
+                                                    if (boxSize.width > 0 && boxSize.height > 0) {
+                                                        val m = VdView.mapFor(
+                                                            vmMode, boxSize.width.toFloat(), boxSize.height.toFloat(),
+                                                            bmp.width, bmp.height, zoom, pan.x, pan.y,
+                                                        )
+                                                        val (x1, y1) = m.toDevice(a.x, a.y, bmp.width, bmp.height)
+                                                        val (x2, y2) = m.toDevice(b.x, b.y, bmp.width, bmp.height)
+                                                        rec(
+                                                            JSONObject().put("action", "swipe")
+                                                                .put("x1", x1).put("y1", y1)
+                                                                .put("x2", x2).put("y2", y2)
+                                                                .put("durationMs", ms),
+                                                        )
+                                                        perform("swipe") { VirtualDisplay.swipe(ctx, x1, y1, x2, y2, ms, pkg) }
+                                                    }
+                                                },
+                                                onTransform = xform,
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    val imgMod = if (vmMode == VdViewMode.CUSTOM) {
                                         Modifier
-                                            .width(w)
-                                            .aspectRatio(ratio)
-                                            .onSizeChanged { boxSize = it }
-                                            .pointerInput(bmp) {
-                                                remoteTouch(
-                                                    onTap = { off ->
-                                                        val bw = bmp.width
-                                                        val bh = bmp.height
-                                                        if (boxSize.width > 0 && boxSize.height > 0) {
-                                                            val vx = (off.x / boxSize.width * bw).toInt().coerceIn(0, bw - 1)
-                                                            val vy = (off.y / boxSize.height * bh).toInt().coerceIn(0, bh - 1)
-                                                            tapAt(vx, vy)
-                                                        }
-                                                    },
-                                                    onSwipe = { a, b, ms ->
-                                                        val bw = bmp.width
-                                                        val bh = bmp.height
-                                                        if (boxSize.width > 0 && boxSize.height > 0) {
-                                                            val x1 = (a.x / boxSize.width * bw).toInt().coerceIn(0, bw - 1)
-                                                            val y1 = (a.y / boxSize.height * bh).toInt().coerceIn(0, bh - 1)
-                                                            val x2 = (b.x / boxSize.width * bw).toInt().coerceIn(0, bw - 1)
-                                                            val y2 = (b.y / boxSize.height * bh).toInt().coerceIn(0, bh - 1)
-                                                            rec(
-                                                                JSONObject().put("action", "swipe")
-                                                                    .put("x1", x1).put("y1", y1)
-                                                                    .put("x2", x2).put("y2", y2)
-                                                                    .put("durationMs", ms),
-                                                            )
-                                                            perform("swipe") { VirtualDisplay.swipe(ctx, x1, y1, x2, y2, ms, pkg) }
-                                                        }
-                                                    },
-                                                )
-                                            },
-                                    ) {
-                                        Image(
-                                            bitmap = bmp.asImageBitmap(),
-                                            contentDescription = null,
-                                            modifier = Modifier.fillMaxSize(),
-                                            contentScale = ContentScale.FillBounds,
-                                        )
+                                            .fillMaxSize()
+                                            .graphicsLayer(
+                                                scaleX = zoom,
+                                                scaleY = zoom,
+                                                translationX = pan.x,
+                                                translationY = pan.y,
+                                            )
+                                    } else {
+                                        Modifier.fillMaxSize()
                                     }
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = null,
+                                        modifier = imgMod,
+                                        contentScale = when (vmMode) {
+                                            VdViewMode.FIT -> ContentScale.FillBounds
+                                            VdViewMode.FILL -> ContentScale.Crop
+                                            VdViewMode.STRETCH -> ContentScale.FillBounds
+                                            VdViewMode.CUSTOM -> ContentScale.Fit
+                                        },
+                                    )
                                 }
                             }
                         }
@@ -1303,6 +1479,7 @@ private fun RemoteKey(
 private suspend fun PointerInputScope.remoteTouch(
     onTap: (Offset) -> Unit,
     onSwipe: (Offset, Offset, Int) -> Unit,
+    onTransform: ((Float, Offset) -> Unit)? = null,
 ) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
@@ -1310,18 +1487,51 @@ private suspend fun PointerInputScope.remoteTouch(
         val started = System.currentTimeMillis()
         var last = start
         var moved = false
+        var multi = false
+        var haveTwo = false
+        var prev1 = Offset.Zero
+        var prev2 = Offset.Zero
         while (true) {
             val ev = awaitPointerEvent()
+            val pressed = ev.changes.filter { it.pressed }
+            if (pressed.size >= 2) {
+                // 双指：自定义视图的缩放/平移（单指仍是 tap/swipe）
+                multi = true
+                moved = true
+                if (onTransform != null) {
+                    val p1 = pressed[0].position
+                    val p2 = pressed[1].position
+                    if (!haveTwo) {
+                        haveTwo = true
+                        prev1 = p1
+                        prev2 = p2
+                    } else {
+                        val prevD = (prev1 - prev2).getDistance().coerceAtLeast(1f)
+                        val curD = (p1 - p2).getDistance()
+                        val prevC = (prev1 + prev2) / 2f
+                        val curC = (p1 + p2) / 2f
+                        onTransform(curD / prevD, curC - prevC)
+                        prev1 = p1
+                        prev2 = p2
+                    }
+                }
+                ev.changes.forEach { it.consume() }
+                continue
+            }
+            haveTwo = false
             val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
             if (ch.pressed) {
-                last = ch.position
-                if ((last - start).getDistance() > 18f) moved = true
+                if (!multi) {
+                    last = ch.position
+                    if ((last - start).getDistance() > 18f) moved = true
+                }
                 ch.consume()
             } else {
                 ch.consume()
                 break
             }
         }
+        if (multi) return@awaitEachGesture
         val dt = (System.currentTimeMillis() - started).toInt()
         if (moved) onSwipe(start, last, dt.coerceIn(80, 3000)) else onTap(start)
     }

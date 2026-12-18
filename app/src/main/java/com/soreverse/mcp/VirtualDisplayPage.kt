@@ -127,7 +127,7 @@ internal fun VirtualDisplayPage(
     var shot by remember { mutableStateOf<VirtualDisplay.Shot?>(null) }
     // 最近一帧画面放在 State 对象里：只给「画面区 / 全屏对话框」这些叶子读，
     // 不让顶层 composable 直接读值 —— 否则实时帧流 30~60fps 每帧都把整个页面重组一遍。
-    val frame = remember { mutableStateOf<Bitmap?>(null) }
+    val frameState = remember { mutableStateOf<Bitmap?>(null) }
     var logs by remember { mutableStateOf("") }
     var showApps by remember { mutableStateOf(false) }
     var showText by remember { mutableStateOf(false) }
@@ -253,7 +253,7 @@ internal fun VirtualDisplayPage(
                 status = null
                 tasks = emptyList()
                 shot = null
-                frame.value = null
+                frameState.value = null
                 jobBadge = ""
             }
         }
@@ -280,7 +280,7 @@ internal fun VirtualDisplayPage(
             val bmp = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(s.file.absolutePath) }
             busy = ""
             shot = s
-            frame.value = bmp
+            frameState.value = bmp
             blackHint = bmp != null && com.soreverse.mcp.core.ScreenLuma.looksBlack(bmp)
             if (bmp == null) error = if (zh) "截图解码失败" else "Decode failed"
         }
@@ -389,7 +389,7 @@ internal fun VirtualDisplayPage(
     LaunchedEffect(appFg, enabled) {
         if (!appFg || !enabled) return@LaunchedEffect
         refreshStatusNow()
-        if (status?.optBoolean("running", false) == true && frame.value == null) takeShot(auto = true)
+        if (status?.optBoolean("running", false) == true && frameState.value == null) takeShot(auto = true)
         // 轻量轮询：只为更新「运行状态/已运行时长/当前应用/后台脚本进度」。
         // 状态本来就是分钟级变化的事件，2.5s 一次纯属浪费一次特权 shell —— 4s/10s 足够。
         while (isActive) {
@@ -429,7 +429,7 @@ internal fun VirtualDisplayPage(
                     maxWidth = prof.width,
                     owner = streamOwner,
                     onFrame = { b ->
-                        frame.value = b
+                        frameState.value = b
                         val now = System.currentTimeMillis()
                         if (now - lastLumaAt >= 800L) {
                             lastLumaAt = now
@@ -465,7 +465,7 @@ internal fun VirtualDisplayPage(
                     }
                     if (b != null) {
                         shot = s
-                        frame.value = b
+                        frameState.value = b
                         blackHint = com.soreverse.mcp.core.ScreenLuma.looksBlack(b)
                         frames++
                         val now = System.currentTimeMillis()
@@ -779,7 +779,7 @@ internal fun VirtualDisplayPage(
                                 delay(1600)
                                 val sh = VirtualDisplay.shot(ctx, "com.android.settings", force = true)?.shot
                                 if (sh != null) {
-                                    frame.value = BitmapFactory.decodeFile(sh.file.absolutePath)
+                                    frameState.value = BitmapFactory.decodeFile(sh.file.absolutePath)
                                     shot = sh
                                 }
                                 JSONObject().put("ok", l.optBoolean("ok", false)).put("launch", l)
@@ -994,7 +994,7 @@ internal fun VirtualDisplayPage(
                                     viewMode = m.key
                                 }
                             }
-                            if (vmMode == VdViewMode.CUSTOM && frame.value != null) {
+                            if (vmMode == VdViewMode.CUSTOM && frameState.value != null) {
                                 RemoteKey("−", null, true) { zoom = (zoom / 1.25f).coerceIn(0.5f, 6f) }
                                 Text(
                                     "${(zoom * 100).toInt()}%",
@@ -1058,7 +1058,7 @@ internal fun VirtualDisplayPage(
                                 color = MaterialTheme.colorScheme.error,
                             )
                         }
-                        val bmp = frame.value
+                        val bmp = frameState.value
                         if (bmp == null) {
                             Box(
                                 Modifier
@@ -1223,13 +1223,13 @@ internal fun VirtualDisplayPage(
                                     val f = VirtualDisplay.waitFrame(ctx, pkg, 20)
                                     val s2 = f?.shot
                                     if (s2 != null) {
-                                        frame.value = BitmapFactory.decodeFile(s2.file.absolutePath)
+                                        frameState.value = BitmapFactory.decodeFile(s2.file.absolutePath)
                                         shot = s2
                                     }
                                     JSONObject().put("ok", f != null).put("changed", f?.changed ?: false)
                                 }
                             }
-                            RemoteKey(if (zh) "全屏" else "Zoom", null, frame.value != null) { fullView = true }
+                            RemoteKey(if (zh) "全屏" else "Zoom", null, frameState.value != null) { fullView = true }
                             RemoteKey(
                                 if (recording) (if (zh) "停止录制" else "Stop rec") else (if (zh) "录制" else "Rec"),
                                 null,
@@ -1311,7 +1311,7 @@ internal fun VirtualDisplayPage(
 
     // 全屏对话框单独成 composable：帧位图只在它里面读，页面顶层不随帧重组
     if (fullView) {
-        VdFullViewDialog(frame, zh) { fullView = false }
+        VdFullViewDialog(frameState, zh) { fullView = false }
     }
 
     if (showApps) {
@@ -1661,8 +1661,8 @@ private suspend fun PointerInputScope.remoteTouch(
 
 /** 全屏看虚拟屏画面（双指缩放/平移）；帧 State 在内部读取，避免整个设置页随帧重组。 */
 @Composable
-private fun VdFullViewDialog(frame: State<Bitmap?>, zh: Boolean, onDismiss: () -> Unit) {
-    val bmp = frame.value ?: return
+private fun VdFullViewDialog(frameState: State<Bitmap?>, zh: Boolean, onDismiss: () -> Unit) {
+    val bmp = frameState.value ?: return
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),

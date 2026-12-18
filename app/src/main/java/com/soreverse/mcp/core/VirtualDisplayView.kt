@@ -29,11 +29,21 @@ internal class VdViewMap(
     val sx: Float,
     val sy: Float,
 ) {
-    /** 把视图框内的触点（px）换算为画面像素坐标，并夹在画面范围内（不会越界注入）。 */
-    fun toDevice(x: Float, y: Float, bw: Int, bh: Int): Pair<Int, Int> {
+    /**
+     * 把视图框内的触点（px）换算为**设备画面像素**坐标，并夹在画面范围内（不会越界注入）。
+     *
+     * [bw]/[bh] 是当前位图尺寸（可能已被帧流下采样，如 540x1200），[dw]/[dh] 是虚拟屏真实显示
+     * 尺寸（1080x2400）。带实时帧流时两者不同：不按真实尺寸缩放的话，点击只会落在屏幕左上角
+     * 那一小块（半个屏都点不到）。[dw]/[dh] <= 0 表示未知（截图/轮询帧本身就是全尺寸）→ 按位图尺寸。
+     */
+    fun toDevice(x: Float, y: Float, bw: Int, bh: Int, dw: Int = 0, dh: Int = 0): Pair<Int, Int> {
         if (bw <= 0 || bh <= 0) return 0 to 0
-        val dx = ((x - offX) / sx).toInt().coerceIn(0, bw - 1)
-        val dy = ((y - offY) / sy).toInt().coerceIn(0, bh - 1)
+        val tw = if (dw > 0) dw else bw
+        val th = if (dh > 0) dh else bh
+        val rx = tw.toFloat() / bw
+        val ry = th.toFloat() / bh
+        val dx = (((x - offX) / sx) * rx).toInt().coerceIn(0, tw - 1)
+        val dy = (((y - offY) / sy) * ry).toInt().coerceIn(0, th - 1)
         return dx to dy
     }
 }

@@ -60,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -837,12 +838,15 @@ internal fun VirtualDisplayPage(
                             }
                         }
                         Text(
-                            if (zh) "停放 = 搬回主屏但不抢前台；接管 = 搬回并置前。任务结束建议先停放再停止。"
-                            else "Park = move back to main display without taking focus. Take over = move back and focus. Park before stopping.",
+                            if (zh) "停放 = 搬回主屏但不抢前台；接管 = 搬回并置前。任务结束建议先停放再停止。在虚拟屏里启动/操控只作用于虚拟屏，不会把手机切到该应用。"
+                            else "Park = move back to main display without taking focus. Take over = move back and focus. Park before stopping. Launching/controlling here stays inside the virtual display and never brings the app to your phone's foreground.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             OutlinedButton(onClick = { onDest(SettingsDest.Capture) }, enabled = busy.isEmpty()) {
                                 Text(if (zh) "抓包" else "Capture", style = MaterialTheme.typography.labelSmall)
                             }
@@ -854,6 +858,12 @@ internal fun VirtualDisplayPage(
                             }
                             OutlinedButton(onClick = { askAi() }, enabled = busy.isEmpty()) {
                                 Text(if (zh) "问 AI" else "Ask AI", style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedButton(
+                                onClick = { perform("reclaim") { VirtualDisplay.reclaim(ctx, pkg) } },
+                                enabled = busy.isEmpty() && pkg.isNotBlank(),
+                            ) {
+                                Text(if (zh) "拉回虚拟屏" else "Reclaim", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -1062,6 +1072,9 @@ internal fun VirtualDisplayPage(
                                 )
                             }
                         } else {
+                            // 实时帧流每帧都是新 Bitmap：手势闭包用 rememberUpdatedState 取最新帧，
+                            // 不能让 bitmap 当 pointerInput 的 key（否则每帧重启手势，实时画面里点不动）
+                            val bmpNow = rememberUpdatedState(bmp)
                             val ratio = if (bmp.height > 0) bmp.width.toFloat() / bmp.height else 0.5f
                             // 自定义视图的双指缩放/平移回调（单指仍是 tap/swipe）
                             val xform: ((Float, Offset) -> Unit)? = if (vmMode == VdViewMode.CUSTOM) {
@@ -1088,26 +1101,44 @@ internal fun VirtualDisplayPage(
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(Color.Black, RoundedCornerShape(8.dp))
                                         .onSizeChanged { boxSize = it }
-                                        .pointerInput(bmp, vmMode) {
+                                        // key 里不能放 bmp：实时帧流每帧都是新位图，key 一变 Compose 就取消并重启
+                                        // 手势协程 —— 按下还没抬手就被打断，实时画面里点不动/滑不动。
+                                        .pointerInput(vmMode) {
                                             remoteTouch(
                                                 onTap = { off ->
-                                                    if (boxSize.width > 0 && boxSize.height > 0) {
+                                                    val bb = bmpNow.value
+                                                    if (bb != null && bb.width > 0 && bb.height > 0 &&
+                                                        boxSize.width > 0 && boxSize.height > 0
+                                                    ) {
                                                         val m = VdView.mapFor(
                                                             vmMode, boxSize.width.toFloat(), boxSize.height.toFloat(),
-                                                            bmp.width, bmp.height, zoom, pan.x, pan.y,
+                                                            bb.width, bb.height, zoom, pan.x, pan.y,
                                                         )
-                                                        val (vx, vy) = m.toDevice(off.x, off.y, bmp.width, bmp.height)
+                                                        // 帧流位图是下采样的：按虚拟屏真实尺寸把坐标换算回设备坐标
+                                                        val (vx, vy) = m.toDevice(
+                                                            off.x, off.y, bb.width, bb.height,
+                                                            VirtualDisplayStream.deviceWidth, VirtualDisplayStream.deviceHeight,
+                                                        )
                                                         tapAt(vx, vy)
                                                     }
                                                 },
                                                 onSwipe = { a, b, ms ->
-                                                    if (boxSize.width > 0 && boxSize.height > 0) {
+                                                    val bb = bmpNow.value
+                                                    if (bb != null && bb.width > 0 && bb.height > 0 &&
+                                                        boxSize.width > 0 && boxSize.height > 0
+                                                    ) {
                                                         val m = VdView.mapFor(
                                                             vmMode, boxSize.width.toFloat(), boxSize.height.toFloat(),
-                                                            bmp.width, bmp.height, zoom, pan.x, pan.y,
+                                                            bb.width, bb.height, zoom, pan.x, pan.y,
                                                         )
-                                                        val (x1, y1) = m.toDevice(a.x, a.y, bmp.width, bmp.height)
-                                                        val (x2, y2) = m.toDevice(b.x, b.y, bmp.width, bmp.height)
+                                                        val (x1, y1) = m.toDevice(
+                                                            a.x, a.y, bb.width, bb.height,
+                                                            VirtualDisplayStream.deviceWidth, VirtualDisplayStream.deviceHeight,
+                                                        )
+                                                        val (x2, y2) = m.toDevice(
+                                                            b.x, b.y, bb.width, bb.height,
+                                                            VirtualDisplayStream.deviceWidth, VirtualDisplayStream.deviceHeight,
+                                                        )
                                                         rec(
                                                             JSONObject().put("action", "swipe")
                                                                 .put("x1", x1).put("y1", y1)

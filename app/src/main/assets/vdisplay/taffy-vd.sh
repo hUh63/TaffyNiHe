@@ -50,21 +50,26 @@ app_process_bin() {
   else echo /system/bin/app_process; fi
 }
 
+# 某包在「非主屏」上成为前台（topResumedActivity）时所在的 display。
+# 永远不返回 display 0：这是虚拟屏的输入/等待类命令，掉回主屏 = 把点击打到用户手机上。
 locate() {
   [ -z "$1" ] && return 0
   dumpsys activity activities 2>/dev/null | awk -v p="$1" '
     /^Display #/ { d = substr($2, 2) }
-    /topResumedActivity=/ && index($0, " " p "/") > 0 { print d; exit }'
+    d != "0" && /topResumedActivity=/ && index($0, " " p "/") > 0 { print d; exit }'
 }
 
+# 虚拟屏命令的目标 display：一律指向虚拟屏自己的 display（kv display），
+# 只有虚拟屏没登记过时才去 locate 一个非主屏 display —— 绝不回退到 0（主屏）。
 cur_disp() {
-  if [ -n "$1" ] && [ "$1" = "$(kv pkg)" ]; then
-    X=$(kv display)
-    [ -n "$X" ] && { echo "$X"; return 0; }
+  X=$(kv display)
+  if [ -n "$X" ] && { [ -z "$1" ] || [ "$1" = "$(kv pkg)" ]; }; then
+    echo "$X"; return 0
   fi
   D=$(locate "$1")
-  if [ -n "$D" ]; then echo "$D"; return 0; fi
-  kv display
+  if [ -n "$D" ] && [ "$D" != "0" ]; then echo "$D"; return 0; fi
+  [ -n "$X" ] && { echo "$X"; return 0; }
+  return 0
 }
 
 # ── 无障碍层级助手（uiautomator dump 的 XML 很脆，全部收敛在这里） ──
@@ -112,6 +117,37 @@ ui_nodes() {
     }'
 }
 
+# 把「目标 display 的 UI 层级」dump 到 $1（$2 = display id）。
+# 为什么必须带 --windows：不带时 uiautomator dump 永远只给主屏（display 0）的活动窗口，
+# 在虚拟屏上按文字点击就会拿主屏的节点坐标去点虚拟屏（点错位置 / 找不到本屏的节点）。
+# Android 11+ 的 `uiautomator dump --windows` 按 <display id="N"> 分别输出所有屏，
+# 这里只抽出目标 display 那段，其余 XML 形状与普通 dump 完全一致（ui_find/ui_nodes 不用改）。
+# 老系统没有 --windows（参数被忽略，只给单屏结果）→ 原样退回，行为和以前一致。
+ui_dump_disp() {
+  UF=$1; UD=$2; UW=$1.w
+  rm -f "$UF" "$UW"
+  if uiautomator dump --windows --compressed "$UW" >/dev/null 2>&1 && [ -s "$UW" ]; then
+    if grep -q '<displays>' "$UW" 2>/dev/null; then
+      awk -v d="$UD" '
+        {
+          n = split($0, p, "<display ")
+          for (i = 2; i <= n; i++) {
+            if (index(p[i], "id=\"" d "\"") == 1) { print "<display " p[i]; exit }
+          }
+        }' "$UW" > "$UF" 2>/dev/null
+      rm -f "$UW"
+      [ -s "$UF" ] && return 0
+      rm -f "$UF"
+      return 1
+    fi
+    mv -f "$UW" "$UF" 2>/dev/null
+    [ -s "$UF" ] && return 0
+    return 1
+  fi
+  rm -f "$UW"
+  uiautomator dump --compressed "$UF" >/dev/null 2>&1 && [ -s "$UF" ]
+}
+
 ensure() {
   if ! running; then "$0" start >/dev/null 2>&1; fi
   kv display
@@ -139,6 +175,64 @@ fg_component() {
 main_task_pkgs() {
   dumpsys activity activities 2>/dev/null | sed -n '/^Display #0 /,$p' \
     | grep -o "A=[0-9]*:[^ ]*" | sed 's/^A=[0-9]*://' | awk '!seen[$0]++' | head -6
+}
+
+# 某 display 下的任务：每行 "taskId|pkg|visible"
+tasks_on() {
+  dumpsys activity activities 2>/dev/null | awk -v want="$1" '
+    /^Display #/ { cur = substr($2, 2); next }
+    cur != want { next }
+    /^  \* Task\{/ {
+      if (id != "") printf "%s|%s|%s\n", id, pkg, vis
+      id = ""; pkg = ""; vis = "0"
+      if (match($0, /#[0-9]+/)) id = substr($0, RSTART + 1, RLENGTH - 1)
+      if (match($0, /A=[0-9]+:[^ }]+/)) { pkg = substr($0, RSTART, RLENGTH); sub(/^A=[0-9]+:/, "", pkg) }
+      if ($0 ~ /visible=true/) vis = "1"
+    }
+    END { if (id != "") printf "%s|%s|%s\n", id, pkg, vis }'
+}
+
+# 某 display 上某包的第一个任务 id（没有 → 空）
+task_of() {
+  [ -z "$2" ] && return 0
+  tasks_on "$1" | awk -F'|' -v p="$2" '$2 == p { print $1; exit }'
+}
+
+# 某 display 当前 resumed（最顶层）的包名
+top_pkg() {
+  dumpsys activity activities 2>/dev/null | awk -v want="$1" '
+    /^Display #/ { d = substr($2, 2); next }
+    d != want { next }
+    /topResumedActivity=|ResumedActivity:/ {
+      if (match($0, /[A-Za-z0-9_.]+\/[A-Za-z0-9_.$]+/)) {
+        s = substr($0, RSTART, RLENGTH); sub(/\/.*/, "", s); print s; exit
+      }
+    }'
+}
+
+# 全部 display 的任务：每行 "taskId|display|pkg"
+# （display 存在 did 里随 task 一起记：等下一行 Task 才 flush 时 cur 已经变了）
+tasks_all() {
+  dumpsys activity activities 2>/dev/null | awk '
+    /^Display #/ { cur = substr($2, 2); next }
+    /^  \* Task\{/ {
+      if (id != "") printf "%s|%s|%s\n", id, did, pkg
+      id = ""; pkg = ""; did = cur
+      if (match($0, /#[0-9]+/)) id = substr($0, RSTART + 1, RLENGTH - 1)
+      if (match($0, /A=[0-9]+:[^ }]+/)) { pkg = substr($0, RSTART, RLENGTH); sub(/^A=[0-9]+:/, "", pkg) }
+    }
+    END { if (id != "") printf "%s|%s|%s\n", id, did, pkg }'
+}
+
+# 把「不在虚拟屏」的某包任务搬进虚拟屏：回显 "taskId|原display"，没有可搬的返回 1
+reclaim_pkg() {
+  RL=$(tasks_all 2>/dev/null | awk -F'|' -v p="$1" -v d="$2" '$3 == p && $2 != d { print $1 "|" $2; exit }')
+  [ -z "$RL" ] && return 1
+  RT=${RL%%|*}; RF=${RL#*|}
+  cmd activity display move-stack "$RT" "$2" >/dev/null 2>&1 || am display move-stack "$RT" "$2" >/dev/null 2>&1
+  sleep 1
+  echo "$RT|$RF"
+  return 0
 }
 
 state_dump() {
@@ -187,6 +281,26 @@ start)
   ;;
 stop)
   if ! running && ! [ -f "$S" ]; then echo "STATE=STOPPED"; exit 0; fi
+  # 先清虚拟屏上的任务：直接销毁 display 时系统可能把这些任务搬回主屏 ——
+  # 用户屏幕会突然被切到那个 App（就是「操作完跳转到对应软件前台」）。只在虚拟屏里跑的直接结束进程；
+  # 主屏本来也有同包任务的只按任务移除（不动用户在手机上那份）。
+  DST=$(kv display)
+  if [ -n "$DST" ]; then
+    T0=$(tasks_on 0 2>/dev/null)
+    TF=$B/.vd-stop-tasks
+    tasks_on "$DST" > "$TF" 2>/dev/null
+    while IFS='|' read -r STID STPKG STVIS; do
+      [ -z "$STID" ] && continue
+      [ -z "$STPKG" ] && continue
+      case "$STPKG" in com.android.systemui) continue ;; esac
+      if printf '%s\n' "$T0" | awk -F'|' -v p="$STPKG" '$2 == p { f = 1 } END { exit f ? 0 : 1 }'; then
+        cmd activity task remove "$STID" >/dev/null 2>&1 || am task remove "$STID" >/dev/null 2>&1
+      else
+        am force-stop "$STPKG" >/dev/null 2>&1
+      fi
+    done < "$TF"
+    rm -f "$TF"
+  fi
   touch "$B/vdisplay.stop"
   i=0
   while [ $i -lt 20 ]; do
@@ -279,14 +393,49 @@ launch)
   fi
   case "$C" in
     */*)
-      OUT=$(am start --display "$D" -n "$C" 2>&1 | tail -1)
-      sleep 1.5
-      T=$(dumpsys activity activities 2>/dev/null | sed -n "/^Display #$D /,\$p" | grep -m1 "\* Task{" | grep -o "#[0-9]*" | head -1 | tr -d '#')
+      # 只允许落在虚拟屏：不能把手机切到该应用前台。
+      #  - 主屏已有同包任务时，普通 am start 会被系统「复用」到主屏那个任务上（手机就被切过去了），
+      #    所以带 -f 0x10800000（NEW_TASK|MULTIPLE_TASK）强制在虚拟屏里起新任务；
+      #  - 系统仍不认（singleTask/singleInstance 无视 MULTIPLE_TASK）→ 结束主屏那份再投到虚拟屏；
+      #  - 最后兜底：把落在别的屏的任务搬回虚拟屏。
+      TM=$(task_of 0 "$PKG")
+      if [ -n "$TM" ]; then
+        OUT=$(am start --display "$D" -f 0x10800000 -n "$C" 2>&1 | tail -1)
+      else
+        OUT=$(am start --display "$D" -n "$C" 2>&1 | tail -1)
+      fi
+      sleep 1.2
+      FIX=""
+      T=$(task_of "$D" "$PKG")
+      if [ -z "$T" ] && [ -n "$(task_of 0 "$PKG")" ]; then
+        am force-stop "$PKG" >/dev/null 2>&1
+        sleep 0.5
+        OUT=$(am start --display "$D" -f 0x10800000 -n "$C" 2>&1 | tail -1)
+        sleep 1.2
+        FIX="stopped_main"
+        T=$(task_of "$D" "$PKG")
+      fi
+      if [ -z "$T" ]; then
+        RV=$(reclaim_pkg "$PKG" "$D")
+        if [ -n "$RV" ]; then sleep 0.8; FIX="moved_from_${RV#*|}"; fi
+        T=$(task_of "$D" "$PKG")
+      fi
+      if [ -n "$T" ] && [ "$(top_pkg "$D")" != "$PKG" ]; then
+        # 任务在虚拟屏里但不在前台 → 再起一次，让它在虚拟屏内回到前台
+        am start --display "$D" -n "$C" >/dev/null 2>&1
+        sleep 0.6
+      fi
+      if [ -z "$T" ]; then
+        echo "STATE=FAIL"; echo "ERROR=launch_off_display"; echo "PKG=$PKG"; echo "DISPLAY=$D"
+        [ -n "$OUT" ] && echo "MSG=$OUT"
+        exit 1
+      fi
       setkv task "$T"
       setkv pkg "$PKG"
       setkv name "$PKG"
       setkv start "$(date +%s)"
       echo "STATE=LAUNCHED"; echo "DISPLAY=$D"; echo "TASK=$T"; echo "COMPONENT=$C"
+      [ -n "$FIX" ] && echo "ISOLATED=$FIX"
       [ -n "$OUT" ] && echo "MSG=$OUT"
       ;;
     *)
@@ -512,7 +661,7 @@ taptext)
   [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
   mkdir -p "$SHOT_DIR" 2>/dev/null
   F=$SHOT_DIR/tap-$$-$(date +%s).xml
-  if ! uiautomator dump --compressed "$F" >/dev/null 2>&1; then
+  if ! ui_dump_disp "$F" "$D"; then
     rm -f "$F"; echo "OK=false"; echo "ERROR=dump_failed"; exit 1
   fi
   if [ ! -s "$F" ]; then
@@ -562,7 +711,7 @@ waittext)
   B=""
   while true; do
     TRY=$((TRY + 1))
-    if uiautomator dump --compressed "$F" >/dev/null 2>&1 && [ -s "$F" ]; then
+    if ui_dump_disp "$F" "$D" && [ -s "$F" ]; then
       L=$(ui_find "$F" "$NK" "$NTH")
       if [ -n "$L" ]; then
         FOUND=1
@@ -594,9 +743,10 @@ uilist)
   case "$MAX" in ''|*[!0-9]*) MAX=60 ;; esac
   [ "$MAX" -gt 200 ] && MAX=200
   D=$(cur_disp "$2")
+  [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
   mkdir -p "$SHOT_DIR" 2>/dev/null
   F=$SHOT_DIR/list-$$-$(date +%s).xml
-  if ! uiautomator dump --compressed "$F" >/dev/null 2>&1; then
+  if ! ui_dump_disp "$F" "$D"; then
     rm -f "$F"; echo "OK=false"; echo "ERROR=dump_failed"
     echo "HINT=uiautomator 需要系统可用的 Accessibility；部分 ROM 在虚拟屏上无法 dump"
     exit 1
@@ -615,9 +765,11 @@ uilist)
 ui)
   NK=$2
   [ -z "$NK" ] && { echo "OK=false"; echo "ERROR=needle_required"; exit 1; }
+  D=$(cur_disp "")
+  [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
   mkdir -p "$SHOT_DIR" 2>/dev/null
   F=$SHOT_DIR/ui-$$-$(date +%s).xml
-  if ! uiautomator dump --compressed "$F" >/dev/null 2>&1; then
+  if ! ui_dump_disp "$F" "$D"; then
     rm -f "$F"
     echo "OK=false"; echo "ERROR=dump_failed"
     echo "HINT=uiautomator 需要系统可用的 Accessibility；部分 ROM 在虚拟屏上无法 dump"
@@ -846,9 +998,31 @@ takeover)
   rm -f "$B/.restore"
   echo "OK=true"; echo "TAKEOVER=$T"
   ;;
+# 把掉到主屏（或别的屏）的任务搬回虚拟屏 —— 虚拟屏应用绝不停留在手机前台
+#   reclaim [pkg]（pkg 缺省 = 当前投放的包）
+reclaim)
+  PKG=${2:-$(kv pkg)}
+  [ -z "$PKG" ] && { echo "OK=false"; echo "ERROR=package_required"; exit 1; }
+  D=$(kv display)
+  [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
+  if [ -n "$(task_of "$D" "$PKG")" ]; then
+    echo "OK=true"; echo "ALREADY=1"; echo "DISPLAY=$D"; echo "PKG=$PKG"; exit 0
+  fi
+  RV=$(reclaim_pkg "$PKG" "$D")
+  if [ -z "$RV" ]; then
+    echo "OK=false"; echo "ERROR=task_not_found"; echo "PKG=$PKG"; exit 1
+  fi
+  sleep 0.6
+  if [ -n "$(task_of "$D" "$PKG")" ]; then
+    echo "OK=true"; echo "MOVED=${RV%%|*}"; echo "FROM=${RV#*|}"; echo "DISPLAY=$D"; echo "PKG=$PKG"
+  else
+    echo "OK=false"; echo "ERROR=move_failed"; echo "PKG=$PKG"
+    exit 1
+  fi
+  ;;
 *)
   echo "ERROR=unknown_action"
-  echo "USAGE=start|stop|status|snapshot|info|diag|log|launch <pkg> [activity]|where [pkg]|tasks|tap x y [pkg]|longpress x y [pkg]|dtap x y [pkg]|swipe x1 y1 x2 y2 [ms] [pkg]|key CODE [pkg]|text S [pkg]|textb64 B64|ime|shot [pkg] [force]|wait [sec] [pkg]|waitact [sec] [pkg] [activity]|waitstable [sec] [stableMs] [pkg]|ui <text>|uilist [pkg] [max]|taptext <text> [pkg] [nth]|waittext <text> [sec] [nth] [pkg]|screenon on|off|wake|anim on|off|park|parktask <taskId>|takeover|record start [sec] [bps]|record stop"
+  echo "USAGE=start|stop|status|snapshot|info|diag|log|launch <pkg> [activity]|where [pkg]|tasks|tap x y [pkg]|longpress x y [pkg]|dtap x y [pkg]|swipe x1 y1 x2 y2 [ms] [pkg]|key CODE [pkg]|text S [pkg]|textb64 B64|ime|shot [pkg] [force]|wait [sec] [pkg]|waitact [sec] [pkg] [activity]|waitstable [sec] [stableMs] [pkg]|ui <text>|uilist [pkg] [max]|taptext <text> [pkg] [nth]|waittext <text> [sec] [nth] [pkg]|screenon on|off|wake|anim on|off|park|parktask <taskId>|takeover|reclaim [pkg]|record start [sec] [bps]|record stop"
   exit 1
   ;;
 esac

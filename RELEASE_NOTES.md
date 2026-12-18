@@ -1,3 +1,29 @@
+## 塔菲逆核 v1.8.48 —— 虚拟屏后台独占操控（不抢主屏）+ 实时画面触控修复 + 按屏无障碍 + 全仓排查
+
+### 虚拟屏：实时画面里直接操控（两处真 bug）
+- **实时帧流触控坐标错位**：帧流把画面下采样到 maxWidth（360/540/720px），页面与悬浮小窗却拿「位图尺寸」当设备坐标算落点 → 点按/滑动只落在屏幕左上角一小块。`VdStreamMain` 握手改为 `mode|note|WxH`（带虚拟屏真实尺寸），`VirtualDisplayStream.deviceWidth/deviceHeight` + `VdViewMap.toDevice(..., dw, dh)` 按真实尺寸换算（`VirtualDisplayViewTest` 新增回归）。
+- **实时画面里点不动/滑不动**：画面区的 `pointerInput(bmp, vmMode)` 把每帧都变的 Bitmap 当 key → Compose 每帧取消并重启手势协程，按下还没抬手就被打断。改为 `pointerInput(vmMode)` + `rememberUpdatedState(bmp)`，手势不再被帧刷新重启。
+
+### 虚拟屏：后台跑应用，手机不会被切到该应用前台
+- `launch` 不再用普通 `am start --display`：主屏已有同包任务时系统会「复用」到主屏那个任务上（手机就被切到该应用前台）。现在：主屏有同包任务 → `-f 0x10800000`（NEW_TASK|MULTIPLE_TASK）在虚拟屏起**新**任务；单实例应用仍复用主屏任务 → 结束主屏那份再投虚拟屏；仍不在虚拟屏 → 把落在别处的任务 `move-stack` 搬回；返回 `ISOLATED=stopped_main|moved_from_*`。
+- `cur_disp` / `locate` 永不再返回 display 0：以前该包在主屏也是前台时注入会打到主屏（点到用户手机上的界面）。注入/等待/截图/无障碍命令一律锁定虚拟屏自己的 display。
+- `stop` 前先收拾虚拟屏上的任务（只在虚拟屏跑的直接 `am force-stop`，主屏也有同包的只按任务移除）：销毁 display 时系统可能把任务搬回主屏，关掉虚拟屏后手机突然被切到那个 App。
+- 新增 `reclaim`（工具 action + 页面「拉回虚拟屏」按钮）：把掉到主屏/别的屏的某包任务搬回虚拟屏。
+- 页面文案说明：在虚拟屏里启动/操控只作用于虚拟屏，不会把手机切到该应用。
+
+### 虚拟屏：按文字操作读的是「虚拟屏」而不是主屏
+- Android 11+ 的 `uiautomator dump --windows` 按 `<display id="N">` 输出所有屏的层级；`taptext / waittext / uilist / ui` 改为只抽目标 display 那一段（以前普通 dump 永远只给 display 0 的主屏层级 → 拿主屏节点坐标去点虚拟屏，点错/找不到）。老系统无 `--windows` 时原样退回旧行为。
+
+### 虚拟屏：其它修复
+- `VdStreamMain` 的 png 兜底 `finally` 还在删旧固定路径（`.taffy-vd-stream.png`），按端口命名后的临时文件从不清理 → 改为删当前路径。
+- png 兜底改为解出第一帧后再握手（握手里带位图尺寸），不再先发握手再空转。
+
+### MCP
+- `taffy_vdisplay` 新增 `reclaim` action；`action=stream` 返回宽高（width/height）；工具描述与参数说明同步（launch 隔离、按屏无障碍、注入不打主屏）。
+
+### 全仓系统性排查
+- 扫 464 个自有文件（含脚本/构建）：`pointerInput` key 是否会随高频状态（帧/缩放）重启手势、`runBlocking`、`input`/`am start` 是否漏 display、`.commit()` 等新规则逐条核对；除上述虚拟屏问题外无其它同类真 bug（`runBlocking` 7 处均有界或在 IO/Service 进程内；其它 `pointerInput` 的 key 变化不发生在手势过程中）。
+
 ## 塔菲逆核 v1.8.47 —— 帧流画质预设（省流/均衡/清晰）+ 镜像失败原因上屏 + 小窗随屏自关 + 全仓排查
 
 ### 虚拟屏：帧流预设（MCP / 页面 / 悬浮小窗共用）

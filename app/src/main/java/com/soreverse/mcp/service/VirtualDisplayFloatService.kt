@@ -503,13 +503,16 @@ class VirtualDisplayFloatService : Service() {
                     if (bw > 0 && bh > 0) {
                         val m = VdView.mapFor(VdViewMode.FIT, v.width.toFloat(), v.height.toFloat(), bw, bh)
                         val app = applicationContext
+                        // 帧流位图是下采样的（maxWidth ≤ 540），触控坐标要按虚拟屏真实尺寸换算
+                        val dw = VirtualDisplayStream.deviceWidth
+                        val dh = VirtualDisplayStream.deviceHeight
                         if (moved) {
-                            val (x1, y1) = m.toDevice(downX, downY, bw, bh)
-                            val (x2, y2) = m.toDevice(lastX, lastY, bw, bh)
+                            val (x1, y1) = m.toDevice(downX, downY, bw, bh, dw, dh)
+                            val (x2, y2) = m.toDevice(lastX, lastY, bw, bh, dw, dh)
                             val ms = (System.currentTimeMillis() - downAt).toInt().coerceIn(80, 3000)
                             io.execute { runCatching { VirtualDisplay.swipe(app, x1, y1, x2, y2, ms, pkg) } }
                         } else {
-                            val (x, y) = m.toDevice(downX, downY, bw, bh)
+                            val (x, y) = m.toDevice(downX, downY, bw, bh, dw, dh)
                             io.execute { runCatching { VirtualDisplay.tap(app, x, y, pkg) } }
                         }
                     }

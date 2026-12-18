@@ -54,6 +54,14 @@ internal object VirtualDisplayStream {
     /** 助手附加说明（目前是镜像路线失败原因，已退回 screencap 兜底时非空） */
     @Volatile var note: String = ""
         private set
+    /**
+     * 帧源（虚拟屏）的真实显示尺寸（设备侧握手告知）。帧位图会被下采样到 maxWidth，
+     * 触控注入前必须按这个尺寸把位图坐标换算回设备坐标。0 = 未知（按位图尺寸处理）。
+     */
+    @Volatile var deviceWidth: Int = 0
+        private set
+    @Volatile var deviceHeight: Int = 0
+        private set
 
     /** 帧流预设（画质 / 帧率 / 宽度），持久化在 vd_prefs/stream_profile；页面与悬浮小窗共用。 */
     data class Profile(val key: String, val zh: String, val en: String, val fps: Int, val quality: Int, val width: Int)
@@ -250,4 +258,15 @@ internal object VirtualDisplayStream {
         frameSink = null
         stopSink = null
     }
+}
+
+/** 握手里的 "WxH" → (w, h)；缺省/非法/越界（1..16384）返回 null。 */
+internal fun parseFrameSize(s: String?): Pair<Int, Int>? {
+    val t = s?.trim().orEmpty()
+    val i = t.indexOf('x')
+    if (i <= 0 || i >= t.length - 1) return null
+    val w = t.substring(0, i).toIntOrNull() ?: return null
+    val h = t.substring(i + 1).toIntOrNull() ?: return null
+    if (w !in 1..16384 || h !in 1..16384) return null
+    return w to h
 }

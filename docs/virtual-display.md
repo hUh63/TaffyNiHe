@@ -402,3 +402,27 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
   页面 chips 切换、悬浮小窗共用（宽度上限 540px）；MCP `taffy_vdisplay action=stream streamProfile=...`。
 - `VdStreamMain` 镜像失败原因通过握手 `png|<原因>` 回传 → `VirtualDisplayStream.note` 与 `status().note`，页面红字提示。
 - 修复：镜像握手后异常不再回落 png 重发握手；兜底 png 路径按端口命名；虚拟屏停止后悬浮小窗自动关闭。
+
+## v1.8.48 后台独占操控（不抢主屏）+ 实时画面触控修复 + 按屏无障碍
+
+### 实时画面里直接操控：两处修复
+- **帧流位图是下采样过的**：帧流把画面缩到 maxWidth（360/540/720），触点却按位图尺寸换算 → 只能点到左上角一小块。
+  现在 `VdStreamMain` 握手带真实尺寸（`mirror||WxH` / `png|<原因>|WxH`），App 侧记 `VirtualDisplayStream.deviceWidth/deviceHeight`，
+  `VdViewMap.toDevice(x, y, bw, bh, dw, dh)` 按真实尺寸换算（页面与悬浮小窗共用；无帧流时 dw=0 退回位图尺寸）。
+- **手势不能拿每帧变化的位图当 key**：`pointerInput(bmp, vmMode)` 在实时帧流里每帧重启手势协程（按下还没抬手就被取消）。
+  改为 `pointerInput(vmMode)` + `rememberUpdatedState(bmp)`。
+
+### 在虚拟屏里跑后台应用，手机不会被切到该应用前台
+- `launch` 只在虚拟屏落任务：主屏已有同包任务时用 `-f 0x10800000`（NEW_TASK|MULTIPLE_TASK）另起一份；
+  singleTask/singleInstance 仍复用主屏任务的，先结束主屏那份再投放；还不行的把落在别处的任务 `move-stack` 搬回；回 `ISOLATED=...`。
+- 注入类命令（tap/swipe/key/text/taptext/shot/wait*）的 display 只能是虚拟屏自己的 display（`cur_disp` 与 `locate` 排除 0，绝不退回主屏）。
+- `stop` 前清理虚拟屏上的任务（避免销毁 display 时任务被系统搬回主屏）；新增 `reclaim [pkg]`（`taffy_vdisplay action=reclaim`）把跑出去的该包任务搬回虚拟屏。
+
+### 按文字操作：读虚拟屏的层级
+- `uiautomator dump --windows`（Android 11+）按 `<display id="N">` 输出所有屏；`taptext/waittext/uilist/ui` 只抽目标 display 那一段。
+  之前用普通 dump 拿到的一直是主屏（display 0）的树 → 点错位置 / 找不到节点。老系统回退旧行为。
+
+### 其它
+- `VdStreamMain` png 兜底 finally 删除的临时文件名与按端口命名后的路径不一致（残留文件）→ 已修；
+  png 兜底改为拿到第一帧后再握手。
+- `taffy_vdisplay action=stream` 返回 `width/height`。

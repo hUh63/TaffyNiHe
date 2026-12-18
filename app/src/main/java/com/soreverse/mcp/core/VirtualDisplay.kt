@@ -263,6 +263,11 @@ internal object VirtualDisplay {
 
     fun takeover(ctx: Context): JSONObject = action(ctx, "takeover", 30)
 
+    /**
+     * 把应用投放到虚拟屏。**只会落在这块虚拟屏里**：主屏已有同包任务时用
+     * NEW_TASK|MULTIPLE_TASK 另起一份，单实例应用会结束主屏那份再投放 ——
+     * 不会把用户的手机切到该应用前台（脚本侧回 `ISOLATED=...` 说明走了哪条兜底）。
+     */
     fun launch(ctx: Context, pkg: String, activity: String = "", timeoutSec: Long = 40): JSONObject {
         if (pkg.isBlank()) return errorJson("package_required")
         if (!isPackageName(pkg)) return errorJson("invalid_package")
@@ -639,6 +644,18 @@ internal object VirtualDisplay {
     fun parkTask(ctx: Context, taskId: Int): JSONObject {
         if (taskId <= 0) return errorJson("invalid_task")
         return kvJson(call(ctx, "parktask $taskId", 25))
+    }
+
+    /**
+     * 把误落到主屏（或别的屏）的该包任务搬回虚拟屏。
+     *
+     * 「虚拟屏里跑的后台应用」不该停留在手机前台：正常 launch 已经保证落在虚拟屏，
+     * 这里给用户/AI 一个显式的兜底动作（例如用户点到了「接管/停放」，或系统把任务顶了出去）。
+     */
+    fun reclaim(ctx: Context, pkg: String = ""): JSONObject {
+        val p = pkg.trim()
+        if (p.isNotEmpty() && !isPackageName(p)) return errorJson("invalid_package")
+        return kvJson(call(ctx, if (p.isEmpty()) "reclaim" else "reclaim " + shq(p), 25))
     }
 
     // ── 录屏 ──

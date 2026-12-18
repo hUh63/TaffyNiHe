@@ -29,8 +29,8 @@ import java.nio.ByteBuffer
  *     layer stack 镜像到本进程的 `ImageReader`（RGBA_8888）→ 屏幕一有更新就能拿到新帧（理论到刷新率）；
  *  2. **png**：失败时退回每帧 `screencap -d <id> -p <tmp.png>`（约 4~8fps，仍远快于旧的 base64 分块回传）。
  *
- * 以文字模式握手（先回 长度+`mirror`/`png`）让 App 能显示当前走的是哪条路，出问题可直接看出原因。
- * 退出条件：socket 写失败（App 断开/stop）或进程被杀。
+ * 以文字模式握手（先回 长度+`mode[|note[|WxH]]`）让 App 能显示当前走的是哪条路与失败原因，
+ * 并拿到「虚拟屏真实尺寸」用于把下采样帧的触控坐标换算回设备坐标。退出条件：socket 写失败（App 断开/stop）或进程被杀。
  */
 @Keep
 object VdStreamMain {
@@ -188,7 +188,7 @@ object VdStreamMain {
                 return false
             }
 
-            sendHandshake(out, "mirror")
+            sendHandshake(out, "mirror||${w}x${h}")
             hsSent = true
             val pacer = Pacer(maxFps)
             var cur: Image? = first

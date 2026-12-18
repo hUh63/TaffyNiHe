@@ -80,4 +80,30 @@ class VirtualDisplayViewTest {
         assertEquals(1f, m.sx, 1e-6f)
         assertEquals(0 to 0, m.toDevice(10f, 10f, 0, 0))
     }
+
+    @Test
+    fun downscaledFrameMapsBackToDeviceSize() {
+        // 实时帧流把 1080x2400 下采样成 540x1200：视图映射按位图算，落点必须换算回设备坐标
+        val m = VdView.mapFor(VdViewMode.FIT, 360f, 470f, 540, 1200)
+        val (cx, cy) = m.toDevice(180f, 235f, 540, 1200, 1080, 2400)
+        assertEquals(540, cx)
+        assertEquals(1200, cy)
+        assertEquals(0 to 0, m.toDevice(0f, 0f, 540, 1200, 1080, 2400))
+        val (fx, fy) = m.toDevice(9999f, 9999f, 540, 1200, 1080, 2400)
+        assertEquals(1079 to 2399, fx to fy)
+        // 不传设备尺寸时仍按位图尺寸（与旧行为一致）
+        assertEquals(270 to 600, m.toDevice(180f, 235f, 540, 1200))
+    }
+
+    @Test
+    fun parseFrameSizeHandlesHandshakeField() {
+        assertEquals(1080 to 2400, parseFrameSize("1080x2400"))
+        assertEquals(720 to 1600, parseFrameSize(" 720x1600 "))
+        assertEquals(null, parseFrameSize(null))
+        assertEquals(null, parseFrameSize(""))
+        assertEquals(null, parseFrameSize("mirror"))
+        assertEquals(null, parseFrameSize("0x2400"))
+        assertEquals(null, parseFrameSize("99999x10"))
+        assertEquals(null, parseFrameSize("1080x"))
+    }
 }

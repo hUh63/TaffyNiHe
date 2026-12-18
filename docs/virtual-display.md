@@ -426,3 +426,13 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 - `VdStreamMain` png 兜底 finally 删除的临时文件名与按端口命名后的路径不一致（残留文件）→ 已修；
   png 兜底改为拿到第一帧后再握手。
 - `taffy_vdisplay action=stream` 返回 `width/height`。
+
+## v1.8.49 帧流管线降载 + 页面重组隔离 + 补齐 v1.8.48 漏合
+
+- **补齐**：`VirtualDisplayStream` 的握手尺寸解析（`mode|note|WxH` → `deviceWidth/deviceHeight`）、`start()` 重置、
+  `status()` 的 `width/height`；`VdStreamMain` png 兜底的「首帧后才握手 + 删当前端口临时文件」。
+  （v1.8.48 提交时同文件多处编辑互相覆盖漏合，导致上一版触控坐标换算没真正生效。）
+- **助手侧零逐帧分配**：`FrameReader` 复用源位图/紧排缓冲/行缓冲；`FrameEncoder` 复用缩放位图/Canvas/Paint/BAOS，
+  `writeTo` 直写 socket。
+- **客户端**：读缓冲复用；帧投递 latest-only（主线程忙时丢旧帧，不排队积压位图）。
+- **页面重组隔离**：`frame: MutableState<Bitmap?>` + `VdFullViewDialog(frame, zh)`，页面顶层不再在组合期读帧位图。

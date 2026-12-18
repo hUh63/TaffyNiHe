@@ -13,6 +13,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 虚拟屏「实时帧流」客户端（App 侧）。
@@ -112,6 +113,8 @@ internal object VirtualDisplayStream {
         fps = 0
         mode = ""
         note = ""
+        deviceWidth = 0
+        deviceHeight = 0
         lastFrameAt = 0L
         val app = ctx.applicationContext
         if (!VirtualDisplay.isEnabled(app)) {
@@ -193,6 +196,8 @@ internal object VirtualDisplayStream {
         .put("fps", fps)
         .put("mode", mode)
         .put("note", note)
+        .put("width", deviceWidth)
+        .put("height", deviceHeight)
         .put("error", lastError)
         .put("lastFrameAt", lastFrameAt)
 
@@ -205,24 +210,36 @@ internal object VirtualDisplayStream {
                 val hb = ByteArray(hsLen)
                 din.readFully(hb)
                 val hs = String(hb, Charsets.UTF_8)
-                // 握手格式：mode 或 mode|附加说明（镜像失败原因，已退回兜底时带）
-                val bar = hs.indexOf('|')
-                if (bar >= 0) {
-                    mode = hs.substring(0, bar)
-                    note = hs.substring(bar + 1)
-                } else {
-                    mode = hs
+                // 握手格式：mode[|note[|WxH]]（note=镜像失败原因；WxH=虚拟屏真实尺寸，用于触控坐标换算）
+                val parts = hs.split('|')
+                mode = parts.getOrElse(0) { "" }
+                if (parts.size > 1) note = parts[1]
+                parseFrameSize(parts.getOrNull(2))?.let { (w, h) ->
+                    deviceWidth = w
+                    deviceHeight = h
                 }
             } else {
                 throw IOException("bad handshake")
             }
             var frames = 0
             var t0 = System.currentTimeMillis()
+            // 读缓冲复用：每帧 new ByteArray(len) 在 30~60fps 下是每秒几 MB 的无谓分配
+            var buf = ByteArray(192 * 1024)
+            // 主线程忙不过来时只保留最新一帧（不排队）：否则 30~60fps 下 handler 队列越积越长，
+            // 每帧各持一个解码位图（540x1200 ≈ 2.6MB），延迟和内存一起炸。
+            val latest = AtomicReference<Bitmap?>(null)
+            val drain = AtomicBoolean(false)
+            val deliver = Runnable {
+                drain.set(false)
+                val b = latest.getAndSet(null) ?: return@Runnable
+                val cb = frameSink
+                if (cb != null) runCatching { cb(b) }
+            }
             while (runFlag.get()) {
                 val len = din.readInt()
                 if (len <= 0 || len > 8 * 1024 * 1024) break
-                val buf = ByteArray(len)
-                din.readFully(buf)
+                if (len > buf.size) buf = ByteArray(len)
+                din.readFully(buf, 0, len)
                 val bmp = runCatching { BitmapFactory.decodeByteArray(buf, 0, len) }.getOrNull() ?: continue
                 frames++
                 lastFrameAt = System.currentTimeMillis()
@@ -232,8 +249,8 @@ internal object VirtualDisplayStream {
                     frames = 0
                     t0 = now
                 }
-                val cb = frameSink
-                if (cb != null) main.post { runCatching { cb(bmp) } }
+                latest.set(bmp)
+                if (drain.compareAndSet(false, true)) main.post(deliver)
             }
         } catch (_: Throwable) {
             // 对端断开 / 被 stop

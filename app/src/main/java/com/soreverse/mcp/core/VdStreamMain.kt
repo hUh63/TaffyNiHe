@@ -1,7 +1,9 @@
 package com.soreverse.mcp.core
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.BitmapFactory
+import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.media.Image
@@ -88,26 +90,61 @@ object VdStreamMain {
         out.flush()
     }
 
-    /** 下采样到 maxWidth 以内并压成 JPEG，然后 [4字节长度][JPEG] 写出。返回 false = 对端已断开。 */
-    private fun encodeAndSend(out: DataOutputStream, src: Bitmap, maxWidth: Int, quality: Int): Boolean {
-        var bmp = src
-        try {
-            if (src.width > maxWidth && src.width > 0) {
-                val nh = (src.height.toLong() * maxWidth / src.width).toInt().coerceAtLeast(1)
-                val scaled = runCatching { Bitmap.createScaledBitmap(src, maxWidth, nh, true) }.getOrNull()
-                if (scaled != null) bmp = scaled
+    /**
+     * 逐帧编码器：**复用**缩放位图 / Canvas / ByteArrayOutputStream。
+     *
+     * 原来每帧都 createScaledBitmap（540x1200 ARGB ≈ 2.6MB）+ new ByteArrayOutputStream + toByteArray
+     * 拷贝：30~60fps 下每秒上百 MB 分配全丢给 GC，助手进程又卡又费电。现在缩放画进固定的那块位图，
+     * 压缩进固定的缓冲，writeTo 直接写 socket（不再多拷一遍）。返回 false = 对端已断开。
+     */
+    private class FrameEncoder(private val maxWidth: Int, private val quality: Int) {
+        private val baos = ByteArrayOutputStream(192 * 1024)
+        private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+        private var scaled: Bitmap? = null
+        private var canvas: Canvas? = null
+        private var scaledW = 0
+        private var scaledH = 0
+
+        fun encode(out: DataOutputStream, src: Bitmap): Boolean {
+            var bmp = src
+            try {
+                if (src.width > maxWidth && src.width > 0) {
+                    val nh = (src.height.toLong() * maxWidth / src.width).toInt().coerceAtLeast(1)
+                    val old = scaled
+                    if (old == null || scaledW != maxWidth || scaledH != nh) {
+                        runCatching { old?.recycle() }
+                        val made = Bitmap.createBitmap(maxWidth, nh, Bitmap.Config.ARGB_8888)
+                        scaled = made
+                        scaledW = maxWidth
+                        scaledH = nh
+                        canvas = Canvas(made)
+                    }
+                    val sc = scaled
+                    val c = canvas
+                    if (sc != null && c != null) {
+                        c.drawBitmap(src, null, Rect(0, 0, maxWidth, nh), paint)
+                        bmp = sc
+                    } else {
+                        val fresh = runCatching { Bitmap.createScaledBitmap(src, maxWidth, nh, true) }.getOrNull()
+                        if (fresh != null) bmp = fresh
+                    }
+                }
+                baos.reset()
+                if (!bmp.compress(Bitmap.CompressFormat.JPEG, quality, baos)) return false
+                out.writeInt(baos.size())
+                baos.writeTo(out)
+                out.flush()
+                if (bmp !== src && bmp !== scaled) runCatching { bmp.recycle() }
+                return true
+            } catch (_: Throwable) {
+                return false
             }
-            val baos = ByteArrayOutputStream(192 * 1024)
-            if (!bmp.compress(Bitmap.CompressFormat.JPEG, quality, baos)) return false
-            val bytes = baos.toByteArray()
-            out.writeInt(bytes.size)
-            out.write(bytes)
-            out.flush()
-            return true
-        } catch (_: Throwable) {
-            return false
-        } finally {
-            if (bmp !== src) runCatching { bmp.recycle() }
+        }
+
+        fun close() {
+            runCatching { scaled?.recycle() }
+            scaled = null
+            canvas = null
         }
     }
 
@@ -142,6 +179,8 @@ object VdStreamMain {
         var reader: ImageReader? = null
         var mirror: Any? = null
         var scClass: Class<*>? = null
+        var enc: FrameEncoder? = null
+        var fr: FrameReader? = null
         var hsSent = false
         try {
             val dmgClass = Class.forName("android.hardware.display.DisplayManagerGlobal")
@@ -191,6 +230,10 @@ object VdStreamMain {
             sendHandshake(out, "mirror||${w}x${h}")
             hsSent = true
             val pacer = Pacer(maxFps)
+            val fe = FrameEncoder(maxWidth, quality)
+            enc = fe
+            val freader = FrameReader(w, h)
+            fr = freader
             var cur: Image? = first
             while (true) {
                 if (cur == null) {
@@ -202,16 +245,11 @@ object VdStreamMain {
                 }
                 val img: Image = cur ?: continue
                 cur = null
-                val frame = imageToBitmap(img, w, h)
+                val frame = freader.read(img)
                 runCatching { img.close() }
                 if (frame == null) continue
-                val f = frame
-                try {
-                    pacer.pace()
-                    if (!encodeAndSend(out, f, maxWidth, quality)) return true
-                } finally {
-                    runCatching { f.recycle() }
-                }
+                pacer.pace()
+                if (!fe.encode(out, frame)) return true
             }
         } catch (e: Throwable) {
             // 握手已发出说明对端已在按帧协议读：不能再回落 png 重发握手，直接收尾
@@ -221,6 +259,8 @@ object VdStreamMain {
             if (!msg.isNullOrBlank()) reason.append(' ').append(msg)
             return false
         } finally {
+            runCatching { enc?.close() }
+            runCatching { fr?.close() }
             destroyMirror(scClass, mirror)
             runCatching { reader?.close() }
         }
@@ -233,34 +273,47 @@ object VdStreamMain {
         }
     }
 
-    /** Image(RGBA_8888) → ARGB_8888 Bitmap（ARGB int 在内存里就是 R,G,B,A 字节序）。 */
-    private fun imageToBitmap(img: Image, w: Int, h: Int): Bitmap? {
-        return try {
-            val plane = img.planes[0]
-            val buf = plane.buffer
-            val rowStride = plane.rowStride
-            val rowBytes = w * 4
-            val packed: ByteBuffer
-            if (plane.pixelStride == 4 && rowStride == rowBytes) {
-                packed = buf
-            } else {
-                val tight = ByteBuffer.allocateDirect(rowBytes * h)
-                val row = ByteArray(rowBytes)
-                for (y in 0 until h) {
-                    buf.position(y * rowStride)
-                    val n = minOf(rowBytes, buf.remaining())
-                    if (n > 0) buf.get(row, 0, n)
-                    tight.put(row, 0, rowBytes)
+    /**
+     * Image(RGBA_8888) → ARGB_8888 Bitmap（ARGB int 在内存里就是 R,G,B,A 字节序）。
+     *
+     * 位图 / 紧排缓冲 / 行缓冲全部复用：原来每帧新建一张 w×h 位图（1080x2400 ≈ 10MB）+
+     * 一份同大小的直接缓冲，60fps 时一秒就 1.2GB 分配 —— 高帧率下助手进程 GC 吃满。
+     */
+    private class FrameReader(private val w: Int, private val h: Int) {
+        private val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        private val rowBytes = w * 4
+        private var tight: ByteBuffer? = null
+        private var row: ByteArray? = null
+
+        fun read(img: Image): Bitmap? {
+            return try {
+                val plane = img.planes[0]
+                val buf = plane.buffer
+                val rowStride = plane.rowStride
+                if (plane.pixelStride == 4 && rowStride == rowBytes) {
+                    buf.rewind()
+                    bmp.copyPixelsFromBuffer(buf)
+                } else {
+                    val t = tight ?: ByteBuffer.allocateDirect(rowBytes * h).also { tight = it }
+                    val r = row ?: ByteArray(rowBytes).also { row = it }
+                    t.rewind()
+                    for (y in 0 until h) {
+                        buf.position(y * rowStride)
+                        val n = minOf(rowBytes, buf.remaining())
+                        if (n > 0) buf.get(r, 0, n)
+                        t.put(r, 0, rowBytes)
+                    }
+                    t.rewind()
+                    bmp.copyPixelsFromBuffer(t)
                 }
-                tight.rewind()
-                packed = tight
+                bmp
+            } catch (_: Throwable) {
+                null
             }
-            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            packed.rewind()
-            bmp.copyPixelsFromBuffer(packed)
-            bmp
-        } catch (_: Throwable) {
-            null
+        }
+
+        fun close() {
+            runCatching { bmp.recycle() }
         }
     }
 
@@ -275,10 +328,10 @@ object VdStreamMain {
         port: Int,
         reason: String,
     ): Boolean {
+        val path = "/data/local/tmp/.taffy-vd-stream-$port.png"
+        val clean = reason.replace('|', ' ').trim().take(200)
+        val enc = FrameEncoder(maxWidth, quality)
         try {
-            val clean = reason.replace('|', ' ').trim().take(200)
-            sendHandshake(out, if (clean.isEmpty()) "png" else "png|$clean")
-            val path = "/data/local/tmp/.taffy-vd-stream-$port.png"
             val cmd = if (displayId == 0) {
                 listOf("screencap", "-p", path)
             } else {
@@ -286,6 +339,7 @@ object VdStreamMain {
             }
             val pacer = Pacer(maxFps)
             var fails = 0
+            var hsSent = false
             while (true) {
                 val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
                 runCatching {
@@ -304,8 +358,13 @@ object VdStreamMain {
                 }
                 fails = 0
                 try {
+                    // 第一帧解出来后才握手：把位图（= 虚拟屏真实）尺寸带上，App 侧据此换算触控坐标
+                    if (!hsSent) {
+                        hsSent = true
+                        sendHandshake(out, "png|$clean|${bmp.width}x${bmp.height}")
+                    }
                     pacer.pace()
-                    if (!encodeAndSend(out, bmp, maxWidth, quality)) return true
+                    if (!enc.encode(out, bmp)) return true
                 } finally {
                     runCatching { bmp.recycle() }
                 }
@@ -313,7 +372,8 @@ object VdStreamMain {
         } catch (_: Throwable) {
             return false
         } finally {
-            runCatching { File("/data/local/tmp/.taffy-vd-stream.png").delete() }
+            enc.close()
+            runCatching { File(path).delete() }
         }
     }
 }

@@ -1,3 +1,23 @@
+## 塔菲逆核 v1.8.49 —— 帧流管线降载（零逐帧分配 + 丢旧帧）+ 页面重组隔离 + 补齐 v1.8.48 漏合
+
+### 修补 v1.8.48 漏合的两处（关键）
+- `VirtualDisplayStream` 的握手尺寸解析（`mode|note|WxH` → `deviceWidth/deviceHeight`）、`start()` 重置、`status()` 宽高在 v1.8.48 提交里漏合了（同文件多处编辑互相覆盖）→ 上一版 `deviceWidth` 恒 0，实时帧的触控坐标换算没真正生效；本版补齐。
+- `VdStreamMain` 的 png 兜底「首帧后才握手（带尺寸）+ 删当前端口的临时文件」同样漏合 → 本版真正落地。
+
+### 帧流管线降载（性能）
+- `VdStreamMain`：新增 `FrameReader`（源位图 / 紧排直缓冲 / 行缓冲复用 —— 原来每帧新建 1080x2400≈10MB 位图 + 同大小直缓冲）与 `FrameEncoder`（固定缩放位图 + Canvas + Paint + ByteArrayOutputStream 复用，`writeTo(out)` 直写不再 `toByteArray()` 多拷一遍）。60fps 下原每秒 GB 级分配消失，助手进程 GC/CPU 明显下降。
+- `VirtualDisplayStream` 客户端：读缓冲复用（不再每帧 `new ByteArray(len)`）；帧投递改为**只保留最新一帧** —— 主线程忙时旧帧直接丢弃，不在 Handler 队列堆积（每帧一个 ≈2.6MB 位图，队列一长延迟和内存一起炸）。
+
+### 虚拟屏页面重组隔离（性能）
+- 帧位图从顶层 composable 的 `var bitmap by remember` 收成 `frame: MutableState<Bitmap?>`，顶层不在组合期读值；全屏对话框抽成 `VdFullViewDialog(frame, zh)` 子 composable 内部读 State。
+- 之前页面顶层 `if (fullView && bitmap != null)` 每帧读 bitmap → 30~60fps 实时显示时整页（1700 行）每帧重组一遍；现在只有画面区随帧重组。
+
+### 其它
+- `taffy_vdisplay action=stream` 描述同步（宽高 / 镜像失败原因）。
+
+### 全仓系统性排查
+- 552 个自有文件（含测试/构建/文档）规则扫描 + 逐条核对：`pointerInput` key、`while(true)` 轮询（均有前台门控或短暂有界等待）、`runBlocking`、`readText/readBytes`、空 catch、`!!`、字符串循环拼接 —— 除上述外无新增同类真 bug。
+
 ## 塔菲逆核 v1.8.48 —— 虚拟屏后台独占操控（不抢主屏）+ 实时画面触控修复 + 按屏无障碍 + 全仓排查
 
 ### 虚拟屏：实时画面里直接操控（两处真 bug）

@@ -149,6 +149,8 @@ internal fun VirtualDisplayPage(
     var viewW by rememberSaveable { mutableStateOf(runCatching { vdPrefs.getInt("view_w", 0) }.getOrDefault(0)) }
     var viewH by rememberSaveable { mutableStateOf(runCatching { vdPrefs.getInt("view_h", 400) }.getOrDefault(400)) }
     var floatOn by remember { mutableStateOf(runCatching { com.soreverse.mcp.service.VirtualDisplayFloatService.isRunning }.getOrDefault(false)) }
+    // 帧流归属 token：只有本页能停自己开的流（另一处也在用帧流时不会被误停）
+    val streamOwner = remember { Any() }
     var tasks by remember { mutableStateOf<List<VirtualDisplay.TaskRow>>(emptyList()) }
     var fullView by remember { mutableStateOf(false) }
     var recording by remember { mutableStateOf(false) }
@@ -400,32 +402,39 @@ internal fun VirtualDisplayPage(
     // 起不来（无通道 / 助手启动超时）时回落到「设备侧 md5 去重 + 单飞 liveFrame」轮询。
     LaunchedEffect(realtime, running, appFg, enabled) {
         if (!realtime || !running || !appFg || !enabled) {
-            VirtualDisplayStream.stop()
+            VirtualDisplayStream.stop(streamOwner)
             return@LaunchedEffect
         }
         liveFps = 0
         liveMode = ""
         try {
+            // 全黑提示的采样（1024 次 getPixel）没必要 30fps 每帧算：最多 800ms 一次
+            var lastLumaAt = 0L
             val streamed = withContext(Dispatchers.IO) {
                 VirtualDisplayStream.start(
                     ctx,
                     maxFps = 30,
                     quality = 75,
                     maxWidth = 540,
+                    owner = streamOwner,
                     onFrame = { b ->
                         bitmap = b
-                        blackHint = com.soreverse.mcp.core.ScreenLuma.looksBlack(b)
+                        val now = System.currentTimeMillis()
+                        if (now - lastLumaAt >= 800L) {
+                            lastLumaAt = now
+                            blackHint = com.soreverse.mcp.core.ScreenLuma.looksBlack(b)
+                        }
                     },
                 )
             }
             if (streamed) {
                 liveMode = VirtualDisplayStream.mode
-                while (isActive && VirtualDisplayStream.running) {
+                while (isActive && VirtualDisplayStream.isOwner(streamOwner)) {
                     delay(500)
                     liveFps = VirtualDisplayStream.fps
                     if (liveMode.isEmpty()) liveMode = VirtualDisplayStream.mode
                 }
-                VirtualDisplayStream.stop()
+                VirtualDisplayStream.stop(streamOwner)
                 if (!isActive) return@LaunchedEffect
             }
             // 回落：老的 liveFrame 单飞轮询
@@ -458,7 +467,7 @@ internal fun VirtualDisplayPage(
                 }
             }
         } finally {
-            VirtualDisplayStream.stop()
+            VirtualDisplayStream.stop(streamOwner)
         }
     }
 

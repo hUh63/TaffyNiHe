@@ -30,6 +30,13 @@ metrics 自适配。把任意应用 `am start --display <id>` 投上去之后：
 - 后台日志监听线程不再读 logcat（线程保留，打开开关后自动继续）；
 - 关闭时会把在跑的脚本与虚拟屏本身停掉，且不做任何特权 shell 调用（`status`/`snapshot` 不会触发部署）。
 
+## 帧流归属与排查（v1.8.46）
+
+- **帧流按 owner 归属**：页面与悬浮小窗共用同一个帧流单例，`start(owner=…)` / `stop(owner)` / `isOwner(owner)`；
+  一方暂停/退出只停自己的流，不会把另一方正在用的流掐掉（以前会互相误停）。
+- **主线程负载**：「全黑提示」采样（`ScreenLuma.looksBlack`，1024 次 `getPixel`）由每帧计算改为最多 800ms 一次。
+- **MCP**：`taffy_vdisplay action=stream` 查询帧流状态（running / fps / mode=mirror|png / error / lastFrameAt）。
+
 ## 高帧率实时帧流（v1.8.45）
 
 旧实时是「一帧一个特权 shell 往返 + base64 分块回传」，帧率卡在 1~2fps。v1.8.45 换成**设备侧推流**：
@@ -383,3 +390,8 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 - 新增设备侧帧流助手 `VdStreamMain`（SurfaceControl 镜像 + ImageReader，失败退 screencap PNG）与 App 侧
   `VirtualDisplayStream`；页面实时显示与悬浮小窗优先走帧流，失败自动回落 liveFrame 轮询。
 - 实时读数显示帧率与抓帧路线；自定义视图新增宽/高独立调节并持久化。
+
+## v1.8.46 帧流归属修复 + 全黑采样限频 + stream 状态查询
+
+- `VirtualDisplayStream` 增加 owner token（`start(owner)` / `stop(owner)` / `isOwner(owner)`），
+  修复页面与悬浮小窗互相误停对方帧流；页面 `looksBlack` 改为 800ms 节流；新增 `taffy_vdisplay action=stream`。

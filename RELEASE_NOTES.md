@@ -1,3 +1,30 @@
+## 塔菲逆核 v1.8.46 —— 帧流归属修复 + 实时画面主线程降载 + stream 状态查询 + 全仓系统性排查
+
+### 修复：页面与悬浮小窗共用帧流时的互相误停
+- `VirtualDisplayStream` 新增归属 token：`start(..., owner = …)` / `stop(owner)` / `isOwner(owner)`；
+  - 以前任一方退出/暂停都会无差别 `stop()` 把另一方的帧流也掐掉（另一方停在「以为还在跑」的状态，
+    甚至把自己的无主 `stop()` 落在一段刚起的新流上）。现在只停自己持有的流，另一方的新流不受影响。
+- 页面（`streamOwner = remember { Any() }`）与悬浮小窗（`streamOwner = Any()` 字段）全部改为带 owner 的调用；
+  流存活判断也改用 `isOwner(owner)`，被别人接管时立即感知并回落轮询。
+
+### 性能：实时画面主线程降载
+- 实时帧流回调里每帧都会调用 `ScreenLuma.looksBlack`（32×32 网格 = 1024 次 `getPixel`）——
+  30~60fps 下等于主线程每秒 3~6 万次像素采样。现改为最多每 800ms 采样一次（黑屏提示不需要逐帧刷新）。
+
+### MCP：帧流状态可查询
+- `taffy_vdisplay action=stream`：返回 `{running, fps, mode, error, lastFrameAt}`（mode 为 mirror / png），
+  虚拟屏总开关关闭时仍允许查询（只读）；工具描述与 schema 同步。
+
+### 全仓系统性源码级排查（405 个文件，6.6MB）
+- 新增规则扫描并逐条核对：
+  - `LaunchedEffect(Unit)` 闭包内引用 composable 参数（过期捕获）→ 1 处（设置页「打开编辑器」路由），属预期；
+  - `onClick = {}` 假可点 → 1 处（`TypeChip` 已显式 `enabled=false` 并指回配色），1 处设计稿示例按钮，其余是注释；
+  - `URL.openConnection/openStream` 无超时 → 0 处（项目统一走 OkHttp/自有客户端）；
+  - 函数内新建 `OkHttpClient()` → 0 处；
+  - composable 内非 remember 的 `getSharedPreferences` → 6 处均为事件回调 / `LaunchedEffect` 内部一次性读取，不在重组路径上。
+- 结论：本轮扫描无新增确凿 bug。
+
+---
 ## 塔菲逆核 v1.8.45 —— 高帧率虚拟屏帧流（镜像/兜底）+ 自定义视图宽高 + 全仓同类问题复核
 
 ### 高帧率实时显示：设备侧推流（不再是「一帧一次 shell 往返」）

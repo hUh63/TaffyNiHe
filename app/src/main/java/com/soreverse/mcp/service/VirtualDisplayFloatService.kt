@@ -95,6 +95,8 @@ class VirtualDisplayFloatService : Service() {
     private val io = Executors.newSingleThreadExecutor()
     private val alive = AtomicBoolean(true)
     private val paused = AtomicBoolean(false)
+    /** 帧流归属 token（小窗自己的，不会误停页面的流） */
+    private val streamOwner = Any()
     private var pkg: String = ""
     private var frameThread: Thread? = null
 
@@ -133,7 +135,7 @@ class VirtualDisplayFloatService : Service() {
     override fun onDestroy() {
         alive.set(false)
         isRunning = false
-        runCatching { VirtualDisplayStream.stop() }
+        runCatching { VirtualDisplayStream.stop(streamOwner) }
         runCatching { frameThread?.interrupt() }
         frameThread = null
         root?.let { v -> runCatching { wm?.removeView(v) } }
@@ -307,18 +309,18 @@ class VirtualDisplayFloatService : Service() {
                         break
                     }
                     if (paused.get()) {
-                        VirtualDisplayStream.stop()
+                        VirtualDisplayStream.stop(streamOwner)
                         Thread.sleep(400)
                         continue
                     }
-                    val streamed = VirtualDisplayStream.start(app, maxFps = 30, quality = 75, maxWidth = 480, onFrame = { bmp ->
+                    val streamed = VirtualDisplayStream.start(app, maxFps = 30, quality = 75, maxWidth = 480, owner = streamOwner, onFrame = { bmp ->
                         if (!paused.get()) updateFrame(bmp)
                     })
                     if (streamed) {
-                        while (alive.get() && !paused.get() && VirtualDisplayStream.running) {
+                        while (alive.get() && !paused.get() && VirtualDisplayStream.isOwner(streamOwner)) {
                             Thread.sleep(250)
                         }
-                        VirtualDisplayStream.stop()
+                        VirtualDisplayStream.stop(streamOwner)
                         if (!alive.get()) break
                         if (paused.get()) continue
                         // 流意外断了：稍等重来（会重新尝试帧流，失败则下一次走下面的回落）
@@ -345,7 +347,7 @@ class VirtualDisplayFloatService : Service() {
                     runCatching { Thread.sleep(600) }
                 }
             }
-            VirtualDisplayStream.stop()
+            VirtualDisplayStream.stop(streamOwner)
         }, "taffy-vd-float-frames").apply { isDaemon = true }
         frameThread = t
         t.start()

@@ -37,6 +37,8 @@ internal object VirtualDisplayStream {
     @Volatile private var reader: Thread? = null
     @Volatile private var frameSink: ((Bitmap) -> Unit)? = null
     @Volatile private var stopSink: (() -> Unit)? = null
+    /** 当前流归属（页面 / 悬浮小窗各持一个 token）；只有 owner 能停流，避免一方退出把另一方的流停掉。 */
+    @Volatile private var ownerToken: Any? = null
 
     @Volatile var running: Boolean = false
         private set
@@ -61,6 +63,7 @@ internal object VirtualDisplayStream {
         maxFps: Int = 30,
         quality: Int = 75,
         maxWidth: Int = 540,
+        owner: Any? = null,
         onFrame: (Bitmap) -> Unit,
         onStop: () -> Unit = {},
     ): Boolean {
@@ -115,6 +118,7 @@ internal object VirtualDisplayStream {
             client = sock
             frameSink = onFrame
             stopSink = onStop
+            ownerToken = owner ?: Any()
             runFlag.set(true)
             running = true
             val t = Thread({ readLoop(sock) }, "taffy-vd-stream").apply { isDaemon = true }
@@ -128,12 +132,20 @@ internal object VirtualDisplayStream {
         }
     }
 
-    fun stop() {
+    /**
+     * 停止帧流。[owner] 非空时只在当前流属于该 owner 时才停（页面/悬浮小窗共用一个单例，
+     * 不能因为其中一方退出就把另一方的流也掐了）；[owner] 为空表示无条件停止（新 start 前清理用）。
+     */
+    fun stop(owner: Any? = null) {
+        if (owner != null && ownerToken !== owner) return
         runFlag.set(false)
         runCatching { reader?.interrupt() }
         reader = null
         cleanup(false)
     }
+
+    /** 当前流是否由 [owner] 持有并运行中。 */
+    fun isOwner(owner: Any?): Boolean = running && owner != null && ownerToken === owner
 
     fun status(): JSONObject = JSONObject()
         .put("running", running)
@@ -188,6 +200,7 @@ internal object VirtualDisplayStream {
         runCatching { server?.close() }
         client = null
         server = null
+        ownerToken = null
         if (notify && wasRunning) {
             val cb = stopSink
             if (cb != null) main.post { runCatching { cb() } }

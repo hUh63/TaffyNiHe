@@ -69,8 +69,9 @@ object VdStreamMain {
                 }
             }, "vd-stream-watch").apply { isDaemon = true }.start()
             val out = DataOutputStream(BufferedOutputStream(sock.getOutputStream(), 1 shl 16))
-            if (tryMirror(displayId, maxFps, quality, maxWidth, out)) return
-            tryPng(displayId, maxFps, quality, maxWidth, out)
+            val why = StringBuilder()
+            if (tryMirror(displayId, maxFps, quality, maxWidth, out, why)) return
+            tryPng(displayId, maxFps, quality, maxWidth, out, port, why.toString())
         } catch (_: Throwable) {
             // 连接失败 / 被 App 关闭：直接退出
         } finally {
@@ -136,19 +137,24 @@ object VdStreamMain {
         quality: Int,
         maxWidth: Int,
         out: DataOutputStream,
+        reason: StringBuilder,
     ): Boolean {
         var reader: ImageReader? = null
         var mirror: Any? = null
         var scClass: Class<*>? = null
+        var hsSent = false
         try {
             val dmgClass = Class.forName("android.hardware.display.DisplayManagerGlobal")
             val dmg = dmgClass.getMethod("getInstance").invoke(null)
             val info = dmgClass.getMethod("getDisplayInfo", Int::class.javaPrimitiveType).invoke(dmg, displayId)
-                ?: return false
+                ?: run { reason.append("no_display_info"); return false }
             val w = info.javaClass.getField("logicalWidth").getInt(info)
             val h = info.javaClass.getField("logicalHeight").getInt(info)
             val layerStack = info.javaClass.getField("layerStack").getInt(info)
-            if (w <= 0 || h <= 0 || w > 4320 || h > 7680) return false
+            if (w <= 0 || h <= 0 || w > 4320 || h > 7680) {
+                reason.append("bad_size ")
+                return false
+            }
             val sc = Class.forName("android.view.SurfaceControl")
             scClass = sc
             val r = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 4)
@@ -177,9 +183,13 @@ object VdStreamMain {
                 if (first != null) break
                 Thread.sleep(15)
             }
-            if (first == null) return false
+            if (first == null) {
+                reason.append("no_first_frame")
+                return false
+            }
 
             sendHandshake(out, "mirror")
+            hsSent = true
             val pacer = Pacer(maxFps)
             var cur: Image? = first
             while (true) {
@@ -203,7 +213,12 @@ object VdStreamMain {
                     runCatching { f.recycle() }
                 }
             }
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
+            // 握手已发出说明对端已在按帧协议读：不能再回落 png 重发握手，直接收尾
+            if (hsSent) return true
+            reason.append(e.javaClass.simpleName)
+            val msg = e.message
+            if (!msg.isNullOrBlank()) reason.append(' ').append(msg)
             return false
         } finally {
             destroyMirror(scClass, mirror)
@@ -251,10 +266,19 @@ object VdStreamMain {
 
     // ──────────────── 路 2：screencap PNG → Bitmap → JPEG（稳，约 4~8fps） ────────────────
 
-    private fun tryPng(displayId: Int, maxFps: Int, quality: Int, maxWidth: Int, out: DataOutputStream): Boolean {
+    private fun tryPng(
+        displayId: Int,
+        maxFps: Int,
+        quality: Int,
+        maxWidth: Int,
+        out: DataOutputStream,
+        port: Int,
+        reason: String,
+    ): Boolean {
         try {
-            sendHandshake(out, "png")
-            val path = "/data/local/tmp/.taffy-vd-stream.png"
+            val clean = reason.replace('|', ' ').trim().take(200)
+            sendHandshake(out, if (clean.isEmpty()) "png" else "png|$clean")
+            val path = "/data/local/tmp/.taffy-vd-stream-$port.png"
             val cmd = if (displayId == 0) {
                 listOf("screencap", "-p", path)
             } else {

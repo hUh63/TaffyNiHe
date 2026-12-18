@@ -111,6 +111,7 @@ object VirtualDisplayTool {
                 "stayOn" bool "screenon: true 保持亮屏（默认），false 恢复系统设置"
                 "animOn" bool "anim: true（默认）= 关闭系统动画缩放（0）加速/稳定自动化（原值保存，stop 或 anim=false 恢复）；false = 恢复原值"
                 "floatOn" bool "float: true（默认）= 在其他应用之上开出虚拟屏悬浮小窗（实时画面、可拖动/缩放/直接点按操作，需悬浮窗权限）；false = 关闭小窗"
+                "streamProfile" str "stream: 帧流预设 saver（省流 15fps·360px）| balanced（均衡 30fps·540px）| sharp（清晰 60fps·720px）；给出则保存并返回生效预设（页面与小窗共用），非法值报错"
                 "note" str "jobrun: 备注（写进任务历史摘要，如触发来源「日志触发」）"
                 "steps" arr "flow/jobsave: 步骤数组，每项是一个参数对象（含 action 与参数）。flow 最多 20 步；jobsave 最多 200 步。步骤里 action=tool 可调其它工具（给 name 与 args）；另有 set/assert(file|size|text|pixel|notBlack|luma|ui)/expect(want=ok|fail|found|notfound)/repeat 由编排层处理"
                 "until".oneOf("until: change (默认，等画面变化) | stable (等画面稳定) | activity (等某 Activity 成为前台)", "change", "stable", "activity")
@@ -154,7 +155,26 @@ object VirtualDisplayTool {
                 )
             }
             return when (action) {
-                "stream" -> reply(VirtualDisplayStream.status())
+                "stream" -> {
+                    val want = args.optString("streamProfile", "").trim().lowercase()
+                    if (want.isNotEmpty() && VirtualDisplayStream.setProfile(ctx.context, want) == null) {
+                        return err(
+                            "INVALID_ARGUMENT", "未知帧流预设：$want（可选 saver / balanced / sharp）", "streamProfile", want,
+                            "profiles" to JSONArray().apply { for (p in VirtualDisplayStream.PROFILES) put(p.key) },
+                        )
+                    }
+                    val o = VirtualDisplayStream.status()
+                    o.put("profile", VirtualDisplayStream.profile(ctx.context).key)
+                    o.put(
+                        "profiles",
+                        JSONArray().apply {
+                            for (p in VirtualDisplayStream.PROFILES) {
+                                put(JSONObject().put("key", p.key).put("fps", p.fps).put("quality", p.quality).put("width", p.width))
+                            }
+                        },
+                    )
+                    reply(o)
+                }
                 "status" -> {
                     if (!enabled) {
                         reply(

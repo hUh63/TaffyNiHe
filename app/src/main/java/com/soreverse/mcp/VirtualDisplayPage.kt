@@ -141,6 +141,11 @@ internal fun VirtualDisplayPage(
     var realtime by rememberSaveable { mutableStateOf(false) }
     var liveFps by remember { mutableStateOf(0) }
     var liveMode by remember { mutableStateOf("") }
+    var liveNote by remember { mutableStateOf("") }
+    // 帧流预设（saver / balanced / sharp）：省流 15fps·360px / 均衡 30fps·540px / 清晰 60fps·720px
+    var streamProfile by rememberSaveable {
+        mutableStateOf(runCatching { VirtualDisplayStream.profile(ctx).key }.getOrDefault(VirtualDisplayStream.DEFAULT_PROFILE))
+    }
     // 视图适配模式（fit 自适应 / fill 填满 / stretch 拉伸 / custom 自定义缩放平移），跨次打开记住
     var viewMode by rememberSaveable { mutableStateOf(runCatching { vdPrefs.getString("view_mode", "fit") ?: "fit" }.getOrDefault("fit")) }
     var zoom by remember { mutableStateOf(1f) }
@@ -400,22 +405,24 @@ internal fun VirtualDisplayPage(
 
     // 实时显示（v1.8.45）：优先走设备侧推流（镜像抓帧 → JPEG → 本地 socket，30~60fps）；
     // 起不来（无通道 / 助手启动超时）时回落到「设备侧 md5 去重 + 单飞 liveFrame」轮询。
-    LaunchedEffect(realtime, running, appFg, enabled) {
+    LaunchedEffect(realtime, running, appFg, enabled, streamProfile) {
         if (!realtime || !running || !appFg || !enabled) {
             VirtualDisplayStream.stop(streamOwner)
             return@LaunchedEffect
         }
         liveFps = 0
         liveMode = ""
+        liveNote = ""
         try {
             // 全黑提示的采样（1024 次 getPixel）没必要 30fps 每帧算：最多 800ms 一次
             var lastLumaAt = 0L
             val streamed = withContext(Dispatchers.IO) {
+                val prof = VirtualDisplayStream.profile(ctx)
                 VirtualDisplayStream.start(
                     ctx,
-                    maxFps = 30,
-                    quality = 75,
-                    maxWidth = 540,
+                    maxFps = prof.fps,
+                    quality = prof.quality,
+                    maxWidth = prof.width,
                     owner = streamOwner,
                     onFrame = { b ->
                         bitmap = b
@@ -429,10 +436,12 @@ internal fun VirtualDisplayPage(
             }
             if (streamed) {
                 liveMode = VirtualDisplayStream.mode
+                liveNote = VirtualDisplayStream.note
                 while (isActive && VirtualDisplayStream.isOwner(streamOwner)) {
                     delay(500)
                     liveFps = VirtualDisplayStream.fps
                     if (liveMode.isEmpty()) liveMode = VirtualDisplayStream.mode
+                    if (liveNote.isEmpty()) liveNote = VirtualDisplayStream.note
                 }
                 VirtualDisplayStream.stop(streamOwner)
                 if (!isActive) return@LaunchedEffect
@@ -1010,6 +1019,31 @@ internal fun VirtualDisplayPage(
                                     viewH = 400
                                 }
                             }
+                        }
+                        if (realtime) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    if (zh) "画质" else "Quality",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                VirtualDisplayStream.PROFILES.forEach { pf ->
+                                    val on = streamProfile == pf.key
+                                    RemoteKey((if (zh) pf.zh else pf.en) + " ${pf.fps}fps" + (if (on) " ✓" else ""), null, true) {
+                                        if (VirtualDisplayStream.setProfile(ctx, pf.key) != null) streamProfile = pf.key
+                                    }
+                                }
+                            }
+                        }
+                        if (realtime && liveMode == "png" && liveNote.isNotBlank()) {
+                            Text(
+                                (if (zh) "镜像不可用，已退回 screencap 兜底：" else "Mirror unavailable, fell back to screencap: ") + liveNote,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
                         }
                         val bmp = bitmap
                         if (bmp == null) {

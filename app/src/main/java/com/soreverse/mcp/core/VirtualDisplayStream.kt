@@ -51,6 +51,38 @@ internal object VirtualDisplayStream {
         private set
     @Volatile var lastFrameAt: Long = 0L
         private set
+    /** 助手附加说明（目前是镜像路线失败原因，已退回 screencap 兜底时非空） */
+    @Volatile var note: String = ""
+        private set
+
+    /** 帧流预设（画质 / 帧率 / 宽度），持久化在 vd_prefs/stream_profile；页面与悬浮小窗共用。 */
+    data class Profile(val key: String, val zh: String, val en: String, val fps: Int, val quality: Int, val width: Int)
+
+    val PROFILES: List<Profile> = listOf(
+        Profile("saver", "省流", "Saver", 15, 60, 360),
+        Profile("balanced", "均衡", "Balanced", 30, 75, 540),
+        Profile("sharp", "清晰", "Sharp", 60, 88, 720),
+    )
+    const val DEFAULT_PROFILE: String = "balanced"
+
+    /** 读取当前预设（读 SharedPreferences，可在 IO 线程调用；缺省/非法值回落 balanced）。 */
+    fun profile(ctx: Context): Profile {
+        val key = runCatching {
+            ctx.applicationContext.getSharedPreferences("vd_prefs", Context.MODE_PRIVATE)
+                .getString("stream_profile", DEFAULT_PROFILE)
+        }.getOrNull()
+        return PROFILES.firstOrNull { it.key == key } ?: PROFILES[1]
+    }
+
+    /** 设置预设；未知 key 返回 null。 */
+    fun setProfile(ctx: Context, key: String): Profile? {
+        val p = PROFILES.firstOrNull { it.key == key.trim().lowercase() } ?: return null
+        runCatching {
+            ctx.applicationContext.getSharedPreferences("vd_prefs", Context.MODE_PRIVATE)
+                .edit().putString("stream_profile", p.key).apply()
+        }
+        return p
+    }
 
     /**
      * 启动帧流（阻塞等待助手连回，最多约 3.5s，**必须在 IO 线程调用**）。
@@ -71,6 +103,7 @@ internal object VirtualDisplayStream {
         lastError = ""
         fps = 0
         mode = ""
+        note = ""
         lastFrameAt = 0L
         val app = ctx.applicationContext
         if (!VirtualDisplay.isEnabled(app)) {
@@ -151,6 +184,7 @@ internal object VirtualDisplayStream {
         .put("running", running)
         .put("fps", fps)
         .put("mode", mode)
+        .put("note", note)
         .put("error", lastError)
         .put("lastFrameAt", lastFrameAt)
 
@@ -159,10 +193,18 @@ internal object VirtualDisplayStream {
             sock.tcpNoDelay = true
             val din = DataInputStream(BufferedInputStream(sock.getInputStream(), 1 shl 16))
             val hsLen = din.readInt()
-            if (hsLen in 1..32) {
+            if (hsLen in 1..256) {
                 val hb = ByteArray(hsLen)
                 din.readFully(hb)
-                mode = String(hb, Charsets.UTF_8)
+                val hs = String(hb, Charsets.UTF_8)
+                // 握手格式：mode 或 mode|附加说明（镜像失败原因，已退回兜底时带）
+                val bar = hs.indexOf('|')
+                if (bar >= 0) {
+                    mode = hs.substring(0, bar)
+                    note = hs.substring(bar + 1)
+                } else {
+                    mode = hs
+                }
             } else {
                 throw IOException("bad handshake")
             }

@@ -313,9 +313,17 @@ class VirtualDisplayFloatService : Service() {
                         Thread.sleep(400)
                         continue
                     }
-                    val streamed = VirtualDisplayStream.start(app, maxFps = 30, quality = 75, maxWidth = 480, owner = streamOwner, onFrame = { bmp ->
-                        if (!paused.get()) updateFrame(bmp)
-                    })
+                    val prof = VirtualDisplayStream.profile(app)
+                    val streamed = VirtualDisplayStream.start(
+                        app,
+                        maxFps = prof.fps,
+                        quality = prof.quality,
+                        maxWidth = minOf(prof.width, 540),
+                        owner = streamOwner,
+                        onFrame = { bmp ->
+                            if (!paused.get()) updateFrame(bmp)
+                        },
+                    )
                     if (streamed) {
                         while (alive.get() && !paused.get() && VirtualDisplayStream.isOwner(streamOwner)) {
                             Thread.sleep(250)
@@ -328,18 +336,45 @@ class VirtualDisplayFloatService : Service() {
                         continue
                     }
                     if (!alive.get()) break
+                    // 虚拟屏本身已经停了（关屏/停服务），小窗没有继续存在的意义 → 自关
+                    val err = VirtualDisplayStream.lastError
+                    if (err == "not_running" || err == "no_display" || err == "disabled") {
+                        main.post { stopSelf() }
+                        break
+                    }
                     // 回落：liveFrame 单帧轮询（最多 ~15s 后回头再试一次帧流）
                     var polls = 0
+                    var nullPolls = 0
+                    var gone = false
                     while (alive.get() && !paused.get() && polls < 30) {
                         val f = VirtualDisplay.liveFrame(app, pkg)
                         val s = f?.shot
-                        if (f?.changed == true && s != null) {
+                        if (f == null) {
+                            nullPolls++
+                            if (nullPolls >= 8) {
+                                val aliveDisplay = runCatching {
+                                    VirtualDisplay.status(app).optBoolean("running", true)
+                                }.getOrDefault(true)
+                                if (!aliveDisplay) {
+                                    gone = true
+                                    break
+                                }
+                                nullPolls = 0
+                            }
+                            Thread.sleep(320)
+                        } else if (f.changed && s != null) {
+                            nullPolls = 0
                             val bmp = runCatching { BitmapFactory.decodeFile(s.file.absolutePath) }.getOrNull()
                             if (bmp != null) main.post { if (!paused.get()) updateFrame(bmp) }
                         } else {
+                            nullPolls = 0
                             Thread.sleep(320)
                         }
                         polls++
+                    }
+                    if (gone) {
+                        main.post { stopSelf() }
+                        break
                     }
                 } catch (_: InterruptedException) {
                     break

@@ -395,3 +395,10 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 
 - `VirtualDisplayStream` 增加 owner token（`start(owner)` / `stop(owner)` / `isOwner(owner)`），
   修复页面与悬浮小窗互相误停对方帧流；页面 `looksBlack` 改为 800ms 节流；新增 `taffy_vdisplay action=stream`。
+
+## v1.8.47 帧流画质预设 + 镜像失败原因 + 小窗自关
+
+- 帧流预设 `saver/balanced/sharp`（15fps·360px / 30fps·540px / 60fps·720px），存 `vd_prefs/stream_profile`，
+  页面 chips 切换、悬浮小窗共用（宽度上限 540px）；MCP `taffy_vdisplay action=stream streamProfile=...`。
+- `VdStreamMain` 镜像失败原因通过握手 `png|<原因>` 回传 → `VirtualDisplayStream.note` 与 `status().note`，页面红字提示。
+- 修复：镜像握手后异常不再回落 png 重发握手；兜底 png 路径按端口命名；虚拟屏停止后悬浮小窗自动关闭。

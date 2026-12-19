@@ -72,6 +72,7 @@ internal object EditorDiffMarks {
     // 差异标记每 400ms 算一次，每次都去磁盘重读同一份备份太浪费：
     // 按 (文件名, mtime, size) 缓存基线；保存/回滚改了备份后指纹变化，缓存自然失效。
     @Volatile private var cachedBaseName: String? = null
+    @Volatile private var cachedBaseFile: File? = null
     @Volatile private var cachedBaseStamp: Long = -1L
     @Volatile private var cachedBaseSize: Long = -1L
     @Volatile private var cachedBaseText: String? = null
@@ -82,6 +83,14 @@ internal object EditorDiffMarks {
         // 备份文件名经过消毒（空格/括号/中文标点 → _），这里必须用同一个规则算前缀：
         // 拿原始文件名去 startsWith，对「a b.py」「草稿(1)」这类名字永远找不到基线 → 标记恒空。
         val base = EditorTabs.safeFileBase(fileName)
+        // 快速路径：上次命中的那个文件还在、mtime/size 也没变 → 直接返回缓存。
+        // 这个函数在编辑器里每 400ms 被调一次，原来每次都要 listFiles 扫一整个目录。
+        val prev = cachedBaseFile
+        if (prev != null && cachedBaseName == base && prev.isFile &&
+            prev.lastModified() == cachedBaseStamp && prev.length() == cachedBaseSize
+        ) {
+            return cachedBaseText
+        }
         val dir = File(context.filesDir, "editor_files/backup")
         val f = dir.listFiles { it ->
             it.name.endsWith(".bak") && (it.name.startsWith("$base.") || it.name.startsWith("$base-"))
@@ -89,10 +98,12 @@ internal object EditorDiffMarks {
         val stamp = f.lastModified()
         val size = f.length()
         if (cachedBaseName == base && cachedBaseStamp == stamp && cachedBaseSize == size) {
+            cachedBaseFile = f
             return cachedBaseText
         }
         val text = runCatching { if (size > 4L * 1024 * 1024) null else f.readText() }.getOrNull()
         cachedBaseName = base
+        cachedBaseFile = f
         cachedBaseStamp = stamp
         cachedBaseSize = size
         cachedBaseText = text

@@ -240,20 +240,35 @@ reclaim_pkg() {
 }
 
 state_dump() {
-  if running; then echo "STATE=RUNNING"; else echo "STATE=STOPPED"; fi
-  D=$(kv display); [ -n "$D" ] && echo "DISPLAY=$D"
-  P=$(kv pid); [ -n "$P" ] && echo "PID=$P"
-  T=$(kv task); [ -n "$T" ] && echo "TASK=$T"
-  P=$(kv pkg); [ -n "$P" ] && echo "PKG=$P"
-  N=$(kv name); [ -n "$N" ] && echo "NAME=$N"
-  Z=$(kv size); [ -n "$Z" ] && echo "SIZE=$Z"
-  ST=$(kv start)
-  if [ -n "$ST" ]; then
-    NOW=$(date +%s)
-    echo "UPTIME=$((NOW - ST))"
+  # 一次读整份 state 文件：原来这里调 8 次 kv（每次 sed+head 两个进程），
+  # UI 每 4s 一次的 snapshot 光这段就要 fork 16 个进程。
+  SD_D=""; SD_P=""; SD_T=""; SD_PK=""; SD_N=""; SD_Z=""; SD_ST=""; SD_SA=""
+  if [ -f "$S" ]; then
+    while IFS='=' read -r SD_K SD_V; do
+      case "$SD_K" in
+        display) SD_D="$SD_V" ;;
+        pid) SD_P="$SD_V" ;;
+        task) SD_T="$SD_V" ;;
+        pkg) SD_PK="$SD_V" ;;
+        name) SD_N="$SD_V" ;;
+        size) SD_Z="$SD_V" ;;
+        start) SD_ST="$SD_V" ;;
+        stayon) SD_SA="$SD_V" ;;
+      esac
+    done < "$S"
   fi
-  SA=$(kv stayon)
-  [ -n "$SA" ] && echo "STAYON=$SA"
+  if [ -n "$SD_P" ] && kill -0 "$SD_P" 2>/dev/null; then echo "STATE=RUNNING"; else echo "STATE=STOPPED"; fi
+  [ -n "$SD_D" ] && echo "DISPLAY=$SD_D"
+  [ -n "$SD_P" ] && echo "PID=$SD_P"
+  [ -n "$SD_T" ] && echo "TASK=$SD_T"
+  [ -n "$SD_PK" ] && echo "PKG=$SD_PK"
+  [ -n "$SD_N" ] && echo "NAME=$SD_N"
+  [ -n "$SD_Z" ] && echo "SIZE=$SD_Z"
+  if [ -n "$SD_ST" ]; then
+    NOW=$(date +%s)
+    echo "UPTIME=$((NOW - SD_ST))"
+  fi
+  [ -n "$SD_SA" ] && echo "STAYON=$SD_SA"
 }
 
 case "$1" in

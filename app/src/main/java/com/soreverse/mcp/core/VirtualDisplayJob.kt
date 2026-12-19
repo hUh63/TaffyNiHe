@@ -452,6 +452,8 @@ internal object VirtualDisplayJob {
             for (k in o.keys()) vars[k] = o.optString(k)
         }
         vars.putAll(overrides)
+        // 脚本自带的包名也作为变量：步骤里可以直接写 {{pkg}}，不必每次 jobrun 都传 pkg
+        if (job.pkg.isNotBlank() && !vars.containsKey("pkg")) vars["pkg"] = job.pkg
         var lastOk = true
         var lastFound = false
         for (i in 0 until steps.length()) {

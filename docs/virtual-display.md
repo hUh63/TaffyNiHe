@@ -445,3 +445,11 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 - **帧流客户端**：主线程还没取走上一帧（drain=true）时，新帧连 JPEG 解码都省掉直接丢（画面始终最新）。
 - **unidbg trace**：`LiveSession.traceLock` 保护 `traceEvents`（回调写入 vs MCP 读取/清空）；满 10 万条按批 4096 `subList.clear()`，取代每条 `removeAt(0)`。
 - **其它**：`FrameReader` 末行不满时行缓冲尾部清零；`tryPng` 排空缓冲复用；虚拟屏页 `failText` 支持 `error` 对象。
+
+## v1.8.51 state_dump 单次读 + 报告截图异步解码 + 编辑器基线快速路径 + 死代码清理
+
+- `taffy-vd.sh` 的 `state_dump` 改为一次读整份 state 文件（原来 8 次 `kv` = 16 个 fork，每次 `snapshot` 轮询都发生）。
+- `VirtualDisplayJob` 注入 `{{pkg}}`（job.pkg 兜底，overrides 优先）。
+- 后台自动化「最近一次运行报告」的截图缩略图改 `produceState` + IO 解码（不再在主线程 compose 期 decodeFile）。
+- `EditorDiffMarks.latestBackupText` 增加基于上次命中文件的快速路径（mtime/size 未变不扫目录）。
+- 清理 `CodeHighlighter` 的 CM6 换芯后遗留的死代码（highlight/highlightWithPack 及配色表，约 250 行）。

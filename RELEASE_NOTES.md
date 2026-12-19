@@ -1,3 +1,19 @@
+## 塔菲逆核 v1.8.51 —— 脚本 state 单次读 + 报告截图异步解码 + 编辑器基线/死代码清理 + 虚拟屏脚本变量补全
+
+### 虚拟屏
+- `taffy-vd.sh` 的 `state_dump`：原来调 8 次 `kv`（每次 sed+head 两个进程），UI 每 4s 的 `snapshot` 光这段就要 fork 十几次；改为一次读整份 state 文件后统一输出（字段、顺序与原来完全一致）。
+- `VirtualDisplayJob` 的步骤变量：脚本自带 `pkg` 自动注入 `{{pkg}}`（jobrun 没显式传 pkg 时步骤里也能用 `{{pkg}}`；显式 overrides 仍然优先）。
+
+### 性能 / UI 卡顿
+- 后台自动化「最近一次运行报告」的截图缩略图：原来是 `remember(p) { BitmapFactory.decodeFile(p) }` 在主线程组合期解码（1080p 截图 ~20-50ms/张，一次打开好几张直接把点击卡住）→ 改为 `produceState` + `Dispatchers.IO` 异步解码。
+- 编辑器行级改动标记的基线读取 `EditorDiffMarks.latestBackupText`：每 400ms 被调一次，原来每次都 `listFiles` 扫一遍备份目录；新增「上次命中的文件还在且 mtime/size 未变」的快速路径（直接返回缓存，不再扫目录）。
+
+### 代码规范
+- 清理编辑器换 CM6 后遗留的死代码：`CodeHighlighter` 里基于 AnnotatedString 的 `highlight` / `highlightWithPack` / `highlightLine` / `highlightPackLine` 及配色/关键字表（约 250 行，全仓已无调用方，仅保留 `Lang` 枚举与编辑器仍在用的 `activePack` / `useDarkPalette`）。
+
+### 全仓系统性排查
+- 552 个自有文件规则扫描 + 逐条核对：`while(true)` 轮询、队列 `removeAt(0)`、Compose 组合期 IO/解码、object 内可变集合的并发访问（`AgentRuntime.textBuf` 已由 `synchronized(s)` 覆盖、`FloatConsoleService.logLines` 仅主线程）、协程取消语义等 —— 除上述外无新增同类真 bug。
+
 ## 塔菲逆核 v1.8.50 —— 虚拟屏脚本三处修复 + 悬浮小窗双击最大化 + 帧流跳过解码 + trace 缓冲并发/性能修复 + 全仓排查
 
 ### 虚拟屏：控制脚本 taffy-vd.sh 的三处真 bug

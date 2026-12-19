@@ -1,5 +1,6 @@
 package com.soreverse.mcp
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -42,6 +43,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -857,7 +859,14 @@ internal fun AutomationCard(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             for (p in reportShots) {
-                                val bmp = remember(p) { runCatching { BitmapFactory.decodeFile(p) }.getOrNull() }
+                                // 图片解码放 IO 线程：在主线程组合期 decodeFile（1080p 截图 ~20-50ms/张）
+                                // 会把打开报告的点击卡住
+                                val bmpState = produceState<Bitmap?>(initialValue = null, key1 = p) {
+                                    value = withContext(Dispatchers.IO) {
+                                        runCatching { BitmapFactory.decodeFile(p) }.getOrNull()
+                                    }
+                                }
+                                val bmp = bmpState.value
                                 if (bmp != null) {
                                     Image(
                                         bitmap = bmp.asImageBitmap(),

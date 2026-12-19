@@ -3,6 +3,7 @@ package com.soreverse.mcp.engine
 import android.content.Context
 import capstone.Capstone
 import com.soreverse.mcp.core.AppLog
+import com.soreverse.mcp.core.HexCodec
 import com.sun.jna.NativeLibrary
 import keystone.Keystone
 import keystone.KeystoneArchitecture
@@ -566,7 +567,7 @@ class UnidbgEmulator(private val context: Context) {
                 if (values.size > 1 && values[1] is Number) event.put("address", "0x${(values[1] as Number).toLong().toString(16)}")
                 when (type) {
                     "code" -> if (values.size > 2) event.put("instruction", values[2]?.toString() ?: JSONObject.NULL)
-                    "read" -> if (values.size > 2) event.put("bytes", (values[2] as? ByteArray)?.joinToString("") { "%02x".format(it) } ?: JSONObject.NULL).put("label", values.getOrNull(3)?.toString() ?: JSONObject.NULL)
+                    "read" -> if (values.size > 2) event.put("bytes", (values[2] as? ByteArray)?.let { HexCodec.hex(it) } ?: JSONObject.NULL).put("label", values.getOrNull(3)?.toString() ?: JSONObject.NULL)
                     "write" -> if (values.size > 3) event.put("size", values[2]).put("value", "0x${(values[3] as Number).toLong().toString(16)}")
                 }
                 appendTraceEvent(live, event)

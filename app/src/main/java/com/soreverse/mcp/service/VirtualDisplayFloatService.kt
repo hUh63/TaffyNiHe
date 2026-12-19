@@ -165,7 +165,7 @@ class VirtualDisplayFloatService : Service() {
         )
         val notif: Notification = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("塔菲逆核 · 虚拟屏小窗")
-            .setContentText("点此返回应用；标题栏双击最大化 · ✕ 关闭")
+            .setContentText("标题栏：双击最大化 · 长按调透明度 · ✕ 关闭")
             .setSmallIcon(android.R.drawable.ic_menu_manage)
             .setContentIntent(pi)
             .setOngoing(true)
@@ -291,6 +291,9 @@ class VirtualDisplayFloatService : Service() {
         hint = tv
         container.addView(frame, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
 
+        // 恢复上次通过长按标题栏设置的透明度（小窗遮挡手机内容时压淡一点）
+        val savedAlpha = runCatching { getSharedPreferences("vd_prefs", MODE_PRIVATE).getFloat("float_alpha", 1f) }.getOrDefault(1f)
+        if (savedAlpha in 0.3f..1f) container.alpha = savedAlpha
         root = container
         runCatching { wm0.addView(container, lp) }.onFailure { e ->
             AppLog.w("虚拟屏小窗", "添加悬浮窗失败: ${e.message}")
@@ -425,6 +428,13 @@ class VirtualDisplayFloatService : Service() {
         private var lastDownRawY = 0f
         /** 双击后本次手势剩下的事件直接吞掉，避免双击拖动又顺带把窗口挪走 */
         private var swallow = false
+        /** 长按标题栏（550ms 不乱动）→ 循环透明度；移动/抬手取消 */
+        private var longPressRunnable: Runnable? = null
+
+        private fun cancelLongPress() {
+            longPressRunnable?.let { main.removeCallbacks(it) }
+            longPressRunnable = null
+        }
 
         override fun onTouch(v: View, e: MotionEvent): Boolean {
             val lp = params ?: return false
@@ -441,14 +451,26 @@ class VirtualDisplayFloatService : Service() {
                     downRawY = e.rawY
                     startX = lp.x
                     startY = lp.y
+                    cancelLongPress()
                     if (doubleTap) {
                         swallow = true
                         toggleMaximize()
+                    } else {
+                        val r = Runnable {
+                            longPressRunnable = null
+                            if (!swallow) {
+                                swallow = true
+                                cycleAlpha()
+                            }
+                        }
+                        longPressRunnable = r
+                        main.postDelayed(r, 550L)
                     }
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
                     if (swallow) return true
+                    if (kotlin.math.abs(e.rawX - downRawX) > dp(6) || kotlin.math.abs(e.rawY - downRawY) > dp(6)) cancelLongPress()
                     val nx = startX + (e.rawX - downRawX).toInt()
                     val ny = startY + (e.rawY - downRawY).toInt()
                     val w = root?.width ?: lp.width
@@ -458,6 +480,7 @@ class VirtualDisplayFloatService : Service() {
                     return true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    cancelLongPress()
                     val wasSwallow = swallow
                     swallow = false
                     if (!wasSwallow && e.actionMasked == MotionEvent.ACTION_UP) snapToEdge(lp)
@@ -466,6 +489,19 @@ class VirtualDisplayFloatService : Service() {
             }
             return false
         }
+    }
+
+    /** 长按标题栏：循环不透明度 100 → 85 → 70 → 55 → 100%（小窗挡着屏幕时压淡一点看下面）。结果记进 vd_prefs。 */
+    private fun cycleAlpha() {
+        val v = root ?: return
+        val next = when {
+            v.alpha > 0.95f -> 0.85f
+            v.alpha > 0.8f -> 0.70f
+            v.alpha > 0.6f -> 0.55f
+            else -> 1f
+        }
+        v.alpha = next
+        runCatching { getSharedPreferences("vd_prefs", MODE_PRIVATE).edit().putFloat("float_alpha", next).apply() }
     }
 
     /** 松手时窗口已贴到屏幕左右边缘（≤ 24dp）→ 吸到最近的边。中间位置不动。 */

@@ -1,6 +1,24 @@
 package com.soreverse.mcp.core
 
 object HexCodec {
+    private val HEX_LOWER = "0123456789abcdef".toCharArray()
+
+    /**
+     * 字节数组 → 小写十六进制串。查表实现，零 String.format 分配 —— 给 trace / 日志这类热路径用
+     * （原来 `joinToString("") { "%02x".format(it) }` 每字节都要创建一个 Formatter）。
+     */
+    fun hex(bytes: ByteArray): String {
+        if (bytes.isEmpty()) return ""
+        val out = CharArray(bytes.size * 2)
+        var j = 0
+        for (b in bytes) {
+            val v = b.toInt() and 0xff
+            out[j++] = HEX_LOWER[v ushr 4]
+            out[j++] = HEX_LOWER[v and 0x0f]
+        }
+        return String(out)
+    }
+
     fun long(value: String): Long? = value.trim()
         .removePrefix("0x")
         .removePrefix("0X")

@@ -137,6 +137,8 @@ internal fun VirtualDisplayPage(
     var nodes by remember { mutableStateOf<List<UiTree.Node>>(emptyList()) }
     var nodesBusy by remember { mutableStateOf(false) }
     var nodesErr by remember { mutableStateOf("") }
+    // 节点清单的筛选词（一屏 200 个节点时按文字/资源 ID 收窄）
+    var nodesQuery by remember { mutableStateOf("") }
     var textValue by rememberSaveable { mutableStateOf("") }
     var boxSize by remember { mutableStateOf(IntSize.Zero) }
     var apps by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
@@ -1229,6 +1231,7 @@ internal fun VirtualDisplayPage(
                             RemoteKey(if (zh) "元素" else "Nodes", Icons.Default.List, busy.isEmpty() && running) {
                                 nodes = emptyList()
                                 nodesErr = ""
+                                nodesQuery = ""
                                 showNodes = true
                             }
                             // 设备侧等画面变化：一次往返 + 只回传变化后的那一帧
@@ -1490,8 +1493,27 @@ internal fun VirtualDisplayPage(
                     )
                 }
                 if (nodes.isNotEmpty()) {
+                    val q = nodesQuery.trim()
+                    val shown = if (q.isEmpty()) nodes else nodes.filter { it.label.contains(q, true) || it.id.contains(q, true) }
+                    if (nodes.size > 6) {
+                        OutlinedTextField(
+                            value = nodesQuery,
+                            onValueChange = { nodesQuery = it },
+                            singleLine = true,
+                            placeholder = { Text(if (zh) "筛选节点（文字 / 资源 ID）" else "Filter nodes (text / id)") },
+                            textStyle = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (shown.isEmpty()) {
+                        Text(
+                            if (zh) "没有匹配「$q」的节点" else "No nodes match \"$q\"",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     LazyColumn(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        items(nodes) { n ->
+                        items(shown) { n ->
                             val lbl = n.label
                             if (lbl.isNotBlank()) {
                                 Row(

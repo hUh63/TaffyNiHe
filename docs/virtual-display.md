@@ -459,3 +459,10 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 - **背压**：App 端 `readLoop` 连续 6 帧因主线程忙被跳过 → socket 写 `'T'`，助手 watchdog 解析后 mirror/png 抓帧循环暂停；
   `deliver` 把上一帧取走时写 `'R'` 恢复（不能放在读循环：降载后助手不再发帧，read 会一直阻塞）。`status()` 多 `throttled` 字段。
 - **悬浮小窗**：松手时贴到屏幕左右边缘（≤24dp）自动吸附到边。
+
+## v1.8.53 悬浮小窗长按调透明度 + 节点清单筛选 + trace hex 查表
+
+- 悬浮小窗标题栏长按 550ms → 不透明度循环 100/85/70/55%，持久化 `vd_prefs/float_alpha`；移动/抬手取消，触发后吞掉本次手势。
+- 「元素」弹窗节点 > 6 时显示筛选框（label / resource-id，不区分大小写）。
+- `HexCodec.hex(ByteArray)` 查表实现，`UnidbgEmulator` TraceRead 事件用它替换逐字节 `"%02x".format`。
+- `taffy_vdisplay` 描述补 throttled / 小窗手势。

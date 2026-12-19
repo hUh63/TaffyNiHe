@@ -63,6 +63,12 @@ internal object VirtualDisplayStream {
         private set
     @Volatile var deviceHeight: Int = 0
         private set
+    /**
+     * 背压是否生效：客户端连续丢帧（主线程忙、消费不过来）时会通知助手端暂停抓帧/编码，
+     * 恢复后再通知它继续。`stream` 状态里能看到当前是否在降载。
+     */
+    @Volatile var throttled: Boolean = false
+        private set
 
     /** 帧流预设（画质 / 帧率 / 宽度），持久化在 vd_prefs/stream_profile；页面与悬浮小窗共用。 */
     data class Profile(val key: String, val zh: String, val en: String, val fps: Int, val quality: Int, val width: Int)
@@ -115,6 +121,7 @@ internal object VirtualDisplayStream {
         note = ""
         deviceWidth = 0
         deviceHeight = 0
+        throttled = false
         lastFrameAt = 0L
         val app = ctx.applicationContext
         if (!VirtualDisplay.isEnabled(app)) {
@@ -198,6 +205,7 @@ internal object VirtualDisplayStream {
         .put("note", note)
         .put("width", deviceWidth)
         .put("height", deviceHeight)
+        .put("throttled", throttled)
         .put("error", lastError)
         .put("lastFrameAt", lastFrameAt)
 
@@ -229,12 +237,24 @@ internal object VirtualDisplayStream {
             // 每帧各持一个解码位图（540x1200 ≈ 2.6MB），延迟和内存一起炸。
             val latest = AtomicReference<Bitmap?>(null)
             val drain = AtomicBoolean(false)
+            // 反向控制通道：往 socket 写 1 个字节告诉助手「客户端忙，先别抓帧/编码」('T') 或「恢复」('R')。
+            // 助手侧的 watchdog 线程本来就在读这个 socket 直到 EOF，顺带解析这两个字节即可。
+            val ctrlOut = runCatching { sock.getOutputStream() }.getOrNull()
+            // 本帧流自己的背压标志（成员 throttled 是给 status()/UI 看的快照，CAS 用这个）
+            val throttledFlag = AtomicBoolean(false)
             val deliver = Runnable {
                 drain.set(false)
+                // 主线程把上一帧取走了 = 它空出来了：若之前降过载，立刻叫助手恢复抓帧
+                // （必须在 deliver 里发：助手被降载后不再发帧，readLoop 会阻塞在读上，等不到下一帧）
+                if (throttledFlag.compareAndSet(true, false)) {
+                    throttled = false
+                    runCatching { ctrlOut?.write('R'.code); ctrlOut?.flush() }
+                }
                 val b = latest.getAndSet(null) ?: return@Runnable
                 val cb = frameSink
                 if (cb != null) runCatching { cb(b) }
             }
+            var skipped = 0
             while (runFlag.get()) {
                 val len = din.readInt()
                 if (len <= 0 || len > 8 * 1024 * 1024) break
@@ -242,7 +262,20 @@ internal object VirtualDisplayStream {
                 din.readFully(buf, 0, len)
                 // 上一帧还在主线程队列里没被取走（drain=true）→ 这帧连 JPEG 解码都省掉，直接丢。
                 // 画面总是看最新的，解码与位图分配（540x1200 ≈ 2.6MB/帧）才是这里最贵的开销。
-                if (drain.get()) continue
+                if (drain.get()) {
+                    skipped++
+                    // 连续被丢 ≥ 6 帧：主线程确实消费不过来 → 叫助手别急着抓帧/编码（省设备端 CPU 与电）
+                    if (skipped >= 6 && throttledFlag.compareAndSet(false, true)) {
+                        throttled = true
+                        runCatching { ctrlOut?.write('T'.code); ctrlOut?.flush() }
+                    }
+                    continue
+                }
+                skipped = 0
+                if (throttledFlag.compareAndSet(true, false)) {
+                    throttled = false
+                    runCatching { ctrlOut?.write('R'.code); ctrlOut?.flush() }
+                }
                 val bmp = runCatching { BitmapFactory.decodeByteArray(buf, 0, len) }.getOrNull() ?: continue
                 frames++
                 lastFrameAt = System.currentTimeMillis()
@@ -266,6 +299,7 @@ internal object VirtualDisplayStream {
         val wasRunning = runFlag.getAndSet(false) || running
         running = false
         fps = 0
+        throttled = false
         runCatching { client?.close() }
         runCatching { server?.close() }
         client = null

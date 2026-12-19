@@ -61,10 +61,17 @@ object VdStreamMain {
             sock.tcpNoDelay = true
             // 看门狗：App 关闭 socket（stop/退出）→ 读端立刻 EOF/异常 → halt 退出。
             // 没有它的话：画面静止（镜像不再出帧）或 screencap 失败循环时，写端永远不会发现对端已走，助手会变僵尸。
+            // 客户端 → 助手的背压信号（1 字节）：'T'=客户端消费不过来，先别抓帧/编码；'R'=恢复。
+            val throttled = java.util.concurrent.atomic.AtomicBoolean(false)
             Thread({
                 try {
                     val inp = sock.getInputStream()
-                    while (inp.read() >= 0) Unit
+                    var b = inp.read()
+                    while (b >= 0) {
+                        if (b == 'T'.code) throttled.set(true)
+                        else if (b == 'R'.code) throttled.set(false)
+                        b = inp.read()
+                    }
                 } catch (_: Throwable) {
                 } finally {
                     Runtime.getRuntime().halt(0)
@@ -72,8 +79,8 @@ object VdStreamMain {
             }, "vd-stream-watch").apply { isDaemon = true }.start()
             val out = DataOutputStream(BufferedOutputStream(sock.getOutputStream(), 1 shl 16))
             val why = StringBuilder()
-            if (tryMirror(displayId, maxFps, quality, maxWidth, out, why)) return
-            tryPng(displayId, maxFps, quality, maxWidth, out, port, why.toString())
+            if (tryMirror(displayId, maxFps, quality, maxWidth, out, why, throttled)) return
+            tryPng(displayId, maxFps, quality, maxWidth, out, port, why.toString(), throttled)
         } catch (_: Throwable) {
             // 连接失败 / 被 App 关闭：直接退出
         } finally {
@@ -175,6 +182,7 @@ object VdStreamMain {
         maxWidth: Int,
         out: DataOutputStream,
         reason: StringBuilder,
+        throttled: java.util.concurrent.atomic.AtomicBoolean,
     ): Boolean {
         var reader: ImageReader? = null
         var mirror: Any? = null
@@ -236,6 +244,11 @@ object VdStreamMain {
             fr = freader
             var cur: Image? = first
             while (true) {
+                // 背压：客户端主线程忙 → 暂停抓帧（不做 read/拷贝/缩放/JPEG 编码），等它恢复再继续
+                if (throttled.get()) {
+                    Thread.sleep(12)
+                    continue
+                }
                 if (cur == null) {
                     cur = r.acquireLatestImage()
                     if (cur == null) {
@@ -329,6 +342,7 @@ object VdStreamMain {
         out: DataOutputStream,
         port: Int,
         reason: String,
+        throttled: java.util.concurrent.atomic.AtomicBoolean,
     ): Boolean {
         val path = "/data/local/tmp/.taffy-vd-stream-$port.png"
         val clean = reason.replace('|', ' ').trim().take(200)
@@ -345,6 +359,11 @@ object VdStreamMain {
             var fails = 0
             var hsSent = false
             while (true) {
+                // 背压：客户端主线程忙 → 暂停 screencap（别白跑子进程），等它恢复再继续
+                if (throttled.get()) {
+                    Thread.sleep(20)
+                    continue
+                }
                 val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
                 runCatching {
                     proc.inputStream.use { inp ->

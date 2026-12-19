@@ -146,6 +146,8 @@ internal fun VirtualDisplayPage(
     var liveFps by remember { mutableStateOf(0) }
     var liveMode by remember { mutableStateOf("") }
     var liveNote by remember { mutableStateOf("") }
+    // 帧流背压是否在生效（客户端主线程忙 → 已通知助手端暂停抓帧/编码）
+    var liveThrottled by remember { mutableStateOf(false) }
     // 帧流预设（saver / balanced / sharp）：省流 15fps·360px / 均衡 30fps·540px / 清晰 60fps·720px
     var streamProfile by rememberSaveable {
         mutableStateOf(runCatching { VirtualDisplayStream.profile(ctx).key }.getOrDefault(VirtualDisplayStream.DEFAULT_PROFILE))
@@ -426,6 +428,7 @@ internal fun VirtualDisplayPage(
         liveFps = 0
         liveMode = ""
         liveNote = ""
+        liveThrottled = false
         try {
             // 全黑提示的采样（1024 次 getPixel）没必要 30fps 每帧算：最多 800ms 一次
             var lastLumaAt = 0L
@@ -453,6 +456,7 @@ internal fun VirtualDisplayPage(
                 while (isActive && VirtualDisplayStream.isOwner(streamOwner)) {
                     delay(500)
                     liveFps = VirtualDisplayStream.fps
+                    liveThrottled = VirtualDisplayStream.throttled
                     if (liveMode.isEmpty()) liveMode = VirtualDisplayStream.mode
                     if (liveNote.isEmpty()) liveNote = VirtualDisplayStream.note
                 }
@@ -941,11 +945,12 @@ internal fun VirtualDisplayPage(
                                             "poll" -> "轮询"
                                             else -> liveMode
                                         }
-                                        if (liveFps > 0) "实时 $liveFps fps · $m" else "实时 · $m"
+                                        val base = if (liveFps > 0) "实时 $liveFps fps · $m" else "实时 · $m"
+                                        if (liveThrottled) "$base · 降载中" else base
                                     } else {
                                         "实时显示"
                                     }
-                                } else "Live",
+                                } else if (liveThrottled) "Live · throttled" else "Live",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (realtime) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )

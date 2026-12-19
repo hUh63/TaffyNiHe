@@ -458,12 +458,30 @@ class VirtualDisplayFloatService : Service() {
                     return true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val wasSwallow = swallow
                     swallow = false
+                    if (!wasSwallow && e.actionMasked == MotionEvent.ACTION_UP) snapToEdge(lp)
                     return true
                 }
             }
             return false
         }
+    }
+
+    /** 松手时窗口已贴到屏幕左右边缘（≤ 24dp）→ 吸到最近的边。中间位置不动。 */
+    private fun snapToEdge(lp: WindowManager.LayoutParams) {
+        val v = root ?: return
+        val w = v.width.takeIf { it > 0 } ?: lp.width
+        val sw = screenW()
+        val margin = dp(24)
+        val nx = when {
+            lp.x <= margin -> 0
+            lp.x + w >= sw - margin -> (sw - w).coerceAtLeast(0)
+            else -> return
+        }
+        if (nx == lp.x) return
+        lp.x = nx
+        runCatching { wm?.updateViewLayout(v, lp) }
     }
 
     private inner class ResizeListener : View.OnTouchListener {

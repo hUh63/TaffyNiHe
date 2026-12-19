@@ -173,8 +173,12 @@ fg_component() {
 }
 
 main_task_pkgs() {
-  dumpsys activity activities 2>/dev/null | sed -n '/^Display #0 /,$p' \
-    | grep -o "A=[0-9]*:[^ ]*" | sed 's/^A=[0-9]*://' | awk '!seen[$0]++' | head -6
+  # 只取 Display #0 这一段：原来的 sed '/^Display #0 /,$p' 会一直取到文件末尾，
+  # 把虚拟屏（及其它 display）上的任务也当成「主屏已有的任务」 —— park 时据此
+  # 选恢复目标，就会把虚拟屏里的包错当成主屏的包。
+  dumpsys activity activities 2>/dev/null | awk '
+    /^Display #/ { if (in0) exit; in0 = (substr($2, 2) == "0"); next }
+    in0' | grep -o "A=[0-9]*:[^ ]*" | sed 's/^A=[0-9]*://' | awk '!seen[$0]++' | head -6
 }
 
 # 某 display 下的任务：每行 "taskId|pkg|visible"
@@ -281,6 +285,8 @@ start)
   ;;
 stop)
   if ! running && ! [ -f "$S" ]; then echo "STATE=STOPPED"; exit 0; fi
+  # state 文件在下面会被删掉，先读出来（否则后面 kv stayon 恒空 → 恢复逻辑失效）
+  STAY=$(kv stayon)
   # 先清虚拟屏上的任务：直接销毁 display 时系统可能把这些任务搬回主屏 ——
   # 用户屏幕会突然被切到那个 App（就是「操作完跳转到对应软件前台」）。只在虚拟屏里跑的直接结束进程；
   # 主屏本来也有同包任务的只按任务移除（不动用户在手机上那份）。
@@ -294,9 +300,9 @@ stop)
       [ -z "$STPKG" ] && continue
       case "$STPKG" in com.android.systemui) continue ;; esac
       if printf '%s\n' "$T0" | awk -F'|' -v p="$STPKG" '$2 == p { f = 1 } END { exit f ? 0 : 1 }'; then
-        cmd activity task remove "$STID" >/dev/null 2>&1 || am task remove "$STID" >/dev/null 2>&1
+        cmd activity task remove "$STID" >/dev/null 2>&1 < /dev/null || am task remove "$STID" >/dev/null 2>&1 < /dev/null
       else
-        am force-stop "$STPKG" >/dev/null 2>&1
+        am force-stop "$STPKG" >/dev/null 2>&1 < /dev/null
       fi
     done < "$TF"
     rm -f "$TF"
@@ -317,7 +323,7 @@ stop)
   sleep 0.5
   rm -f "$S" "$B/vdisplay.stop"
   # 只有真的开过「保持亮屏」才恢复；否则会把用户原本的充电常亮等设置一并改掉
-  if [ -f "$B/.orig_timeout" ] || [ "$(kv stayon)" = "1" ]; then
+  if [ -f "$B/.orig_timeout" ] || [ "$STAY" = "1" ]; then
     svc power stayon false >/dev/null 2>&1
   fi
   if [ -f "$B/.orig_timeout" ]; then

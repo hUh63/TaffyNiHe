@@ -243,6 +243,8 @@ class UnidbgEmulator(private val context: Context) {
         val objects: MutableMap<String, Any> = LinkedHashMap(),
         val traceHooks: MutableMap<String, Any> = LinkedHashMap(),
         val traceEvents: MutableList<JSONObject> = ArrayList(),
+        /** 保护 [traceEvents]：hook 回调（emulator 线程）在写入、MCP 线程在读取/清空，必须互斥。 */
+        val traceLock: Any = Any(),
         // 上游 1.0.20 借鉴: 幂等关闭标记——防止 session_close 重复调用
         // emulator.close() 触发二次释放(native 层 use-after-free / 双 free 崩溃)。
         val closed: java.util.concurrent.atomic.AtomicBoolean = java.util.concurrent.atomic.AtomicBoolean(false),
@@ -567,8 +569,7 @@ class UnidbgEmulator(private val context: Context) {
                     "read" -> if (values.size > 2) event.put("bytes", (values[2] as? ByteArray)?.joinToString("") { "%02x".format(it) } ?: JSONObject.NULL).put("label", values.getOrNull(3)?.toString() ?: JSONObject.NULL)
                     "write" -> if (values.size > 3) event.put("size", values[2]).put("value", "0x${(values[3] as Number).toLong().toString(16)}")
                 }
-                if (live.traceEvents.size >= 100000) live.traceEvents.removeAt(0)
-                live.traceEvents.add(event)
+                appendTraceEvent(live, event)
                 method.returnType == Boolean::class.javaPrimitiveType
             }
             val methodName = when (type) { "read" -> "traceRead"; "write" -> "traceWrite"; else -> "traceCode" }
@@ -582,9 +583,11 @@ class UnidbgEmulator(private val context: Context) {
 
     fun sessionTraceEvents(live: LiveSession, cursor: Int, limit: Int): JSONObject = synchronized(live.lock) {
         if (live.closed.get()) return@synchronized sessionClosedError()
-        val start = cursor.coerceIn(0, live.traceEvents.size)
-        val end = (start + limit.coerceIn(1, 1000)).coerceAtMost(live.traceEvents.size)
-        JSONObject().put("ok", true).put("persistent", true).put("cursor", start).put("nextCursor", end).put("total", live.traceEvents.size).put("hasMore", end < live.traceEvents.size).put("events", JSONArray(live.traceEvents.subList(start, end)))
+        synchronized(live.traceLock) {
+            val start = cursor.coerceIn(0, live.traceEvents.size)
+            val end = (start + limit.coerceIn(1, 1000)).coerceAtMost(live.traceEvents.size)
+            JSONObject().put("ok", true).put("persistent", true).put("cursor", start).put("nextCursor", end).put("total", live.traceEvents.size).put("hasMore", end < live.traceEvents.size).put("events", JSONArray(live.traceEvents.subList(start, end)))
+        }
     }
 
     fun sessionTraceStop(live: LiveSession, traceId: String): JSONObject = runCatching {
@@ -598,9 +601,28 @@ class UnidbgEmulator(private val context: Context) {
 
     fun sessionTraceClear(live: LiveSession): JSONObject = synchronized(live.lock) {
         if (live.closed.get()) return@synchronized sessionClosedError()
-        val count = live.traceEvents.size
-        live.traceEvents.clear()
+        val count = synchronized(live.traceLock) {
+            val c = live.traceEvents.size
+            live.traceEvents.clear()
+            c
+        }
         JSONObject().put("ok", true).put("persistent", true).put("cleared", count)
+    }
+
+    /**
+     * trace 事件入队。
+     *
+     * 旧实现在 hook 回调里直接 `traceEvents.add(...)` 且到达上限就 `removeAt(0)`：
+     *  - 回调（emulator 线程）与 `sessionTraceEvents`（MCP 线程）无互斥地同时改同一个 ArrayList →
+     *    读到一半 size 变了（IndexOutOfBounds / ConcurrentModification）；
+     *  - 10 万条时每条事件一次 `removeAt(0)` = 每次 memmove 10 万个引用，trace 热路径直接慢一个量级。
+     * 现在统一走这里：同一把 traceLock 保护，满了按批（4096）从头裁掉，摊销 O(1)。
+     */
+    private fun appendTraceEvent(live: LiveSession, event: JSONObject) {
+        synchronized(live.traceLock) {
+            if (live.traceEvents.size >= 100000) live.traceEvents.subList(0, 4096).clear()
+            live.traceEvents.add(event)
+        }
     }
 
     fun sessionHookStart(live: LiveSession, type: String, begin: Long, end: Long): JSONObject = runCatching {
@@ -628,8 +650,7 @@ class UnidbgEmulator(private val context: Context) {
                             event.put("address", "0x${(values.getOrNull(1) as? Number)?.toLong()?.toString(16)}").put("size", values.getOrNull(2))
                             if (type == "write") event.put("value", "0x${(values.getOrNull(3) as? Number)?.toLong()?.toString(16)}")
                         }
-                        if (live.traceEvents.size >= 100000) live.traceEvents.removeAt(0)
-                        live.traceEvents.add(event)
+                        appendTraceEvent(live, event)
                     }
                 }
                 method.returnType == Boolean::class.javaPrimitiveType

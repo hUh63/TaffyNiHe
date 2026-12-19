@@ -436,3 +436,12 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
   `writeTo` 直写 socket。
 - **客户端**：读缓冲复用；帧投递 latest-only（主线程忙时丢旧帧，不排队积压位图）。
 - **页面重组隔离**：`frame: MutableState<Bitmap?>` + `VdFullViewDialog(frame, zh)`，页面顶层不再在组合期读帧位图。
+
+## v1.8.50 脚本三处修复 + 悬浮小窗双击最大化 + 帧流跳过解码 + trace 缓冲并发修复
+
+- **taffy-vd.sh**：`main_task_pkgs` 只取 Display #0 段（原来把虚拟屏任务当主屏任务）；`stop` 在删 state 前读 stayon（否则「保持亮屏」恢复逻辑恒失效）；
+  `stop` 的 while-read 循环里 `cmd`/`am` 加 `< /dev/null`（不再抢循环 stdin）。
+- **悬浮小窗**：标题栏双击 → 最大化（屏 94%×86% 居中）/ 还原；折叠态双击先展开；双击后的手势事件吞掉，不误拖窗口。
+- **帧流客户端**：主线程还没取走上一帧（drain=true）时，新帧连 JPEG 解码都省掉直接丢（画面始终最新）。
+- **unidbg trace**：`LiveSession.traceLock` 保护 `traceEvents`（回调写入 vs MCP 读取/清空）；满 10 万条按批 4096 `subList.clear()`，取代每条 `removeAt(0)`。
+- **其它**：`FrameReader` 末行不满时行缓冲尾部清零；`tryPng` 排空缓冲复用；虚拟屏页 `failText` 支持 `error` 对象。

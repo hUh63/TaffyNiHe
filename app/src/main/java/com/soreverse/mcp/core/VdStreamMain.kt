@@ -301,6 +301,8 @@ object VdStreamMain {
                         buf.position(y * rowStride)
                         val n = minOf(rowBytes, buf.remaining())
                         if (n > 0) buf.get(r, 0, n)
+                        // buffer 比 rowStride*h 短时最后一行取不满 → r 的尾部是上一行残留，必须清零
+                        if (n < rowBytes) java.util.Arrays.fill(r, n, rowBytes, 0)
                         t.put(r, 0, rowBytes)
                     }
                     t.rewind()
@@ -337,6 +339,8 @@ object VdStreamMain {
             } else {
                 listOf("screencap", "-d", displayId.toString(), "-p", path)
             }
+            // 复用同一份缓冲读 screencap 的 stdout（原来每次失败/每帧都 new 1KB，且没共用）
+            val drainBuf = ByteArray(1024)
             val pacer = Pacer(maxFps)
             var fails = 0
             var hsSent = false
@@ -344,8 +348,7 @@ object VdStreamMain {
                 val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
                 runCatching {
                     proc.inputStream.use { inp ->
-                        val buf = ByteArray(1024)
-                        while (inp.read(buf) >= 0) Unit
+                        while (inp.read(drainBuf) >= 0) Unit
                     }
                 }
                 runCatching { proc.waitFor() }

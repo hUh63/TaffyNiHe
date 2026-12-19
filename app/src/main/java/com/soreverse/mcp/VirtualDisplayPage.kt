@@ -187,7 +187,16 @@ internal fun VirtualDisplayPage(
         // 之前会退化成「操作失败」，看不出是起屏失败还是投放失败。
         val inner = r.optJSONObject("result")
         val stage = r.optString("stage")
-        val e = r.optString("error").ifBlank { inner?.optString("error") ?: "" }
+        // error 可能是字符串（core 层 kvJson），也可能是 {code,message} 对象（MCP 工具层 reply/err）——
+        // 直接把对象 optString 出来会显示成一整串 JSON。
+        fun codeOf(o: JSONObject?): String {
+            if (o == null) return ""
+            val obj = o.optJSONObject("error")
+            if (obj != null) return obj.optString("code").ifBlank { obj.optString("message") }.ifBlank { "error" }
+            val str = o.optString("error")
+            return if (str.isBlank() || str == "null") "" else str
+        }
+        val e = codeOf(r).ifBlank { codeOf(inner) }
         if (e.isBlank() && stage.isNotBlank()) {
             return if (zh) "「$stage」阶段失败（原因见下方日志）" else "Stage $stage failed (see logs)"
         }

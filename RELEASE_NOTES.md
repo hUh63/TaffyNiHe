@@ -1,3 +1,30 @@
+## 塔菲逆核 v1.8.50 —— 虚拟屏脚本三处修复 + 悬浮小窗双击最大化 + 帧流跳过解码 + trace 缓冲并发/性能修复 + 全仓排查
+
+### 虚拟屏：控制脚本 taffy-vd.sh 的三处真 bug
+- `main_task_pkgs` 的 `sed '/^Display #0 /,$p'` 会一直取到文件末尾 —— 把虚拟屏（及其它 display）上的任务也当成「主屏已有的任务」，`park` 据此选恢复目标时可能选到虚拟屏里的包。改为 awk 只在 Display #0 段内取。
+- `stop` 里先 `rm -f "$S"` 再 `kv stayon`：state 文件已删 → 恒为空 → `svc power stayon false` 的恢复逻辑永远不执行（开过「保持亮屏」后停屏，充电常亮等设置可能残留被改）。改为删 state 前先把 stayon 读出来。
+- `stop` 清理虚拟屏任务的 `while read` 循环里，`cmd activity task remove` / `am force-stop` 没重定向 stdin → 可能吃掉循环的标准输入（后面的任务被跳过）。加 `< /dev/null`。
+
+### 虚拟屏：悬浮小窗双击标题栏最大化 / 还原
+- 标题栏双击 → 窗口放大到屏幕 94%×86% 居中（折叠态双击会先按折叠前高度展开再最大化）；再次双击还原到最大化前的宽高与位置。
+- 双击后本次手势剩余事件吞掉，不会顺带把窗口挪走；通知文案提示新交互。
+- 还原后恢复「按画面比例自动定高」（除非先前手动拖过右下角缩放手柄）。
+
+### 性能：帧流「主线程忙就连解码都省」
+- `VirtualDisplayStream.readLoop`：上一帧还在主线程队列里（drain=true）时，新到的一帧**不再做 JPEG 解码**、直接丢弃 —— 解码 + 位图分配（540x1200 ≈ 2.6MB/帧）是客户端最贵的一环；画面始终是最新那一帧。
+
+### 并发 + 性能：unidbg trace 事件缓冲
+- hook 回调（emulator 线程）原来无锁 `traceEvents.add()`，而 `sessionTraceEvents` / `sessionTraceClear`（MCP 线程）持 `live.lock` 读/清 → 两个线程同时改同一个 `ArrayList`（size 中途变化会越界 / 并发修改）。新增独立的 `traceLock`，写入 / 读取 / 清空都在锁内。
+- 10 万条满时每条事件一次 `removeAt(0)`（每次 memmove 10 万个引用，trace 热路径慢一个量级）→ 改为每批 4096 条 `subList(0, 4096).clear()`，摊销 O(1)。
+
+### 其它
+- `VdStreamMain.FrameReader`：buffer 比 `rowStride*h` 短导致最后一行取不满时，行缓冲尾部是上一行的残留 → 尾部清零。
+- `VdStreamMain.tryPng`：screencap stdout 排空缓冲改为复用（原来每帧 new 1KB）。
+- 虚拟屏页面 `failText`：`error` 是 `{code,message}` 对象时原来会被 `optString` 成整串 JSON 显示 → 正确取 code/message 再映射中文提示。
+
+### 全仓系统性排查
+- 552 个自有文件规则扫描 + 逐条核对：`while(true)` 轮询（均前台门控或有界等待）、`runBlocking`、队列 `removeAt(0)`、`SimpleDateFormat`、函数内 `Regex(` 热路径、Compose 同步 IO、协程 `launch`/`runCatching` 取消语义等 —— 除上述外无新增同类真 bug。
+
 ## 塔菲逆核 v1.8.49 —— 帧流管线降载（零逐帧分配 + 丢旧帧）+ 页面重组隔离 + 补齐 v1.8.48 漏合
 
 ### 修补 v1.8.48 漏合的两处（关键）

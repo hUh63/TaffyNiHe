@@ -105,6 +105,12 @@ class VirtualDisplayFloatService : Service() {
     private var userResized = false
     private var contentVisible = true
     private var savedHeight = 0
+    // 标题栏双击 → 最大化 / 还原（还原时回到最大化之前的窗口大小与位置）
+    private var maxed = false
+    private var savedX = 0
+    private var savedY = 0
+    private var savedW = 0
+    private var savedH = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -159,7 +165,7 @@ class VirtualDisplayFloatService : Service() {
         )
         val notif: Notification = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("塔菲逆核 · 虚拟屏小窗")
-            .setContentText("点此返回应用；小窗标题栏 ✕ 可关闭")
+            .setContentText("点此返回应用；标题栏双击最大化 · ✕ 关闭")
             .setSmallIcon(android.R.drawable.ic_menu_manage)
             .setContentIntent(pi)
             .setOngoing(true)
@@ -414,18 +420,35 @@ class VirtualDisplayFloatService : Service() {
         private var downRawY = 0f
         private var startX = 0
         private var startY = 0
+        private var lastDownAt = 0L
+        private var lastDownRawX = 0f
+        private var lastDownRawY = 0f
+        /** 双击后本次手势剩下的事件直接吞掉，避免双击拖动又顺带把窗口挪走 */
+        private var swallow = false
 
         override fun onTouch(v: View, e: MotionEvent): Boolean {
             val lp = params ?: return false
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    val now = System.currentTimeMillis()
+                    val doubleTap = (now - lastDownAt) in 0L..320L &&
+                        kotlin.math.abs(e.rawX - lastDownRawX) < dp(24) &&
+                        kotlin.math.abs(e.rawY - lastDownRawY) < dp(24)
+                    lastDownAt = if (doubleTap) 0L else now
+                    lastDownRawX = e.rawX
+                    lastDownRawY = e.rawY
                     downRawX = e.rawX
                     downRawY = e.rawY
                     startX = lp.x
                     startY = lp.y
+                    if (doubleTap) {
+                        swallow = true
+                        toggleMaximize()
+                    }
                     return true
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    if (swallow) return true
                     val nx = startX + (e.rawX - downRawX).toInt()
                     val ny = startY + (e.rawY - downRawY).toInt()
                     val w = root?.width ?: lp.width
@@ -434,7 +457,10 @@ class VirtualDisplayFloatService : Service() {
                     runCatching { wm?.updateViewLayout(root, lp) }
                     return true
                 }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> return true
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    swallow = false
+                    return true
+                }
             }
             return false
         }
@@ -528,6 +554,42 @@ class VirtualDisplayFloatService : Service() {
         val p = !paused.get()
         paused.set(p)
         pauseBtn?.text = if (p) "▶" else "⏸"
+    }
+
+    /** 标题栏双击：最大化（占屏 94%×86% 居中）/ 还原（回到最大化前的宽高与位置）。 */
+    private fun toggleMaximize() {
+        val lp = params ?: return
+        val r = root ?: return
+        if (!maxed) {
+            if (!contentVisible) {
+                // 折叠态下双击：先按折叠前的高度展开，再最大化（否则保存下来的还原高度只有标题栏 32dp）
+                contentVisible = true
+                content?.visibility = View.VISIBLE
+                lp.height = if (savedHeight > 0) savedHeight else dp(360)
+                savedHeight = 0
+            }
+            savedX = lp.x
+            savedY = lp.y
+            savedW = lp.width
+            savedH = lp.height
+            maxed = true
+            val w = (screenW() * 0.94f).toInt().coerceAtLeast(dp(120))
+            val h = (screenH() * 0.86f).toInt().coerceAtLeast(dp(160))
+            lp.width = w
+            lp.height = h
+            lp.x = ((screenW() - w) / 2).coerceAtLeast(0)
+            lp.y = ((screenH() - h) / 2).coerceAtLeast(0)
+            userResized = true
+        } else {
+            maxed = false
+            lp.width = if (savedW > 0) savedW else dp(180)
+            lp.height = if (savedH > 0) savedH else dp(360)
+            lp.x = savedX
+            lp.y = savedY
+            // 还原后恢复「按画面比例自动定高」（除非之前手动拖过右下角）
+            userResized = false
+        }
+        runCatching { wm?.updateViewLayout(r, lp) }
     }
 
     private fun toggleCollapse() {

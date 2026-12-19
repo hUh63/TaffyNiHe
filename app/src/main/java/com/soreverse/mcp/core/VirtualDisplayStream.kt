@@ -240,6 +240,9 @@ internal object VirtualDisplayStream {
                 if (len <= 0 || len > 8 * 1024 * 1024) break
                 if (len > buf.size) buf = ByteArray(len)
                 din.readFully(buf, 0, len)
+                // 上一帧还在主线程队列里没被取走（drain=true）→ 这帧连 JPEG 解码都省掉，直接丢。
+                // 画面总是看最新的，解码与位图分配（540x1200 ≈ 2.6MB/帧）才是这里最贵的开销。
+                if (drain.get()) continue
                 val bmp = runCatching { BitmapFactory.decodeByteArray(buf, 0, len) }.getOrNull() ?: continue
                 frames++
                 lastFrameAt = System.currentTimeMillis()

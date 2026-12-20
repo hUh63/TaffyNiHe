@@ -681,24 +681,34 @@ object VirtualDisplayTool {
                     }
                     // 大图（1080p PNG 常 1~3MB）整张内联会撑爆 MCP 响应：补一张 ≤540px 的 JPEG 缩略图，
                     // 模型能直接「看见」这一屏，而不是只拿到一个文件路径。
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    if (bmp != null) {
-                        val maxW = 540
-                        val tw = if (bmp.width > maxW) maxW else bmp.width
-                        val th = if (bmp.width > maxW) (bmp.height.toLong() * maxW / bmp.width).toInt() else bmp.height
-                        val small = if (tw != bmp.width) Bitmap.createScaledBitmap(bmp, tw, th.coerceAtLeast(1), true) else bmp
-                        val bos = ByteArrayOutputStream()
-                        if (small.compress(Bitmap.CompressFormat.JPEG, 78, bos)) {
-                            val tb = bos.toByteArray()
-                            if (tb.size <= 400 * 1024) {
-                                o.put("thumbnailWidth", tw)
-                                o.put("thumbnailHeight", small.height)
-                                o.put("thumbnailMime", "image/jpeg")
-                                o.put("thumbnailBase64", android.util.Base64.encodeToString(tb, android.util.Base64.NO_WRAP))
+                    // 先只读尺寸再按 inSampleSize 采样解码（缩略图最大 540 宽，原图直接解是 8MB 位图）。
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    val srcW = bounds.outWidth
+                    val maxW = 540
+                    if (srcW > 0) {
+                        var sample = 1
+                        while (srcW / (sample * 2) >= maxW) sample *= 2
+                        val bmp = runCatching {
+                            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                        }.getOrNull()
+                        if (bmp != null) {
+                            val tw = if (bmp.width > maxW) maxW else bmp.width
+                            val th = if (bmp.width > maxW) (bmp.height.toLong() * maxW / bmp.width).toInt() else bmp.height
+                            val small = if (tw != bmp.width) Bitmap.createScaledBitmap(bmp, tw, th.coerceAtLeast(1), true) else bmp
+                            val bos = ByteArrayOutputStream()
+                            if (small.compress(Bitmap.CompressFormat.JPEG, 78, bos)) {
+                                val tb = bos.toByteArray()
+                                if (tb.size <= 400 * 1024) {
+                                    o.put("thumbnailWidth", tw)
+                                    o.put("thumbnailHeight", small.height)
+                                    o.put("thumbnailMime", "image/jpeg")
+                                    o.put("thumbnailBase64", android.util.Base64.encodeToString(tb, android.util.Base64.NO_WRAP))
+                                }
                             }
+                            if (small !== bmp) small.recycle()
+                            bmp.recycle()
                         }
-                        if (small !== bmp) small.recycle()
-                        bmp.recycle()
                     }
                 }
             }

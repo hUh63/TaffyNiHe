@@ -466,3 +466,14 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 - 「元素」弹窗节点 > 6 时显示筛选框（label / resource-id，不区分大小写）。
 - `HexCodec.hex(ByteArray)` 查表实现，`UnidbgEmulator` TraceRead 事件用它替换逐字节 `"%02x".format`。
 - `taffy_vdisplay` 描述补 throttled / 小窗手势。
+
+## v1.8.54 帧流竞态修复 + 推流失败自动重试 + 缩略图/亮度采用采样解码
+
+- **stop→start 竞态**：`cleanup(notify, bySocket)` 只在该 socket 仍是当前流时动共享状态（原来旧 `readLoop` 的 finally 会把新流关掉）；
+  读循环条件加 `client === sock`；`deliver` 丢弃非当前流的旧帧。
+- **owner 隔离**：`ownedByOther(owner)` —— 另一个 owner（页面 / 悬浮小窗）在推流时本端不抢、也不轮询，等它腾出来。
+- **页面推流重试**：实时模式推流失败后，liveFrame 轮询改为有界（约 15s）再回头重试推流（不再永久停在轮询）。
+- **采样解码**：inline 缩略图 `inSampleSize`；`assert notBlack/luma` 按 160 宽采样；`ScreenLuma.stats` 整行 `getPixels`（JNI 1024 → ≤32 次）。
+- **热路径**：`%02x` 换 `HexCodec.hex`（IappCrypto / R2DecEngine / IappDecryptTool / VirtualDisplay）；base64 去换行改字面量 replace；三个 `toRegex()` 提为常量。
+- **稳定性**：隧道启动/停止协程 try/catch + onDone 回主线程。
+

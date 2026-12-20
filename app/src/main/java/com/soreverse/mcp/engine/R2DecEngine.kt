@@ -4,6 +4,7 @@ import com.exbin.app.elf.ControlFlowAnalyzer
 import com.exbin.app.elf.DisassembledInstruction
 import com.exbin.app.elf.pseudoc.PseudoCConverter
 import com.exbin.app.elf.pseudoc.r2dec.R2DecPseudoC
+import com.soreverse.mcp.core.HexCodec
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -32,10 +33,7 @@ internal object R2DecEngine {
         md.update(tag.toByteArray(Charsets.UTF_8)); md.update(0)
         md.update(fnName.toByteArray(Charsets.UTF_8)); md.update(if (isThumb) 1 else 0)
         md.update(agfjText.toByteArray(Charsets.UTF_8))
-        val d = md.digest()
-        val sb = StringBuilder(d.size * 2)
-        for (b in d) sb.append(String.format("%02x", b.toInt() and 0xFF))
-        return sb.toString()
+        return HexCodec.hex(md.digest())
     }
 
     private fun cached(tag: String, agfjText: String, fnName: String, isThumb: Boolean, compute: () -> String?): String? {

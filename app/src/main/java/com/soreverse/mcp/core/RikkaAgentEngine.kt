@@ -793,7 +793,7 @@ internal class RikkaAgentEngine(
 
     private fun stripToolCallBlocks(text: String): String = text
         .replace(TOOL_CALL_BLOCK_REGEX, "")
-        .replace("\n{3,}".toRegex(), "\n\n")
+        .replace(TRIPLE_NL_REGEX, "\n\n")
         .trim()
 
     private companion object {
@@ -802,5 +802,6 @@ internal class RikkaAgentEngine(
         /** 流式回调合并间隔：SSE 每条 delta 都回调一次会让下游退化成 O(n²)。 */
         const val STREAM_EMIT_INTERVAL_MS = 100L
         private val TOOL_CALL_BLOCK_REGEX = Regex("<tool_call>\\s*([\\s\\S]*?)\\s*</tool_call>")
+        private val TRIPLE_NL_REGEX = Regex("\\n{3,}")
     }
 }

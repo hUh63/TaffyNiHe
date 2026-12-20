@@ -27,11 +27,15 @@ internal object ScreenLuma {
         var sum = 0.0
         var sum2 = 0.0
         var n = 0
+        // 整行 getPixels（一次 JNI 拿一行）再按 stepX 抽点：原来每个采样点一次 getPixel，
+        // 32×32 网格 = 1024 次 JNI 往返；现在最多 32 次。
+        val row = IntArray(w)
         var y = 0
         while (y < h) {
+            bmp.getPixels(row, 0, w, 0, y, w, 1)
             var x = 0
             while (x < w) {
-                val c = bmp.getPixel(x, y)
+                val c = row[x]
                 val lum = (c shr 16 and 0xFF) * 0.299 + (c shr 8 and 0xFF) * 0.587 + (c and 0xFF) * 0.114
                 sum += lum
                 sum2 += lum * lum

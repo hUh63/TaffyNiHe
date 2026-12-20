@@ -19,6 +19,9 @@ import java.util.zip.ZipFile
  * taffy_apk_unified_search: 跨 DEX/Native/资源/ZIP 统一搜索(带分页游标)
  */
 object NativePatchTools {
+    /** 去空白用（原来每次调用都 `"\\s+".toRegex()` 重新编译正则）。 */
+    private val WS_REGEX = Regex("\\s+")
+
     /** rzCommand 的输出在 stdout（兼容 text/output）；原来读 "output" 恒为空，导致 CAS 校验永远通过。 */
     private fun rzStdout(result: JSONObject): String =
         listOf("stdout", "text", "output")
@@ -62,8 +65,8 @@ object NativePatchTools {
                 if (!ok0) return readResult
                 // 提取当前字节
                 val currentHex = extractHexFromRzOutput(readResult)
-                val expectedClean = expectedHex.replace("\\s+".toRegex(), "").uppercase()
-                val currentClean = currentHex.replace("\\s+".toRegex(), "").uppercase()
+                val expectedClean = expectedHex.replace(WS_REGEX, "").uppercase()
+                val currentClean = currentHex.replace(WS_REGEX, "").uppercase()
                 if (!currentClean.startsWith(expectedClean.take(expectedClean.length.coerceAtMost(currentClean.length)))) {
                     // CAS 失败, 返回当前字节让调用方重试
                     return err("CAS_MISMATCH",

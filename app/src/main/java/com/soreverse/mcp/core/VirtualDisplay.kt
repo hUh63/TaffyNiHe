@@ -150,7 +150,7 @@ internal object VirtualDisplay {
     private fun sha256(bytes: ByteArray): String = runCatching {
         val md = MessageDigest.getInstance("SHA-256")
         md.update(bytes)
-        md.digest().joinToString("") { String.format("%02x", it) }
+        HexCodec.hex(md.digest())
     }.getOrDefault("")
 
     // ── 执行 ──
@@ -701,7 +701,8 @@ internal object VirtualDisplay {
             val count = (want + 1023) / 1024
             val r = exec("dd if=$path bs=1024 skip=${off / 1024} count=$count 2>/dev/null | base64", 45)
             if (!r.success) return null
-            val clean = r.stdout.filter { !it.isWhitespace() }
+            // base64 输出只有 base64 字符与换行：按字面量去掉换行即可（比逐字符 filter 少一次全量拷贝）
+            val clean = r.stdout.replace("\n", "").replace("\r", "").trim()
             val part = runCatching { Base64.decode(clean, Base64.DEFAULT) }.getOrNull() ?: return null
             val take = minOf(part.size, want.toInt())
             if (take <= 0) return null

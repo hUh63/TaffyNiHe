@@ -135,8 +135,9 @@ internal object VirtualDisplayScript {
                     bmp.recycle()
                 }
             }
-            "notblack", "notBlack" -> {
-                val bmp = decode(path) ?: return false to "图片无法解码：$path"
+            "notblack" -> {
+                // 亮度统计只需要 32×32 网格样本：按 160 宽采样解码（内存/解码时间降一个量级）
+                val bmp = decode(path, 160) ?: return false to "图片无法解码：$path"
                 try {
                     val st = ScreenLuma.stats(bmp)
                     if (st.mean < 10.0 && st.variance < 40.0) {
@@ -149,7 +150,7 @@ internal object VirtualDisplayScript {
                 }
             }
             "luma" -> {
-                val bmp = decode(path) ?: return false to "图片无法解码：$path"
+                val bmp = decode(path, 160) ?: return false to "图片无法解码：$path"
                 try {
                     val mean = ScreenLuma.stats(bmp).mean
                     val min = step.optDouble("minLuma", 10.0)
@@ -211,9 +212,25 @@ internal object VirtualDisplayScript {
         else -> lastOk
     }
 
-    private fun decode(path: String): android.graphics.Bitmap? = runCatching {
+    /** 解码图片；[maxWidth] > 0 时按 2 的幂采样到接近该宽度（亮度统计用，省内存/解码时间）。 */
+    private fun decode(path: String, maxWidth: Int = 0): android.graphics.Bitmap? = runCatching {
         val f = File(path)
-        if (!f.isFile) null else BitmapFactory.decodeFile(path)
+        if (!f.isFile) {
+            null
+        } else if (maxWidth <= 0) {
+            BitmapFactory.decodeFile(path)
+        } else {
+            val bo = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bo)
+            val w = bo.outWidth
+            if (w <= 0) {
+                null
+            } else {
+                var sample = 1
+                while (w / (sample * 2) >= maxWidth) sample *= 2
+                BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+            }
+        }
     }.getOrNull()
 
     /** 有界读：`InputStream.readNBytes` 要 API 33，这里自己来。 */

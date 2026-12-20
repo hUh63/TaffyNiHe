@@ -572,8 +572,13 @@ private fun startCfTunnel(context: Context, settings: SettingsStore, tunnelMode:
         Toast.makeText(context, if (settings.language == "zh") "提示：隧道将以无鉴权方式公开暴露 MCP 服务。如需保护请在设置中开启鉴权。" else "Note: the tunnel will expose the MCP service publicly with no authentication. Enable auth in settings to protect it.", Toast.LENGTH_LONG).show()
     }
     kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-        tunnel.start(settings.tunnelTargetPort, mode, namedToken)
-        onDone()
+        // 无 CoroutineExceptionHandler 的裸 scope：start 抛异常会直接打到线程未捕获处理器（进程崩溃）
+        try {
+            tunnel.start(settings.tunnelTargetPort, mode, namedToken)
+        } catch (e: Throwable) {
+            com.soreverse.mcp.core.AppLog.w("隧道", "启动失败: ${e.message}")
+        }
+        android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching { onDone() } }
     }
     Toast.makeText(context, if (settings.language == "zh") "隧道启动中…" else "Starting tunnel…", Toast.LENGTH_SHORT).show()
 }
@@ -585,8 +590,12 @@ private fun stopCfTunnel(context: Context, onDone: () -> Unit) {
         return
     }
     kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-        tunnel.stop()
-        onDone()
+        try {
+            tunnel.stop()
+        } catch (e: Throwable) {
+            com.soreverse.mcp.core.AppLog.w("隧道", "停止失败: ${e.message}")
+        }
+        android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching { onDone() } }
     }
 }
 

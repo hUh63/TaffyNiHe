@@ -421,7 +421,9 @@ internal fun VirtualDisplayPage(
     }
 
     // 实时显示（v1.8.45）：优先走设备侧推流（镜像抓帧 → JPEG → 本地 socket，30~60fps）；
-    // 起不来（无通道 / 助手启动超时）时回落到「设备侧 md5 去重 + 单飞 liveFrame」轮询。
+    // 起不来（无通道 / 助手启动超时）时回落到「设备侧 md5 去重 + 单飞 liveFrame」轮询，
+    // 最多轮询 ~15s 再回头重试推流（助手偶发超时不会永远停在慢速轮询）；
+    // 另一个 owner（悬浮小窗）在推流时不抢它，等它停下来下一次自然接上。
     LaunchedEffect(realtime, running, appFg, enabled, streamProfile) {
         if (!realtime || !running || !appFg || !enabled) {
             VirtualDisplayStream.stop(streamOwner)
@@ -432,66 +434,83 @@ internal fun VirtualDisplayPage(
         liveNote = ""
         liveThrottled = false
         try {
-            // 全黑提示的采样（1024 次 getPixel）没必要 30fps 每帧算：最多 800ms 一次
+            // 全黑提示的采样没必要 30fps 每帧算：最多 800ms 一次
             var lastLumaAt = 0L
-            val streamed = withContext(Dispatchers.IO) {
-                val prof = VirtualDisplayStream.profile(ctx)
-                VirtualDisplayStream.start(
-                    ctx,
-                    maxFps = prof.fps,
-                    quality = prof.quality,
-                    maxWidth = prof.width,
-                    owner = streamOwner,
-                    onFrame = { b ->
-                        frameState.value = b
-                        val now = System.currentTimeMillis()
-                        if (now - lastLumaAt >= 800L) {
-                            lastLumaAt = now
-                            blackHint = com.soreverse.mcp.core.ScreenLuma.looksBlack(b)
-                        }
-                    },
-                )
-            }
-            if (streamed) {
-                liveMode = VirtualDisplayStream.mode
-                liveNote = VirtualDisplayStream.note
-                while (isActive && VirtualDisplayStream.isOwner(streamOwner)) {
-                    delay(500)
-                    liveFps = VirtualDisplayStream.fps
-                    liveThrottled = VirtualDisplayStream.throttled
-                    if (liveMode.isEmpty()) liveMode = VirtualDisplayStream.mode
-                    if (liveNote.isEmpty()) liveNote = VirtualDisplayStream.note
-                }
-                VirtualDisplayStream.stop(streamOwner)
-                if (!isActive) return@LaunchedEffect
-            }
-            // 回落：老的 liveFrame 单飞轮询
-            liveMode = "poll"
-            var frames = 0
-            var t0 = System.currentTimeMillis()
             while (isActive) {
-                val f = withContext(Dispatchers.IO) {
-                    runCatchingCancellable { VirtualDisplay.liveFrame(ctx, pkg) }.getOrNull()
+                // 另一个 owner（悬浮小窗）正在推流：不抢它，也不轮询（省掉设备侧的 shell 往返），
+                // 等它停下来下一次循环自然接上
+                if (VirtualDisplayStream.ownedByOther(streamOwner)) {
+                    liveMode = "other"
+                    liveFps = 0
+                    liveThrottled = false
+                    delay(600)
+                    continue
                 }
-                val s = f?.shot
-                if (f?.changed == true && s != null) {
-                    val b = withContext(Dispatchers.IO) {
-                        runCatching { BitmapFactory.decodeFile(s.file.absolutePath) }.getOrNull()
+                val streamed = withContext(Dispatchers.IO) {
+                    val prof = VirtualDisplayStream.profile(ctx)
+                    VirtualDisplayStream.start(
+                        ctx,
+                        maxFps = prof.fps,
+                        quality = prof.quality,
+                        maxWidth = prof.width,
+                        owner = streamOwner,
+                        onFrame = { b ->
+                            frameState.value = b
+                            val now = System.currentTimeMillis()
+                            if (now - lastLumaAt >= 800L) {
+                                lastLumaAt = now
+                                blackHint = com.soreverse.mcp.core.ScreenLuma.looksBlack(b)
+                            }
+                        },
+                    )
+                }
+                if (streamed) {
+                    liveMode = VirtualDisplayStream.mode
+                    liveNote = VirtualDisplayStream.note
+                    while (isActive && VirtualDisplayStream.isOwner(streamOwner)) {
+                        delay(500)
+                        liveFps = VirtualDisplayStream.fps
+                        liveThrottled = VirtualDisplayStream.throttled
+                        if (liveMode.isEmpty()) liveMode = VirtualDisplayStream.mode
+                        if (liveNote.isEmpty()) liveNote = VirtualDisplayStream.note
                     }
-                    if (b != null) {
-                        shot = s
-                        frameState.value = b
-                        blackHint = com.soreverse.mcp.core.ScreenLuma.looksBlack(b)
-                        frames++
-                        val now = System.currentTimeMillis()
-                        if (now - t0 >= 2000) {
-                            liveFps = ((frames * 1000L) / (now - t0)).toInt()
-                            frames = 0
-                            t0 = now
+                    VirtualDisplayStream.stop(streamOwner)
+                    if (!isActive) return@LaunchedEffect
+                    delay(300)
+                }
+                // 回落：liveFrame 单飞轮询（有界：~30 轮之后回头再试一次推流）
+                liveMode = "poll"
+                var frames = 0
+                var t0 = System.currentTimeMillis()
+                var polls = 0
+                while (isActive && polls < 30) {
+                    val f = withContext(Dispatchers.IO) {
+                        runCatchingCancellable { VirtualDisplay.liveFrame(ctx, pkg) }.getOrNull()
+                    }
+                    val s = f?.shot
+                    if (f?.changed == true && s != null) {
+                        val b = withContext(Dispatchers.IO) {
+                            runCatching { BitmapFactory.decodeFile(s.file.absolutePath) }.getOrNull()
                         }
+                        if (b != null) {
+                            shot = s
+                            frameState.value = b
+                            val now = System.currentTimeMillis()
+                            if (now - lastLumaAt >= 800L) {
+                                lastLumaAt = now
+                                blackHint = com.soreverse.mcp.core.ScreenLuma.looksBlack(b)
+                            }
+                            frames++
+                            if (now - t0 >= 2000) {
+                                liveFps = ((frames * 1000L) / (now - t0)).toInt()
+                                frames = 0
+                                t0 = now
+                            }
+                        }
+                    } else {
+                        delay(350)
                     }
-                } else {
-                    delay(350)
+                    polls++
                 }
             }
         } finally {
@@ -945,6 +964,7 @@ internal fun VirtualDisplayPage(
                                             "mirror" -> "镜像"
                                             "png" -> "兜底"
                                             "poll" -> "轮询"
+                                            "other" -> "悬浮窗"
                                             else -> liveMode
                                         }
                                         val base = if (liveFps > 0) "实时 $liveFps fps · $m" else "实时 · $m"

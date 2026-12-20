@@ -5,6 +5,7 @@ import com.android.tools.smali.dexlib2.Opcodes
 import com.android.tools.smali.dexlib2.iface.instruction.NarrowLiteralInstruction
 import com.reandroid.apk.ApkModule
 import com.soreverse.mcp.core.IappCrypto
+import com.soreverse.mcp.core.HexCodec
 import com.soreverse.mcp.core.IappDecrypt
 import com.soreverse.mcp.core.StreamLimits
 import com.soreverse.mcp.core.bool
@@ -313,9 +314,7 @@ object IappDecryptTool {
 
     private fun sha256(bytes: ByteArray): String {
         val md = java.security.MessageDigest.getInstance("SHA-256")
-        val sb = StringBuilder()
-        for (b in md.digest(bytes)) sb.append(String.format("%02x", b.toInt() and 0xFF))
-        return sb.toString()
+        return HexCodec.hex(md.digest(bytes))
     }
 
     val ALL = listOf(tool)

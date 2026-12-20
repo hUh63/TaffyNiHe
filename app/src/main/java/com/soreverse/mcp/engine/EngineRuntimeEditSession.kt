@@ -10,6 +10,9 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
+/** 十六进制参数去空白（原来每次调用都 `"\\s+".toRegex()` 重新编译正则）。 */
+private val HEX_WS_REGEX = Regex("\\s+")
+
 internal fun EngineRuntime.editOpen(workspaceId: String): JSONObject = guarded {
     val ws = workspaces[workspaceId] ?: return@guarded err("WORKSPACE_NOT_FOUND", "Workspace not found")
     val id = "so-edit-${UUID.randomUUID()}"
@@ -204,7 +207,7 @@ internal fun EngineRuntime.editAppend(
 ): JSONObject = guarded {
     val ws = workspaces[workspaceId] ?: return@guarded err("WORKSPACE_NOT_FOUND", "Workspace not found")
     val session = ws.edits[editSessionId] ?: return@guarded err("EDIT_SESSION_NOT_FOUND", "Edit session not found")
-    val cleaned = newHex.replace("\\s+".toRegex(), "")
+    val cleaned = newHex.replace(HEX_WS_REGEX, "")
     if (cleaned.isEmpty() || cleaned.length % 2 != 0 || !cleaned.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) {
         return@guarded err("INVALID_HEX", "newHex must be even-length hex digits, got: $newHex", "newHex", newHex)
     }

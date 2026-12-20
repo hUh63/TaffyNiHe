@@ -198,6 +198,14 @@ internal object VirtualDisplayStream {
     /** 当前流是否由 [owner] 持有并运行中。 */
     fun isOwner(owner: Any?): Boolean = running && owner != null && ownerToken === owner
 
+    /**
+     * 是否有「另一个 owner」的帧流正在跑。
+     *
+     * 帧流是单例（一个 ServerSocket / 一个设备侧助手）：页面与悬浮小窗共用它，
+     * 后 start 的会把前一个 stop 掉。调用方先看这个，别的 owner 在用时就不抢，走自己的回落。
+     */
+    fun ownedByOther(owner: Any?): Boolean = running && owner != null && ownerToken !== owner
+
     fun status(): JSONObject = JSONObject()
         .put("running", running)
         .put("fps", fps)
@@ -243,6 +251,8 @@ internal object VirtualDisplayStream {
             // 本帧流自己的背压标志（成员 throttled 是给 status()/UI 看的快照，CAS 用这个）
             val throttledFlag = AtomicBoolean(false)
             val deliver = Runnable {
+                // 旧流的遗留回调（已经被 stop/新 start 取代）：不要拿旧帧覆盖新流的画面
+                if (client !== sock) return@Runnable
                 drain.set(false)
                 // 主线程把上一帧取走了 = 它空出来了：若之前降过载，立刻叫助手恢复抓帧
                 // （必须在 deliver 里发：助手被降载后不再发帧，readLoop 会阻塞在读上，等不到下一帧）
@@ -255,7 +265,9 @@ internal object VirtualDisplayStream {
                 if (cb != null) runCatching { cb(b) }
             }
             var skipped = 0
-            while (runFlag.get()) {
+            // `client === sock`：stop() 后立刻 start() 时 runFlag 会被新流重新置 true，
+            // 只看 runFlag 会让旧线程继续读旧 socket（直到被 close 抛出为止）。
+            while (runFlag.get() && client === sock) {
                 val len = din.readInt()
                 if (len <= 0 || len > 8 * 1024 * 1024) break
                 if (len > buf.size) buf = ByteArray(len)
@@ -291,12 +303,23 @@ internal object VirtualDisplayStream {
         } catch (_: Throwable) {
             // 对端断开 / 被 stop
         } finally {
-            cleanup(true)
+            cleanup(true, sock)
         }
     }
 
-    private fun cleanup(notify: Boolean) {
+    /**
+     * 收尾。[bySocket] 非空表示由某条 readLoop 的 finally 调用：只有它仍是「当前这条流」
+     * （client === bySocket）时才动共享状态 —— 否则（已经被新流取代）只关掉它自己的 socket。
+     * 原来没有这个判定：stop() 之后马上 start()，旧线程的 finally 会把**新**流的 client
+     * 关掉并把 running 置 false，表现为「刚连上就断」。
+     */
+    private fun cleanup(notify: Boolean, bySocket: Socket? = null) {
+        if (bySocket != null && client !== bySocket) {
+            runCatching { bySocket.close() }
+            return
+        }
         val wasRunning = runFlag.getAndSet(false) || running
+        val cb = stopSink
         running = false
         fps = 0
         throttled = false
@@ -305,10 +328,7 @@ internal object VirtualDisplayStream {
         client = null
         server = null
         ownerToken = null
-        if (notify && wasRunning) {
-            val cb = stopSink
-            if (cb != null) main.post { runCatching { cb() } }
-        }
+        if (notify && wasRunning && cb != null) main.post { runCatching { cb() } }
         frameSink = null
         stopSink = null
     }

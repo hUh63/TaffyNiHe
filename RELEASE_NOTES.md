@@ -1,3 +1,30 @@
+## 塔菲逆核 v1.8.54 —— 帧流 stop→start 竞态修复 + 推流失败自动重试 + 缩略图/亮度采样解码 + 正则与十六进制热路径
+
+### 虚拟屏：实时流 stop→start 竞态（「刚连上就断」）
+- 根因：`VirtualDisplayStream.stop()` 后马上 `start()`（重开实时、页面与悬浮小窗切换），旧 `readLoop` 线程的 `finally` 会执行全量 `cleanup()` —— 把**新**流的 client socket 关掉、running 置回 false。
+- 修复：`cleanup(notify, bySocket)` 只在 `client === bySocket`（仍是当前流）时才动共享状态，否则只关自己的 socket；`readLoop` 循环条件加 `client === sock`（否则 runFlag 被新流重新置 true，旧线程会继续读旧 socket）；`deliver` 回调发现已不是当前流就丢弃（旧帧不覆盖新画面）。
+
+### 虚拟屏：页面与悬浮小窗不再互相抢帧流；推流失败自动重试
+- 新增 `VirtualDisplayStream.ownedByOther(owner)`：另一个 owner 在推流时本端**不抢也不轮询**（此前后启动的一方会把前一个 stop 掉，页面「实时」一开悬浮窗就退化到轮询并永久停在轮询）。
+- 页面实时模式：推流失败回落 liveFrame 轮询改为**有界**（约 30 轮 ≈ 15s，之后回头重试推流），与悬浮小窗一致；助手偶发超时（冷启动 / 系统繁忙）不会让页面永远停在 2~3fps 轮询。
+- 实时状态行识别「other → 悬浮窗」；轮询段的全黑采样同样限频 800ms。
+
+### 性能：截图缩略图按 inSampleSize 采样解码
+- `shot`/`flow` 的 `inline=true` 缩略图：原来先整张解码（1080p ≈ 8MB 位图）再缩放；现在先 `inJustDecodeBounds` 读尺寸，按 2 的幂 `inSampleSize` 采样解码后再缩放压缩（内存约 1/4）。
+
+### 性能：脚本亮度断言采样解码 + `ScreenLuma.stats` 整行 getPixels
+- `assert type=notBlack|luma` 解码改为按 160 宽采样（32×32 网格样本用不到全分辨率）；`pixel` 仍全分辨率。
+- `ScreenLuma.stats` 从「每个采样点一次 getPixel」（32×32 = 1024 次 JNI）改为整行 getPixels（最多 32 次 JNI）；实时页全黑提示与脚本断言共用，一并受益。
+- 去掉 `evalAssert` 里被 lowercase 后不可达的 `"notBlack"` 分支。
+
+### 性能：十六进制 / base64 / 正则热路径
+- 逐字节 `String.format("%02x")` 统一换查表 `HexCodec.hex`：`IappCrypto.toHex`、`R2DecEngine` 缓存键、`IappDecryptTool.sha256`、`VirtualDisplay.sha256`。
+- `VirtualDisplay.readRemote` 的 base64 去空白从逐字符 `filter` 改为字面量 `replace`（每 384KB 块少一次全量拷贝）。
+- 每次调用都重新编译的正则提为常量：`RikkaAgentEngine.stripToolCallBlocks` 的 `\n{3,}`、`EngineRuntimeEditSession.editHex` 与 `NativePatchTools` 的 `\s+`。
+
+### 稳定性：隧道启动/停止协程
+- `SettingsTunnelPage` 的 `startCfTunnel/stopCfTunnel` 原来用裸 `CoroutineScope(IO).launch`：`tunnel.start/stop` 抛异常会走线程未捕获处理器（进程崩溃）；现在 try/catch 记日志，`onDone()` 切回主线程刷新页面状态。
+
 ## 塔菲逆核 v1.8.53 —— 悬浮小窗长按调透明度 + 节点清单筛选 + trace 字节十六进制查表 + 描述同步
 
 ### 虚拟屏：悬浮小窗长按标题栏调透明度

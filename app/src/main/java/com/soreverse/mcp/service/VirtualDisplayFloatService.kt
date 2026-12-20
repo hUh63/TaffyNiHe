@@ -323,7 +323,8 @@ class VirtualDisplayFloatService : Service() {
                         continue
                     }
                     val prof = VirtualDisplayStream.profile(app)
-                    val streamed = VirtualDisplayStream.start(
+                    // 页面已在推流时不抢它（后 start 会把前一个 stop 掉）：本次走回落，下次循环再试
+                    val streamed = !VirtualDisplayStream.ownedByOther(streamOwner) && VirtualDisplayStream.start(
                         app,
                         maxFps = prof.fps,
                         quality = prof.quality,
@@ -345,6 +346,11 @@ class VirtualDisplayFloatService : Service() {
                         continue
                     }
                     if (!alive.get()) break
+                    if (VirtualDisplayStream.ownedByOther(streamOwner)) {
+                        // 另一个 owner（页面）正在推流：不抢也不轮询（省设备侧 shell 往返），等它腾出来
+                        Thread.sleep(600)
+                        continue
+                    }
                     // 虚拟屏本身已经停了（关屏/停服务），小窗没有继续存在的意义 → 自关
                     val err = VirtualDisplayStream.lastError
                     if (err == "not_running" || err == "no_display" || err == "disabled") {

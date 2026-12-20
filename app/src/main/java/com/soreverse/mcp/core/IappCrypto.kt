@@ -130,8 +130,4 @@ object IappCrypto {
     }
 }
 
-internal fun ByteArray.toHex(): String {
-    val sb = StringBuilder(size * 2)
-    for (b in this) sb.append(String.format("%02x", b.toInt() and 0xFF))
-    return sb.toString()
-}
+internal fun ByteArray.toHex(): String = HexCodec.hex(this)

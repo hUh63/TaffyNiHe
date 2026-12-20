@@ -431,7 +431,10 @@ object NativeExec {
                 raf.seek(len - take)
                 val buf = ByteArray(take)
                 raf.readFully(buf)
-                String(buf, Charsets.UTF_8)
+                // 起点可能正好切在一个多字节字符中间：跳掉 UTF-8 续字节（10xxxxxx）避免开头出现 U+FFFD
+                var off = 0
+                while (off < buf.size && off < 3 && (buf[off].toInt() and 0xC0) == 0x80) off++
+                String(buf, off, buf.size - off, Charsets.UTF_8)
             }
         }.getOrDefault("")
         return ok(JSONObject().put("pid", pid).put("text", text).put("size", len).put("truncated", len > take))

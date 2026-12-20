@@ -445,11 +445,6 @@ class McpHttpServer(private val context: Context, private val port: Int, private
             call.respondText(requestTooLarge(maxBytes).toString(), ContentType.Application.Json, status = HttpStatusCode.PayloadTooLarge)
             return
         }
-        if (body.toByteArray(Charsets.UTF_8).size > maxBytes) {
-            call.respondText(requestTooLarge(maxBytes).toString(), ContentType.Application.Json, status = HttpStatusCode.PayloadTooLarge)
-            return
-        }
-
         if (!call.authorized()) {
             // 解析请求 id，返回带正确 id 的错误响应，避免客户端无法匹配
             val reqId = try { JSONObject(body).opt("id") } catch (_: Throwable) { JSONObject.NULL }

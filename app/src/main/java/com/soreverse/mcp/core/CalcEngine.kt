@@ -20,6 +20,13 @@ import org.json.JSONObject
  */
 object CalcEngine {
 
+    // 常用正则只编译一次（原来每次调用都 new Regex）
+    private val RX_INT = Regex("^-?\\d+$")
+    private val RX_HEX = Regex("^[0-9a-fA-F]+$")
+    private val RX_0X = Regex("^0x", RegexOption.IGNORE_CASE)
+    private val RX_WS_UNDER = Regex("[\\s_]")
+    private val RX_EQ_TAIL = Regex("=+$")
+
     val OPS: List<String> = listOf(
         // 基础算术
         "add", "subtract", "multiply", "division", "sum", "modulo", "floor", "ceiling", "round",
@@ -268,7 +275,7 @@ object CalcEngine {
 
     private fun toBytes(input: Any, widthBytes: Int?): List<Int> {
         val isIntText = input is Number ||
-            (input is String && !input.trim().startsWith("0x", true) && Regex("^-?\\d+$").matches(input.trim()))
+            (input is String && !input.trim().startsWith("0x", true) && RX_INT.matches(input.trim()))
         if (isIntText) {
             val v = toBig(input)
             val auto = widthBytes ?: when {
@@ -285,7 +292,7 @@ object CalcEngine {
             }
             return bytes
         }
-        var clean = input.toString().trim().removePrefix("0x").removePrefix("0X").replace(Regex("[\\s_]"), "")
+        var clean = input.toString().trim().removePrefix("0x").removePrefix("0X").replace(RX_WS_UNDER, "")
         if (clean.length % 2 != 0) clean = "0$clean"
         val bytes = ArrayList<Int>()
         var i = 0
@@ -366,9 +373,9 @@ object CalcEngine {
         require(args.has("value")) { "value required" }
         val precision = args.optString("precision", "both").ifBlank { "both" }
         val raw = args.get("value")
-        val isHex = raw is String && (raw.startsWith("0x", true) || Regex("^[0-9a-fA-F]+$").matches(raw))
+        val isHex = raw is String && (raw.startsWith("0x", true) || RX_HEX.matches(raw))
         if (isHex) {
-            var clean = raw.toString().replace(Regex("^0x", RegexOption.IGNORE_CASE), "")
+            var clean = raw.toString().replace(RX_0X, "")
             val byteLen = if (clean.length <= 8) 4 else 8
             clean = pad(clean, byteLen * 2)
             return if (byteLen == 4) {
@@ -401,7 +408,7 @@ object CalcEngine {
     // ────────────────────────── crypto ──────────────────────────
 
     private fun inputBytes(data: String, fmt: String): ByteArray {
-        val clean = data.replace(Regex("^0x", RegexOption.IGNORE_CASE), "").replace(Regex("[\\s_]"), "")
+        val clean = data.replace(RX_0X, "").replace(RX_WS_UNDER, "")
         return if (fmt == "hex") {
             val h = if (clean.length % 2 != 0) "0$clean" else clean
             ByteArray(h.length / 2) { i -> h.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
@@ -505,7 +512,7 @@ object CalcEngine {
             "to_base64" -> {
                 val bytes = inputBytes(input, fmt)
                 var b64 = Base64.getEncoder().encodeToString(bytes)
-                if (urlSafe) b64 = b64.replace("+", "-").replace("/", "_").replace(Regex("=+$"), "")
+                if (urlSafe) b64 = b64.replace("+", "-").replace("/", "_").replace(RX_EQ_TAIL, "")
                 JSONObject().put("base64", b64).put("result", b64)
             }
             "from_base64" -> {
@@ -522,7 +529,7 @@ object CalcEngine {
                     .put("length", bytes.size).put("result", "0x" + hex)
             }
             "from_hex" -> {
-                val clean = input.replace(Regex("^0x", RegexOption.IGNORE_CASE), "").replace(Regex("[\\s_]"), "")
+                val clean = input.replace(RX_0X, "").replace(RX_WS_UNDER, "")
                 val h = if (clean.length % 2 != 0) "0$clean" else clean
                 val bytes = ByteArray(h.length / 2) { i -> h.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
                 JSONObject().put("decoded", String(bytes, Charsets.UTF_8)).put("result", String(bytes, Charsets.UTF_8))

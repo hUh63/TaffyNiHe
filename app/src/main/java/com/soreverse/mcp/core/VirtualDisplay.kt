@@ -396,9 +396,11 @@ internal object VirtualDisplay {
         val path = m["SHOT"] ?: return null
         val size = m["SIZE"]?.toLongOrNull() ?: 0L
         if (path.isBlank() || !path.startsWith(BASE)) return null
-        val bytes = readRemote(path, size)
-        exec("rm -f $path", 10)
-        if (bytes == null) return null
+        val bytes = readRemote(path, size, deleteAfter = true)
+        if (bytes == null) {
+            exec("rm -f $path", 10)
+            return null
+        }
         shotSeen = true
         val dir = shotDir(ctx)
         val f = File(dir, "live.png")
@@ -482,11 +484,11 @@ internal object VirtualDisplay {
     /** 把设备侧文件取回并落盘（取完即从设备删除），返回 (本地文件, 字节)。 */
     private fun saveRemote(ctx: Context, path: String, size: Long, ext: String): Pair<File, ByteArray>? {
         if (path.isBlank() || !path.startsWith(BASE)) return null
-        val bytes = readRemote(path, size) ?: run {
+        val bytes = readRemote(path, size, deleteAfter = true)
+        if (bytes == null) {
             exec("rm -f $path", 15)
             return null
         }
-        exec("rm -f $path", 15)
         val dir = shotDir(ctx)
         val f = File(dir, "cap-" + System.currentTimeMillis() + "-" + (100..999).random() + "." + ext)
         val okWrite = runCatching {
@@ -692,14 +694,17 @@ internal object VirtualDisplay {
         return JSONObject().put("ok", true).put("file", saved.first.absolutePath).put("bytes", saved.second.size.toLong())
     }
 
-    private fun readRemote(path: String, size: Long): ByteArray? {
+    private fun readRemote(path: String, size: Long, deleteAfter: Boolean = false): ByteArray? {
         if (size <= 0L || size > MAX_REMOTE_BYTES) return null
         val out = ByteArrayOutputStream(size.toInt().coerceIn(1024, MAX_REMOTE_BYTES.toInt()))
         var off = 0L
         while (off < size) {
             val want = minOf(CHUNK.toLong(), size - off)
             val count = (want + 1023) / 1024
-            val r = exec("dd if=$path bs=1024 skip=${off / 1024} count=$count 2>/dev/null | base64", 45)
+            // 最后一块顺手删掉设备侧文件（`&&` 保 pipeline 的退出码语义：管道失败就不删、r.success 为 false）：
+            // 实时轮询（liveFrame）与截图取回原来每帧都多跑一次 `rm -f` 特权 exec。
+            val del = if (deleteAfter && off + want >= size) " && rm -f $path" else ""
+            val r = exec("dd if=$path bs=1024 skip=${off / 1024} count=$count 2>/dev/null | base64" + del, 45)
             if (!r.success) return null
             // base64 输出只有 base64 字符与换行：按字面量去掉换行即可（比逐字符 filter 少一次全量拷贝）
             val clean = r.stdout.replace("\n", "").replace("\r", "").trim()

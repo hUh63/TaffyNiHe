@@ -20,6 +20,10 @@ object LogcatTools {
 
     // 崩溃块解析在循环里跑：正则只编译一次
     private val RE_EXCEPTION_TYPE = Regex("([A-Za-z0-9_$.]+(?:Exception|Error|Throwable))")
+    /** 特权通道 exec 是字符串拼接经 shell 解释：拒绝 shell 元字符（原来每次调用都 new Regex） */
+    private val RE_SHELL_META = Regex("[;&|`$<>\\n]")
+    /** tag 白名单：只允许字母数字与 _ . - */
+    private val RE_TAG_OK = Regex("^[A-Za-z0-9_.-]{1,64}$")
 
     /**
      * 执行 logcat 一次性命令: 优先走特权通道(Root→Shizuku→Dhizuku)读全系统日志,
@@ -32,8 +36,7 @@ object LogcatTools {
             PermissionManager.hasReadLogs()
         if (hasPriv) {
             // 安全加固：特权通道按字符串拼接经 shell 解释，逐元素拒绝 shell 元字符
-            val dangerous = Regex("[;&|`$<>\\n]")
-            if (cmd.any { dangerous.containsMatchIn(it) }) {
+            if (cmd.any { RE_SHELL_META.containsMatchIn(it) }) {
                 return "权限通道拒绝执行含 shell 元字符的命令"
             }
             val r = PermissionManager.exec(cmd.joinToString(" "), timeoutSec = 20)
@@ -113,8 +116,7 @@ object LogcatTools {
             val tagList = (tags.split(',').map { it.trim() }.filter { it.isNotBlank() } +
                 listOfNotNull(tag.ifBlank { null })).distinct()
             // 安全加固：特权通道 exec 是字符串拼接经 shell 解释，tag 必须白名单（字母数字下划线点连字符点号）
-            val tagRe = Regex("^[A-Za-z0-9_.-]{1,64}$")
-            if (tagList.any { !tagRe.matches(it) }) {
+            if (tagList.any { !RE_TAG_OK.matches(it) }) {
                 return err("INVALID_ARGUMENT", "tag 含非法字符（仅允许字母数字与 _ . -）", "action", action)
             }
             if (tagList.isNotEmpty()) {

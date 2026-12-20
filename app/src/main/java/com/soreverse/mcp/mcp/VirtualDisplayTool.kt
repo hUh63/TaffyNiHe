@@ -3,6 +3,7 @@ package com.soreverse.mcp.mcp
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.view.KeyEvent
 import java.io.ByteArrayOutputStream
 import com.soreverse.mcp.core.VirtualDisplay
 import com.soreverse.mcp.core.VirtualDisplayJob
@@ -68,7 +69,7 @@ object VirtualDisplayTool {
     private val tool: ToolHandler = object : ToolHandler {
         override val meta = ToolMeta(
             "taffy_vdisplay",
-            "【虚拟屏·后台跑 App】在设备上创建一块隐藏虚拟屏（shell/root 身份，VirtualDisplay），把任意应用启动到这块屏上并注入点击/滑动/按键/文本，再把画面截图回传 —— 全程不占用用户正在用的主屏。action=status 查状态；stream 查实时帧流状态（是否运行/帧率/镜像或兜底/镜像失败原因/虚拟屏宽高/是否降载 throttled/上次错误）；start/stop 启停；launch 投放应用到虚拟屏（可指定 Activity，不指定则用 launcher；只在虚拟屏里起新任务，绝不把手机切到该应用前台）；tap/swipe/key/text 注入操作（坐标空间与截图一致，等于主屏分辨率）；ui/uilist/taptext/waittext 在 Android 11+ 按 display 抓无障碍层级（读的是虚拟屏而不是主屏）；taptext 按文字/资源 ID 点击（坐标由无障碍层级现算，不用写死；nth 选第几个，wait 先等它出现再点）；waittext 等某段文字出现（可 tap=true 出现即点）；ui 不带文字时返回当前页面节点清单（文本/描述/资源ID/坐标/是否可点，uilist 等价）；shot 截图并回传本地文件；park/takeover 搬回主屏；reclaim 把掉到主屏/别的屏的该包任务搬回虚拟屏；where/apps/tasks 查询；snapshot=状态+任务一次取；screenon/wake 绕过锁屏息屏；anim 关闭系统动画缩放加速自动化（可恢复）；until=等画面变化/等稳定/等某 Activity 成为前台（一次调用替掉多次往返）；float=在其他应用之上开虚拟屏悬浮小窗（实时画面 + 拖动/缩放/点按操作；标题栏双击最大化、长按调透明度、贴边自动吸附，floatOn=false 关闭）；flow=一次串行多步。**后台自动化**：jobsave 保存脚本（步骤可含 action=tool 调其它工具，如日志/抓包/文件）、jobs/jobget/jobrm 管理、jobrun 后台执行（默认立即返回 runId，不需要停留在任何页面；intervalSec/rounds/keepGoing 可做周期巡检）；**事件触发**：watchadd 监听 logcat 关键字（命中新行且不在冷却期就自动 jobrun 指定脚本）、watchlist/watchrm/watchtoggle 管理（App 进程存活时生效，不抢占正在跑的脚本）、jobstatus/joblog/jobstop 查询与停止、templates 内置模板（probe/triage/cold-start）。虚拟屏不需要被看着：脚本在后台跑，页面关掉也继续。可在「设置 → 虚拟屏」的「启用虚拟屏」开关整体关闭（关闭后本工具不广告，调用返回 VDISPLAY_DISABLED）。需要 root 或已授权的 Shizuku。",
+            "【虚拟屏·后台跑 App】在设备上创建一块隐藏虚拟屏（shell/root 身份，VirtualDisplay），把任意应用启动到这块屏上并注入点击/滑动/按键/文本，再把画面截图回传 —— 全程不占用用户正在用的主屏。action=status 查状态；stream 查实时帧流状态（是否运行/帧率/镜像或兜底/镜像失败原因/虚拟屏宽高/是否降载 throttled/上次错误）；start/stop 启停；launch 投放应用到虚拟屏（可指定 Activity，不指定则用 launcher；只在虚拟屏里起新任务，绝不把手机切到该应用前台）；tap/swipe/key/text 注入操作（坐标空间与截图一致，等于主屏分辨率；key 传 keyCode 或按键名 back/home/enter/del/tab/space 等）；ui/uilist/taptext/waittext 在 Android 11+ 按 display 抓无障碍层级（读的是虚拟屏而不是主屏）；taptext 按文字/资源 ID 点击（坐标由无障碍层级现算，不用写死；nth 选第几个，wait 先等它出现再点）；waittext 等某段文字出现（可 tap=true 出现即点）；ui 不带文字时返回当前页面节点清单（文本/描述/资源ID/坐标/是否可点，uilist 等价）；shot 截图并回传本地文件；park/takeover 搬回主屏；reclaim 把掉到主屏/别的屏的该包任务搬回虚拟屏；where/apps/tasks 查询；snapshot=状态+任务一次取；screenon/wake 绕过锁屏息屏；anim 关闭系统动画缩放加速自动化（可恢复）；until=等画面变化/等稳定/等某 Activity 成为前台（一次调用替掉多次往返）；float=在其他应用之上开虚拟屏悬浮小窗（实时画面 + 拖动/缩放/点按操作；标题栏双击最大化、长按调透明度、贴边自动吸附，floatOn=false 关闭）；flow=一次串行多步。**后台自动化**：jobsave 保存脚本（步骤可含 action=tool 调其它工具，如日志/抓包/文件）、jobs/jobget/jobrm 管理、jobrun 后台执行（默认立即返回 runId，不需要停留在任何页面；intervalSec/rounds/keepGoing 可做周期巡检）；**事件触发**：watchadd 监听 logcat 关键字（命中新行且不在冷却期就自动 jobrun 指定脚本）、watchlist/watchrm/watchtoggle 管理（App 进程存活时生效，不抢占正在跑的脚本）、jobstatus/joblog/jobstop 查询与停止、templates 内置模板（probe/triage/cold-start）。虚拟屏不需要被看着：脚本在后台跑，页面关掉也继续。可在「设置 → 虚拟屏」的「启用虚拟屏」开关整体关闭（关闭后本工具不广告，调用返回 VDISPLAY_DISABLED）。需要 root 或已授权的 Shizuku。",
             "Hidden virtual display: create a shell/root-owned VirtualDisplay, launch any app onto it, inject taps/swipes/keys/text and capture screenshots without touching the user's foreground screen. action=status reports state; start/stop manage the display; launch puts an app (optional explicit activity, else its launcher) onto the virtual display only — it always creates the task there and never brings the app to the phone's foreground; tap/swipe/key/text inject input (same coordinate space as screenshots = main display size); on Android 11+ ui/uilist/taptext/waittext dump the accessibility tree per display (the virtual display, not the phone screen); taptext taps by text/content-desc/resource-id using bounds from that tree (nth picks the Nth match; wait seconds waits for it first); waittext waits until a text appears (tap=true taps it when found); ui without text returns the visible text nodes with coordinates and a clickable flag; shot captures and returns a local file (inline=true also returns base64); park moves the task back to the main display in the background, takeover moves it back and brings it to front, reclaim moves a task that ended up on the main display back onto the virtual display; where tells which display a package is on; apps lists launchable apps; diag/info/log are diagnostics. Requires root or granted Shizuku.",
             "runtime",
             ToolClass.EXTRA,
@@ -93,7 +94,8 @@ object VirtualDisplayTool {
                 "x2" int "swipe: 终点横坐标"
                 "y2" int "swipe: 终点纵坐标"
                 "durationMs" int "swipe: 滑动时长（默认 300）"
-                "keyCode" int "key: Android keycode（如 4=BACK、3=HOME）"
+                "keyCode" int "key: Android keycode（如 4=BACK、3=HOME）；与 key（按键名）二选一，keyCode 优先"
+                "key" str "key: 按键名（back / home / enter / del / tab / space / esc / up / down / left / right / menu / search / recent / power / volume_up / volume_down / mute / page_up / page_down / move_home / move_end，或单个字母/数字）；比记 keycode 方便"
                 "text" str "text: 要输入的文本（input text 仅支持 ASCII）"
                 "nth" int "taptext/waittext: 同名控件出现多次时点第几个（默认 1）"
                 "tap" bool "waittext: 找到后直接点击（默认 false）"
@@ -221,7 +223,19 @@ object VirtualDisplayTool {
                         args.optInt("durationMs", 300), pkg,
                     )
                 )
-                "key" -> reply(VirtualDisplay.key(ctx.context, args.optInt("keyCode", -1), pkg))
+                "key" -> {
+                    // keyCode 优先；没给就按按键名解析（back/home/enter/del/tab/up/down/... 或单个字母/数字）
+                    val code = args.optInt("keyCode", -1).takeIf { it > 0 }
+                        ?: keyCodeByName(args.optString("key", ""))
+                    if (code <= 0) {
+                        return err(
+                            "ARGUMENT_REQUIRED",
+                            "key 需要 keyCode（如 4=BACK）或按键名 key（如 back / home / enter / del / tab / space）",
+                            "keyCode", args.optInt("keyCode", -1),
+                        )
+                    }
+                    reply(VirtualDisplay.key(ctx.context, code, pkg))
+                }
                 "text" -> {
                     val t = args.optString("text", "")
                     if (t.isEmpty()) return err("ARGUMENT_REQUIRED", "text 需要非空 text", "text", t)
@@ -896,4 +910,44 @@ object VirtualDisplayTool {
     }
 
     val ALL = listOf(tool)
+}
+
+/** 按键名 → Android KeyEvent keycode（未知/空返回 -1）。`keyCode` 也可直接传数字。 */
+private fun keyCodeByName(raw: String): Int {
+    val k = raw.trim().lowercase().replace("keycode_", "").replace('-', '_').replace(' ', '_')
+    if (k.isEmpty()) return -1
+    if (k.length == 1) {
+        val c = k[0]
+        if (c in '0'..'9') return KeyEvent.KEYCODE_0 + (c - '0')
+        if (c in 'a'..'z') return KeyEvent.KEYCODE_A + (c - 'a')
+    }
+    return when (k) {
+        "back" -> KeyEvent.KEYCODE_BACK
+        "home" -> KeyEvent.KEYCODE_HOME
+        "enter", "return", "ok" -> KeyEvent.KEYCODE_ENTER
+        "del", "delete", "backspace" -> KeyEvent.KEYCODE_DEL
+        "forward_del", "forward_delete" -> KeyEvent.KEYCODE_FORWARD_DEL
+        "tab" -> KeyEvent.KEYCODE_TAB
+        "space" -> KeyEvent.KEYCODE_SPACE
+        "esc", "escape" -> KeyEvent.KEYCODE_ESCAPE
+        "up" -> KeyEvent.KEYCODE_DPAD_UP
+        "down" -> KeyEvent.KEYCODE_DPAD_DOWN
+        "left" -> KeyEvent.KEYCODE_DPAD_LEFT
+        "right" -> KeyEvent.KEYCODE_DPAD_RIGHT
+        "center", "dpad_center" -> KeyEvent.KEYCODE_DPAD_CENTER
+        "menu" -> KeyEvent.KEYCODE_MENU
+        "search" -> KeyEvent.KEYCODE_SEARCH
+        "recent", "app_switch", "overview" -> KeyEvent.KEYCODE_APP_SWITCH
+        "power" -> KeyEvent.KEYCODE_POWER
+        "volume_up", "vol_up" -> KeyEvent.KEYCODE_VOLUME_UP
+        "volume_down", "vol_down" -> KeyEvent.KEYCODE_VOLUME_DOWN
+        "mute", "volume_mute" -> KeyEvent.KEYCODE_VOLUME_MUTE
+        "camera" -> KeyEvent.KEYCODE_CAMERA
+        "move_home", "line_start" -> KeyEvent.KEYCODE_MOVE_HOME
+        "move_end", "line_end" -> KeyEvent.KEYCODE_MOVE_END
+        "page_up" -> KeyEvent.KEYCODE_PAGE_UP
+        "page_down" -> KeyEvent.KEYCODE_PAGE_DOWN
+        "play_pause", "media_play_pause" -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+        else -> -1
+    }
 }

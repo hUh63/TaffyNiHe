@@ -88,25 +88,39 @@ object LspClient {
             // 读线程：解析 framing → 分发响应/通知
             Thread({
                 runCatching {
-                    val reader = BufferedReader(InputStreamReader(p.inputStream, Charsets.UTF_8), 1 shl 16)
+                    // LSP 的 Content-Length 是 UTF-8 **字节数**（写侧也用 body.size）。原来用 BufferedReader
+                    // 按「字符」读 contentLength 个字符：内容含非 ASCII（中文 docstring / 诊断 / 路径）时
+                    // 字符数 < 字节数，会把下一条消息的头一并吃掉 → 帧界错位，之后所有请求都超时。
+                    // 这里按字节读头与正文。
+                    val input = java.io.BufferedInputStream(p.inputStream, 1 shl 16)
+                    fun readHeaderLine(): String? {
+                        val sb = StringBuilder()
+                        while (true) {
+                            val b = input.read()
+                            if (b < 0) return if (sb.isEmpty()) null else sb.toString()
+                            if (b == '\n'.code) return sb.toString()
+                            if (b != '\r'.code) sb.append(b.toChar())
+                        }
+                    }
                     while (!Thread.currentThread().isInterrupted) {
                         var contentLength = -1
                         while (true) {
-                            val line = reader.readLine() ?: return@runCatching
+                            val line = readHeaderLine() ?: return@runCatching
                             if (line.isEmpty()) break
                             if (line.startsWith("Content-Length:", ignoreCase = true)) {
                                 contentLength = line.substringAfter(':').trim().toIntOrNull() ?: -1
                             }
                         }
                         if (contentLength <= 0) continue
-                        val buf = CharArray(contentLength)
+                        if (contentLength > 32 shl 20) return@runCatching // 畸形头不该把内存吃光
+                        val buf = ByteArray(contentLength)
                         var read = 0
                         while (read < contentLength) {
-                            val n = reader.read(buf, read, contentLength - read)
+                            val n = input.read(buf, read, contentLength - read)
                             if (n < 0) return@runCatching
                             read += n
                         }
-                        val msg = runCatching { JSONObject(String(buf, 0, contentLength)) }.getOrElse { continue }
+                        val msg = runCatching { JSONObject(String(buf, 0, contentLength, Charsets.UTF_8)) }.getOrElse { continue }
                         if (msg.has("id") && msg.has("method")) continue // server→client 请求，忽略
                         if (msg.has("id") && msg.has("result") || msg.has("id") && msg.has("error")) {
                             val id = msg.optInt("id", -1)

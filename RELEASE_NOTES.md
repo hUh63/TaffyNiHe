@@ -1,3 +1,27 @@
+## 塔菲逆核 v1.8.55 —— LSP 按字节读帧（非 ASCII 不再错位）+ 虚拟屏按键名/取文件省一次 exec + 正则与请求体热路径
+
+### 修复：LSP 客户端按字符读 Content-Length（含中文时帧界错位）
+- 根因：`LspClient` 写侧用 `body.size`（UTF-8 字节数）写 `Content-Length`，读侧却用 `BufferedReader` 按**字符**读 `contentLength` 个字符。
+  响应里一旦有非 ASCII（中文 docstring / 诊断 / 路径），字符数 < 字节数，会把下一条消息的头当成正文吃掉 → 帧界错位，
+  之后所有补全 / 悬停 / 跳转请求全部超时。
+- 修复：读线程改按字节（`BufferedInputStream`）读头部行与正文再 `String(bytes, UTF_8)`；加 32MB 畸形头上限。
+
+### 虚拟屏：`key` 支持按键名
+- `taffy_vdisplay` 的 `action=key` 原来只收 `keyCode` 数字。现在也可以传 `key` 字符串：`back / home / enter / del / tab / space /
+  esc / up / down / left / right / menu / search / recent / power / volume_up / volume_down / mute / page_up / page_down /
+  move_home / move_end / play_pause`（大小写、`keycode_` 前缀、`-` 都可），或单个字母 / 数字。`keyCode` 优先。
+- flow / jobsave 脚本步骤同样生效。
+
+### 虚拟屏：取设备侧截图/录屏文件不再多跑一次 `rm` 特权 exec
+- `readRemote` 新增 `deleteAfter`：最后一块 `dd … | base64 && rm -f <file>` 顺手删除（`&&` 保留管道退出码语义，失败不删且判失败）。
+- `liveFrame`（实时轮询回落，每 350ms 一帧）与 `saveRemote`（shot/wait/waitstable/record）都省掉这次往返；失败路径仍显式清理。
+
+### 性能：请求体与正则热路径
+- `McpHttpServer.handleJsonRpcPost`：`readBodyLimited` 已按**字节**硬限长，后面再 `body.toByteArray().size > maxBytes` 是重复的整包编码，已删
+  （每个 POST 少一次与请求体等大的 UTF-8 编码/分配）。
+- 预编译正则（每次调用重编 → 常量）：`LogcatTools` 的 shell 元字符与 tag 白名单、`CalcEngine` 的 5 条进制/空白正则。
+- `NativeExec.tailLog`：`seek` 起点落在多字节字符中间时跳过 UTF-8 续字节，日志开头不再出现 U+FFFD。
+
 ## 塔菲逆核 v1.8.54 —— 帧流 stop→start 竞态修复 + 推流失败自动重试 + 缩略图/亮度采样解码 + 正则与十六进制热路径
 
 ### 虚拟屏：实时流 stop→start 竞态（「刚连上就断」）

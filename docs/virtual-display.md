@@ -477,3 +477,9 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 - **热路径**：`%02x` 换 `HexCodec.hex`（IappCrypto / R2DecEngine / IappDecryptTool / VirtualDisplay）；base64 去换行改字面量 replace；三个 `toRegex()` 提为常量。
 - **稳定性**：隧道启动/停止协程 try/catch + onDone 回主线程。
 
+## v1.8.55 按键名 + 取文件省一次 rm exec + 实时轮询减负
+
+- `taffy_vdisplay` 的 `action=key` 支持 `key` 按键名（back/home/enter/del/tab/space/up/down/left/right/menu/search/recent/power/volume_up/down…或单个字母/数字），keyCode 优先。
+- `readRemote(deleteAfter=true)`：最后一块 `dd … | base64 && rm -f` 顺手删设备侧文件；`liveFrame` / `saveRemote` 不再每帧多跑一次 `rm` 特权 exec（失败路径仍清理）。
+- （同批）LSP 客户端 Content-Length 改按字节读（含中文不再帧界错位）；McpHttpServer 去掉重复的请求体再编码检查；LogcatTools / CalcEngine 正则预编译；NativeExec.tailLog 跳过 UTF-8 续字节。
+

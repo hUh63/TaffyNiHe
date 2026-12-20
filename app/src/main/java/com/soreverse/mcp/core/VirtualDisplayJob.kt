@@ -477,6 +477,17 @@ internal object VirtualDisplayJob {
             val t0 = System.currentTimeMillis()
             // set / expect 由编排层直接处理：不产生特权调用，也不受通道可用性影响
             val r: JSONObject = when (action) {
+                "sleep" -> {
+                    // 固定等待：ms 优先，否则 sec（默认 1），上限 60s。
+                    // 复用切片 sleep，jobstop 立刻打断，不会等满整段。
+                    val rawMs = step.optLong("ms", 0L)
+                    val ms = (if (rawMs > 0) rawMs else step.optLong("sec", 1L) * 1000L).coerceIn(0L, 60_000L)
+                    if (sleepInterruptible(run, ms)) {
+                        JSONObject().put("ok", true).put("detail", "等待 ${ms}ms")
+                    } else {
+                        err("STOPPED", "等待被停止")
+                    }
+                }
                 "set" -> {
                     val n = step.optString("name")
                     if (n.isBlank()) {

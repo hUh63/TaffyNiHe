@@ -107,6 +107,12 @@ import org.json.JSONObject
  *
  * 所有特权 IO 都在 IO 线程执行；轮询只在本页可见时进行（离开组合即取消）。
  */
+/**
+ * perform() 里的「纯输入注入」动作：只改虚拟屏画面，不改状态快照里的运行态 / 包名 /
+ * 任务栈 —— 做完不必再跑一次特权 snapshot（每次点击/滑动少等一次 shell exec）。
+ */
+private val VD_INPUT_ONLY_ACTIONS = setOf("tap", "swipe", "key", "text", "taptext", "wait")
+
 @Composable
 internal fun VirtualDisplayPage(
     t: UiText,
@@ -316,7 +322,8 @@ internal fun VirtualDisplayPage(
                     logs = withContext(Dispatchers.IO) { VirtualDisplay.log(ctx, 20).optString("lines") }
                 }
             }
-            refreshStatusNow()
+            // 纯输入注入不改变状态快照（运行态/包名/任务栈），跳过这次特权 snapshot
+            if (name !in VD_INPUT_ONLY_ACTIONS) refreshStatusNow()
             // 启动成功后等画面稳定再截一张，否则拿到的是空白过渡帧
             if (name == "start" && r.optBoolean("ok", false)) {
                 delay(900)

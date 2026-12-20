@@ -90,7 +90,9 @@ internal class WorkspaceState(private val context: Context) {
         runCatching {
             val arr = JSONArray()
             tasks.forEach { arr.put(it.toJson()) }
-            storeFile.writeText(
+            // 原子写：按旧写法写一半被杀会留下半截 JSON，下次启动整份任务历史都读不出来
+            com.soreverse.mcp.core.AtomicWrite.text(
+                storeFile,
                 JSONObject().put("tasks", arr).put("currentTaskId", currentTaskId ?: "").toString(),
             )
         }

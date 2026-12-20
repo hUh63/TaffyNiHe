@@ -87,7 +87,7 @@ object EditorCheckpointStore {
         if (rows.isNotEmpty() && rows.last().sha == digest) return null
         val id = ((rows.maxOfOrNull { it.id } ?: 0L) + 1L).coerceAtLeast(System.currentTimeMillis() and 0x7fffffffL)
         val body = File(dir, "$id.txt")
-        body.writeBytes(bytes)
+        com.soreverse.mcp.core.AtomicWrite.bytes(body, bytes)
         val meta = CheckpointMeta(
             id = id,
             label = sanitizeLabel(label),
@@ -166,7 +166,7 @@ object EditorCheckpointStore {
                     .append(r.sha).append(FIELD_SEP)
                     .append(sanitizeLabel(r.meta.label)).append('\n')
             }
-            File(dir, INDEX_NAME).writeText(sb.toString())
+            com.soreverse.mcp.core.AtomicWrite.text(File(dir, INDEX_NAME), sb.toString())
         }
     }
 

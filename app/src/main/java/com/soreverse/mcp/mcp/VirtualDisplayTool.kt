@@ -115,7 +115,7 @@ object VirtualDisplayTool {
                 "floatOn" bool "float: true（默认）= 在其他应用之上开出虚拟屏悬浮小窗（实时画面、可拖动/缩放/直接点按操作，需悬浮窗权限）；false = 关闭小窗"
                 "streamProfile" str "stream: 帧流预设 saver（省流 15fps·360px）| balanced（均衡 30fps·540px）| sharp（清晰 60fps·720px）；给出则保存并返回生效预设（页面与小窗共用），非法值报错"
                 "note" str "jobrun: 备注（写进任务历史摘要，如触发来源「日志触发」）"
-                "steps" arr "flow/jobsave: 步骤数组，每项是一个参数对象（含 action 与参数）。flow 最多 20 步；jobsave 最多 200 步。步骤里 action=tool 可调其它工具（给 name 与 args）；另有 set/assert(file|size|text|pixel|notBlack|luma|ui)/expect(want=ok|fail|found|notfound)/repeat 由编排层处理"
+                "steps" arr "flow/jobsave: 步骤数组，每项是一个参数对象（含 action 与参数）。flow 最多 20 步；jobsave 最多 200 步。步骤里 action=tool 可调其它工具（给 name 与 args）；另有 set/assert(file|size|text|pixel|notBlack|luma|ui)/expect(want=ok|fail|found|notfound)/repeat/sleep(ms|sec) 由编排层处理"
                 "until".oneOf("until: change (默认，等画面变化) | stable (等画面稳定) | activity (等某 Activity 成为前台)", "change", "stable", "activity")
                 "stableMs" int "until=stable: 连续静止多少毫秒算稳定（默认 700）"
                 "value" str "until=activity: 目标 Activity 类名尾段（如 MainActivity）；留空表示只要是该包在前台即可"
@@ -752,6 +752,14 @@ object VirtualDisplayTool {
                     continue
                 }
                 val innerAction = step.optString("action", "status")
+                if (innerAction == "sleep") {
+                    // 固定等待（与脚本编排层 sleep 同语义：ms 优先，否则 sec）
+                    val rawMs = step.optLong("ms", 0L)
+                    val ms = (if (rawMs > 0) rawMs else step.optLong("sec", 1L) * 1000L).coerceIn(0L, 60_000L)
+                    runCatching { Thread.sleep(ms) }
+                    results.put(JSONObject().put("index", i).put("action", "sleep").put("ok", true).put("ms", ms))
+                    continue
+                }
                 if (innerAction == "flow" || innerAction in setOf("jobrun", "jobstop", "jobsave", "jobrm", "jobs")) {
                     // 嵌套 flow / 脚本嵌套会把「谁在跑」变成无法解释的状态
                     failedAt = i

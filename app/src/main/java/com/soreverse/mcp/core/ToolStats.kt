@@ -6,6 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * ToolStats
@@ -37,6 +38,7 @@ object ToolStats {
     @Volatile private var persistEnabled = true
     private var ctx: Context? = null
     @Volatile private var lastFlushAt = 0L
+    private val flushBusy = AtomicBoolean(false)
     private const val FLUSH_MIN_GAP_MS = 15_000L
 
     fun setEnabled(v: Boolean) { enabled = v }
@@ -135,7 +137,16 @@ object ToolStats {
         val now = System.currentTimeMillis()
         if (now - lastFlushAt < FLUSH_MIN_GAP_MS) return
         lastFlushAt = now
-        Thread(::persistToDisk, "toolstats-flush").start()
+        // 单飞：同一时刻只允许一个 flush 线程（写的就是最新快照，叠加写没有意义）
+        if (!flushBusy.compareAndSet(false, true)) return
+        // daemon：统计落盘不应阻止进程退出
+        Thread({
+            try {
+                persistToDisk()
+            } finally {
+                flushBusy.set(false)
+            }
+        }, "toolstats-flush").apply { isDaemon = true }.start()
     }
 
     private fun statsFile(): File? {
@@ -201,7 +212,8 @@ object ToolStats {
         val f = statsFile() ?: return
         runCatching {
             // 最近调用也落盘（最多 20 条）：只放内存的话，进程一重启「上次为什么失败」就没了。
-            f.writeText(snapshot(includeRecent = true).toString())
+            // 原子写：写一半被杀会留下半截 JSON，下次启动整份统计读不出来
+            AtomicWrite.text(f, snapshot(includeRecent = true).toString())
         }.onFailure { AppLog.w("toolstats persist failed: ${it.message}") }
     }
 

@@ -1,3 +1,18 @@
+## 塔菲逆核 v1.8.56 —— 虚拟屏脚本 sleep 步骤 + 输入动作省一次 snapshot + 统计/任务/编辑器状态原子写
+
+### 虚拟屏
+- **脚本 `sleep` 步骤**：`taffy_vdisplay` 的脚本编排层（`jobrun` / `flow`）新增固定等待步骤 `{"action":"sleep","ms":800}`（或 `sec`，默认 1 秒，上限 60 秒）。
+  与 `wait`/`until` 不同，它不依赖任何设备侧条件，用于「点完等动画」这类固定间隔；job 路径按 200ms 切片轮询 stop，`jobstop` 能立刻打断；`flow` 路径同样支持。
+- **纯输入动作跳过状态快照**：页面上点图/滑动/按键/输入文字/按文字点击/等待之后不再跑 `snapshot`（只改画面、不改运行态/包名/任务栈），每次操作少一次特权 shell exec，遥控手感更快。
+
+### 稳定性 · 原子写（同类问题一并修）
+- `WorkspaceState`（`analysis-tasks.json` 任务历史）、`EditorCheckpoint`（快照正文 + 索引）、编辑器自动保存 `autosave.json`、`ToolStats`（`toolstats.json`）全部改走 `AtomicWrite`（同目录临时文件 + fsync + rename）。
+  旧写法 `writeText` 先截断再写，写一半被系统杀进程会留下半截 JSON —— 任务历史/未保存编辑器内容/统计整份读不出来。
+- `ToolStats.maybePersist` 的落盘线程改 **daemon**（不阻止进程退出）并加 **单飞**（`AtomicBoolean`，同一时刻只有一个 flush）。
+
+### 热路径
+- 日志页搜索正则加 `SearchRegexMemo` 缓存：日志流刷新时 `remember` 块随每条新日志重跑，旧写法每次都重新编译 `Regex(kw)`；录制文件名清洗正则提为顶层常量。
+
 ## 塔菲逆核 v1.8.55 —— LSP 按字节读帧（非 ASCII 不再错位）+ 虚拟屏按键名/取文件省一次 exec + 正则与请求体热路径
 
 ### 修复：LSP 客户端按字符读 Content-Length（含中文时帧界错位）

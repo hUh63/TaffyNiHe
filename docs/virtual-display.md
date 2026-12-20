@@ -483,3 +483,10 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 - `readRemote(deleteAfter=true)`：最后一块 `dd … | base64 && rm -f` 顺手删设备侧文件；`liveFrame` / `saveRemote` 不再每帧多跑一次 `rm` 特权 exec（失败路径仍清理）。
 - （同批）LSP 客户端 Content-Length 改按字节读（含中文不再帧界错位）；McpHttpServer 去掉重复的请求体再编码检查；LogcatTools / CalcEngine 正则预编译；NativeExec.tailLog 跳过 UTF-8 续字节。
 
+## v1.8.56 脚本 sleep 步骤 + 输入动作省一次 snapshot + 原子写
+
+- **`sleep` 步骤**：脚本（`jobrun`）与 `flow` 都支持 `{"action":"sleep","ms":800}` / `{"action":"sleep","sec":2}`（默认 1 秒，上限 60 秒）。
+  job 路径走 `sleepInterruptible`（200ms 切片轮询 stop），`jobstop` 立即生效；日志里该步显示「等待 800ms」。
+- **页面输入动作不再刷新快照**：`perform()` 对 `tap/swipe/key/text/taptext/wait` 跳过 `refreshStatusNow()` —— 这些动作不改变 status/tasks 快照，
+  省掉每次点击的一次特权 `snapshot`。启动/停止/投放/接管/回收等仍会刷新。
+- **原子写**：任务历史、编辑器自动保存、检查点索引/正文、工具统计改用 `AtomicWrite`（临时文件 + fsync + rename）。

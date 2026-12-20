@@ -931,7 +931,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                         .put("mode", tb.mode.name).put("untitled", tb.untitled).put("omitted", big)
                         .put("savedCodeKnown", !big).put("savedCode", if (big) "" else tb.savedCode))
                 }
-                autosaveFile.writeText(arr.toString())
+                com.soreverse.mcp.core.AtomicWrite.text(autosaveFile, arr.toString())
                 EditorSessionStore.save(context, savingTabs.mapIndexed { idx, tb ->
                     SessionEntry(
                         name = tb.name,
@@ -2994,7 +2994,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                     pendingRestore = null
                     EditorSessionStore.clear(context)
                     // 只清元信息是不够的：正文在 autosave.json 里，下次进编辑器还会再弹一次
-                    runCatching { autosaveFile.writeText("[]") }
+                    runCatching { com.soreverse.mcp.core.AtomicWrite.text(autosaveFile, "[]") }
                 }) {
                     Text(if (zh) "忽略" else "Ignore")
                 }

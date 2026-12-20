@@ -158,6 +158,29 @@ private val CRASH_PROCESS_RE = Regex("Process: ([\\w.]+)")
 private val CRASH_CMDLINE_RE = Regex("Cmdline: ([\\w.]+)")
 private val CRASH_BRACKET_RE = Regex("\\[([\\w.]+)\\]")
 
+/** 录制文件名里不允许的字符。 */
+private val RECORD_NAME_BAD = Regex("[^\\w\\-.]")
+
+/**
+ * 搜索框正则只编译一次。日志流持续刷新时 visible 的 remember 块会随每条新日志重跑，
+ * 旧写法每次都要重新编译正则（关键字越长越贵）。
+ */
+private object SearchRegexMemo {
+    private var key: String = ""
+    private var re: Regex? = null
+    @Synchronized
+    fun get(pattern: String, caseSensitive: Boolean): Regex? {
+        val k = (if (caseSensitive) "1|" else "0|") + pattern
+        if (k == key) return re
+        val r = runCatching {
+            Regex(pattern, if (caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE))
+        }.getOrNull()
+        key = k
+        re = r
+        return r
+    }
+}
+
 private fun groupCrashesFromLogs(logs: List<LogLine>): List<CrashGroup> {
     val starts = mutableListOf<Int>()
     logs.forEachIndexed { i, l -> if (isCrashStart(l.raw)) starts.add(i) }
@@ -655,7 +678,7 @@ internal fun LogcatViewerPage(t: UiText) {
     fun startRecord() {
         if (recording) return
         val name = recordName.trim().ifBlank { "logcat_${java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())}" }
-        val f = File(context.filesDir, "logcat_record_${name.replace(Regex("[^\\w\\-.]"), "_")}.log")
+        val f = File(context.filesDir, "logcat_record_${name.replace(RECORD_NAME_BAD, "_")}.log")
         recordFile = f
         recordWriter = runCatching { FileWriter(f, false) }.getOrNull()
         recording = recordWriter != null
@@ -821,7 +844,7 @@ internal fun LogcatViewerPage(t: UiText) {
         // 包名支持逗号分隔多选（应用 tab 多选过滤写入）
         val pkgs = pkgFilter.split(',').map { it.trim() }.filter { it.isNotBlank() }
         val pid = pidFilter.trim()
-        val re = if (regexEnabled) runCatching { Regex(kw, if (caseSensitive) emptySet() else setOf(RegexOption.IGNORE_CASE)) }.getOrNull() else null
+        val re = if (regexEnabled) SearchRegexMemo.get(kw, caseSensitive) else null
         // 只要最后 300 条：从尾部倒着扫、凑够就停，避免「过滤全部 2000 行 + 生成整表 + takeLast 再拷一遍」。
         val out = ArrayList<LogLine>(300)
         for (i in logs.indices.reversed()) {

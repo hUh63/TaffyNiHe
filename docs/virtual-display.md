@@ -490,3 +490,14 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 - **页面输入动作不再刷新快照**：`perform()` 对 `tap/swipe/key/text/taptext/wait` 跳过 `refreshStatusNow()` —— 这些动作不改变 status/tasks 快照，
   省掉每次点击的一次特权 `snapshot`。启动/停止/投放/接管/回收等仍会刷新。
 - **原子写**：任务历史、编辑器自动保存、检查点索引/正文、工具统计改用 `AtomicWrite`（临时文件 + fsync + rename）。
+
+## v1.8.57 scroll/activity + 失败截图进报告 + safeLaunch 漏网
+
+- **`scroll`**：`taffy_vdisplay action=scroll dir=up|down|left|right [amount=0.5] [times=1] [durationMs=300]`。
+  起止点按虚拟屏尺寸（state 的 `size`，缺失退到 `info` 的 `MAIN`）比例现算；`up` = 手指上滑。页面遥控条加「上滑 / 下滑」并按录制记成 `scroll`。
+- **`activity`**：`taffy-vd.sh` 新增 `activity` 与公共 `top_on_display()`（`waitact` 复用）；`taffy_vdisplay action=activity` 返回当前前台 `component/package/activity`。
+- **失败截图进报告**：`attemptOnce` 失败步骤把 `shot` 名写进日志（`… shot cap-x.png`），`shotNames()` 能抽到，报告「## 截图」段对失败步骤也有内容。
+- **failedAt 重置**：每次 attempt 开始清零，不再串轮次。
+- **main_size 优先 Override**：`wm size` 的 `Override size:` / `wm density` 的 `Override density:` 优先。
+- 脚本定义 / run 记录 / 报告 / meta / watches.json 全部 `AtomicWrite`。
+

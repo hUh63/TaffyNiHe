@@ -103,8 +103,9 @@ internal object VirtualDisplayScript {
             }
             "size" -> {
                 val min = step.optLong("minBytes", 1L).coerceAtLeast(1L)
-                val len = if (f.isFile) f.length() else 0L
-                if (f.isFile && len >= min) true to "${len}B ≥ ${min}B" else false to "${len}B < ${min}B"
+                if (!f.isFile) return false to "文件不存在：$path"
+                val len = f.length()
+                if (len >= min) true to "${len}B ≥ ${min}B" else false to "${len}B < ${min}B"
             }
             "text" -> {
                 val needle = step.optString("contains")

@@ -218,25 +218,19 @@ internal object VirtualDisplayJob {
                 old?.lastStatus ?: "", old?.lastRunAt ?: 0L,
             )
             val f = fileOf(ctx, jid) ?: return null
-            val tmp = File(f.parentFile, f.name + ".tmp")
-            val okWrite = runCatching {
-                tmp.writeText(
-                    JSONObject()
-                        .put("id", job.id)
-                        .put("name", job.name)
-                        .put("pkg", job.pkg)
-                        .put("steps", job.steps)
-                        .put("createdAt", job.createdAt)
-                        .put("vars", job.vars)
-                        .put("lastStatus", job.lastStatus)
-                        .put("lastRunAt", job.lastRunAt)
-                        .toString(),
-                )
-                if (!tmp.renameTo(f)) {
-                    f.writeText(tmp.readText())
-                    tmp.delete()
-                }
-            }.isSuccess
+            val okWrite = AtomicWrite.text(
+                f,
+                JSONObject()
+                    .put("id", job.id)
+                    .put("name", job.name)
+                    .put("pkg", job.pkg)
+                    .put("steps", job.steps)
+                    .put("createdAt", job.createdAt)
+                    .put("vars", job.vars)
+                    .put("lastStatus", job.lastStatus)
+                    .put("lastRunAt", job.lastRunAt)
+                    .toString(),
+            )
             return if (okWrite) job else null
         }
     }
@@ -446,6 +440,10 @@ internal object VirtualDisplayJob {
         overrides: Map<String, String>,
         runner: StepRunner,
     ): Boolean {
+        // 每一次尝试（首轮 / 重试 / 下一轮）都从「没有失败点」开始：
+        // 旧实现只在失败时写 failedAt、从不重置，重试或下一轮成功后 status/report 里
+        // 仍挂着上一遍的 failedAt（done 却显示「失败于第 N 步」）。
+        run.failedAt = -1
         val vars = LinkedHashMap<String, String>()
         runCatching {
             val o = JSONObject(job.vars)
@@ -522,7 +520,14 @@ internal object VirtualDisplayJob {
             val ms = System.currentTimeMillis() - t0
             val okStep = r.optBoolean("ok", false)
             run.index = i + 1
-            val msg = if (okStep) detail(r) else errText(r)
+            var msg = if (okStep) detail(r) else errText(r)
+            // 失败现场截图（withCrashShot 挂在结果上的 shot）也要进日志/报告：
+            // 原来 errText 只看 error，截图虽然拍了却没人引用，报告「## 截图」段永远是空的。
+            if (!okStep) {
+                r.optJSONObject("shot")?.optString("name")?.takeIf { it.isNotBlank() }?.let { sn ->
+                    msg = msg.take(160) + " shot " + sn
+                }
+            }
             logAt(run, i, action, okStep, ms, msg)
             lastOk = okStep
             lastFound = r.optBoolean("found", false)
@@ -558,7 +563,7 @@ internal object VirtualDisplayJob {
                 .put("failedAt", run.failedAt)
                 .put("steps", arr)
             val f = File(runsDir(ctx), "run-${run.runId}.json")
-            f.writeText(o.toString())
+            AtomicWrite.text(f, o.toString())
         }
     }
 
@@ -576,12 +581,7 @@ internal object VirtualDisplayJob {
                 val o = JSONObject(f.readText())
                 o.put("lastStatus", status)
                 o.put("lastRunAt", at)
-                val tmp = File(f.parentFile, f.name + ".tmp")
-                tmp.writeText(o.toString())
-                if (!tmp.renameTo(f)) {
-                    f.writeText(tmp.readText())
-                    tmp.delete()
-                }
+                AtomicWrite.text(f, o.toString())
             }
         }
     }

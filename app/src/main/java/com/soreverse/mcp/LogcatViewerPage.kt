@@ -828,7 +828,7 @@ internal fun LogcatViewerPage(t: UiText) {
                             ctx, org.json.JSONObject().put("action", "start"),
                         )
                     }
-                }.start()
+                }.apply { isDaemon = true }.start()
             } else {
                 stop()
             }

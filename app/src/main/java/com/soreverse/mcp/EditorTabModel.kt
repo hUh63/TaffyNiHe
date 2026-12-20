@@ -98,6 +98,9 @@ internal object EditorTabs {
      * 文件名消毒：标签名可能是「草稿」「Draft」或带 `/`、`..`，直接当备份文件名会撞车或写失败。
      * 保留中英文、数字、`_-.`，其余替换成 `_`，截断到 48 字符。
      */
+    // 预编译：差异标记每 400ms 调一次 [safeFileBase]，不能在调用点现编正则。
+    private val SAFE_FILE_RE = Regex("[^A-Za-z0-9_.\\u4e00-\\u9fa5-]")
+
     fun safeFileBase(name: String): String =
-        name.replace(Regex("[^A-Za-z0-9_.\\u4e00-\\u9fa5-]"), "_").take(48).ifBlank { "draft" }
+        name.replace(SAFE_FILE_RE, "_").take(48).ifBlank { "draft" }
 }

@@ -99,18 +99,17 @@ internal object VirtualDisplayReport {
     fun write(ctx: Context, runId: String, md: String): File? = runCatching {
         val dir = File(ctx.filesDir, "vd-jobs/runs").apply { mkdirs() }
         val f = File(dir, "run-$runId.md")
-        val tmp = File(dir, f.name + ".tmp")
-        tmp.writeText(md)
-        if (!tmp.renameTo(f)) {
-            f.writeText(md)
-            tmp.delete()
-        }
+        AtomicWrite.text(f, md)
         f
     }.getOrNull()
 
+    /** 线程本地格式化器：`nowText` 每个脚本步骤都会调，`fmt` 每次写报告都调 —— 原来每次 new 一个。 */
+    private val fmtLocal: ThreadLocal<SimpleDateFormat> =
+        ThreadLocal.withInitial { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
+
     /** 脚本变量 `{{date}}` 用（本地时区）。 */
     fun nowText(): String = runCatching {
-        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+        fmtLocal.get().format(Date())
     }.getOrDefault(System.currentTimeMillis().toString())
 
     /**
@@ -154,7 +153,8 @@ internal object VirtualDisplayReport {
     fun writeMeta(ctx: Context, run: JSONObject) {
         runCatching {
             val dir = File(ctx.filesDir, "vd-jobs/runs").apply { mkdirs() }
-            File(dir, "run-${run.optString("runId")}.meta.json").writeText(
+            AtomicWrite.text(
+                File(dir, "run-${run.optString("runId")}.meta.json"),
                 JSONObject()
                     .put("runId", run.optString("runId"))
                     .put("jobId", run.optString("jobId"))
@@ -185,7 +185,7 @@ internal object VirtualDisplayReport {
     private fun fmt(ms: Long): String {
         if (ms <= 0L) return "-"
         return runCatching {
-            SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(ms))
+            fmtLocal.get().format(Date(ms))
         }.getOrDefault(ms.toString())
     }
 }

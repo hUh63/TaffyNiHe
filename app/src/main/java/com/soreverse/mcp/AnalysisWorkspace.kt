@@ -146,7 +146,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.soreverse.mcp.core.EngineProvider
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import android.graphics.Paint
@@ -300,7 +299,7 @@ internal fun AnalysisWorkspace(
     fun loadTree(key: String) {
         val ws = tools.sharedWorkspaceId
         if (ws.isBlank()) return
-        treeScope.launch {
+        treeScope.safeLaunch {
             treeLoading = key
             val res = withContext(Dispatchers.IO) {
                 runCatchingCancellable { EngineProvider.get(context).list(ws, "", key, "", 200) }.getOrNull()

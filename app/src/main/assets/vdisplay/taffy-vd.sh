@@ -162,9 +162,26 @@ shot_disp() {
 }
 
 main_size() {
-  W=$(wm size 2>/dev/null | sed -n 's/Physical size: //p' | head -1)
-  DN=$(wm density 2>/dev/null | sed -n 's/Physical density: //p' | head -1)
+  # 优先取 Override（用户在「开发者选项 → 最小宽度/显示大小」里改过分辨率的机器上，
+  # 虚拟屏按 override 后的真实 metrics 自适配，Physical 是错的）；只调一次 wm。
+  SZ=$(wm size 2>/dev/null)
+  W=$(printf '%s\n' "$SZ" | sed -n 's/^Override size: //p' | head -1)
+  [ -z "$W" ] && W=$(printf '%s\n' "$SZ" | sed -n 's/^Physical size: //p' | head -1)
+  DZ=$(wm density 2>/dev/null)
+  DN=$(printf '%s\n' "$DZ" | sed -n 's/^Override density: //p' | head -1)
+  [ -z "$DN" ] && DN=$(printf '%s\n' "$DZ" | sed -n 's/^Physical density: //p' | head -1)
   if [ -n "$W" ]; then echo "$W@$DN"; fi
+}
+
+# 某 display 当前前台的 "pkg/activity"（无则输出空）。一次 dumpsys，waitact/activity 共用。
+top_on_display() {
+  [ -z "$1" ] && return 0
+  dumpsys activity activities 2>/dev/null | awk -v want="$1" '
+    /^Display #/ { d = substr($2, 2); next }
+    d != want { next }
+    /topResumedActivity=|ResumedActivity:\{/ {
+      if (match($0, /[A-Za-z0-9_.]+\/[A-Za-z0-9_.$]+/)) { print substr($0, RSTART, RLENGTH); exit }
+    }'
 }
 
 fg_component() {
@@ -468,6 +485,21 @@ where)
   echo "DISPLAY=$(cur_disp "$2")"
   echo "PKG=$( [ -n "$2" ] && echo "$2" || kv pkg )"
   ;;
+# 虚拟屏当前前台的组件（pkg/activity）：一次 dumpsys，让「现在在哪个页面」可查，
+# 而不是只能 waitact 等 20 秒。没有前台页面回 FOUND=0（不是错误）。
+activity)
+  D=$(cur_disp "${2:-}")
+  [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
+  TOP=$(top_on_display "$D")
+  echo "DISPLAY=$D"
+  if [ -n "$TOP" ]; then
+    echo "OK=true"; echo "FOUND=1"; echo "TOP=$TOP"
+    echo "PKG=${TOP%%/*}"
+    echo "ACT=${TOP#*/}"
+  else
+    echo "OK=true"; echo "FOUND=0"
+  fi
+  ;;
 tap)
   D=$(cur_disp "$4")
   [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
@@ -606,12 +638,7 @@ waitact)
       if [ -z "$WA" ]; then
         echo "OK=true"; echo "FOUND=1"; echo "DISPLAY=$D"; echo "WAITED=$EL"; exit 0
       fi
-      TOP=$(dumpsys activity activities 2>/dev/null | awk -v want="$D" '
-        /^Display #/ { d = substr($2, 2); next }
-        d != want { next }
-        /topResumedActivity=|ResumedActivity:\{/ {
-          if (match($0, /[A-Za-z0-9_.]+\/[A-Za-z0-9_.$]+/)) { print substr($0, RSTART, RLENGTH); exit }
-        }')
+      TOP=$(top_on_display "$D")
       case "$TOP" in
         *"$WA"*) echo "OK=true"; echo "FOUND=1"; echo "DISPLAY=$D"; echo "TOP=$TOP"; echo "WAITED=$EL"; exit 0 ;;
       esac

@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.soreverse.mcp.core.EngineProvider
+import com.soreverse.mcp.core.safeLaunch
 import com.soreverse.mcp.core.SettingsStore
 import com.soreverse.mcp.mcp.ToolCatalog
 import com.soreverse.mcp.mcp.ToolContext
@@ -64,7 +65,6 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -318,7 +318,7 @@ internal fun AutomationCard(
                                 if (pkg.isBlank()) {
                                     onPickPkg()
                                 } else {
-                                    bg.launch { launchRun(JSONObject().put("template", tp.id).put("pkg", pkg)) }
+                                    bg.safeLaunch { launchRun(JSONObject().put("template", tp.id).put("pkg", pkg)) }
                                 }
                             },
                             enabled = canRun,
@@ -370,7 +370,7 @@ internal fun AutomationCard(
                         Spacer(Modifier.weight(1f))
                         if (running) {
                             IconButton(
-                                onClick = { bg.launch { call("jobstop") } },
+                                onClick = { bg.safeLaunch { call("jobstop") } },
                                 modifier = Modifier.size(30.dp),
                             ) {
                                 Icon(Icons.Default.Stop, null, Modifier.size(18.dp))
@@ -491,7 +491,7 @@ internal fun AutomationCard(
                                 if (usePkg.isBlank()) {
                                     onPickPkg()
                                 } else {
-                                    bg.launch {
+                                    bg.safeLaunch {
                                         launchRun(JSONObject().put("jobId", j.id).put("pkg", usePkg))
                                     }
                                 }
@@ -503,7 +503,7 @@ internal fun AutomationCard(
                         }
                         IconButton(
                             onClick = {
-                                bg.launch {
+                                bg.safeLaunch {
                                     val r = call("jobreport", JSONObject().put("jobId", j.id))
                                     val md = r.optString("markdown")
                                     val arr = r.optJSONArray("shots")
@@ -533,7 +533,7 @@ internal fun AutomationCard(
                         }
                         IconButton(
                             onClick = {
-                                bg.launch {
+                                bg.safeLaunch {
                                     val r = call("jobget", JSONObject().put("jobId", j.id))
                                     val arr = r.optJSONArray("steps")
                                     withContext(Dispatchers.Main) {
@@ -556,7 +556,7 @@ internal fun AutomationCard(
                         }
                         IconButton(
                             onClick = {
-                                bg.launch {
+                                bg.safeLaunch {
                                     call("jobrm", JSONObject().put("jobId", j.id))
                                     reloadJobs()
                                 }
@@ -634,7 +634,7 @@ internal fun AutomationCard(
                     Switch(
                         checked = wOn,
                         onCheckedChange = { on ->
-                            bg.launch {
+                            bg.safeLaunch {
                                 call("watchtoggle", JSONObject().put("watchId", wid).put("enabled", on))
                                 reloadWatches()
                             }
@@ -642,7 +642,7 @@ internal fun AutomationCard(
                     )
                     IconButton(
                         onClick = {
-                            bg.launch {
+                            bg.safeLaunch {
                                 call("watchrm", JSONObject().put("watchId", wid))
                                 reloadWatches()
                             }
@@ -715,7 +715,7 @@ internal fun AutomationCard(
                         val job = lf
                         loopFor = null
                         val usePkg = if (job.pkg.isBlank()) pkg else job.pkg
-                        bg.launch {
+                        bg.safeLaunch {
                             launchRun(
                                 JSONObject().put("jobId", job.id).put("pkg", usePkg)
                                     .put("intervalSec", sec).put("rounds", rds)
@@ -809,7 +809,7 @@ internal fun AutomationCard(
                         val cd = watchCooldown.toIntOrNull()?.coerceIn(0, 3600) ?: 30
                         showWatch = false
                         if (kw.isNotEmpty() && job.isNotEmpty()) {
-                            bg.launch {
+                            bg.safeLaunch {
                                 val r = call(
                                     "watchadd",
                                     JSONObject().put("jobId", job).put("keyword", kw)
@@ -934,7 +934,7 @@ internal fun AutomationCard(
                         return@TextButton
                     }
                     val row = editRow
-                    bg.launch {
+                    bg.safeLaunch {
                         val r = call(
                             "jobsave",
                             JSONObject()
@@ -987,7 +987,7 @@ internal fun AutomationCard(
                     val name = nameDraft.ifBlank {
                         (if (zh) "录制 " else "Recorded ") + java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
                     }
-                    bg.launch {
+                    bg.safeLaunch {
                         val r = call(
                             "jobsave",
                             JSONObject().put("jobName", name).put("pkg", pkg).put("steps", arr),

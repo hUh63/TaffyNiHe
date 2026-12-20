@@ -8,6 +8,7 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.MessageDigest
+import kotlin.math.roundToInt
 
 /**
  * 塔菲逆核：隐藏虚拟屏（Virtual Display）控制面。
@@ -281,6 +282,28 @@ internal object VirtualDisplay {
         return kvJson(m)
     }
 
+    /**
+     * 虚拟屏当前前台的组件（pkg/activity）。
+     *
+     * 一次 dumpsys（30~60ms），比 `until=activity` 干等 20s 便宜 —— 模型/脚本想知道
+     * 「刚才那一下点进了哪个页面」时用它，而不是再跑一次等待。
+     */
+    fun activity(ctx: Context, pkg: String = ""): JSONObject {
+        val m = call(ctx, "activity" + pkgSuffix(pkg), 20)
+        val top = m["TOP"].orEmpty()
+        val o = JSONObject()
+        o.put("ok", m["OK"] != "false" && m["ERROR"] == null)
+        o.put("found", m["FOUND"] == "1" && top.isNotBlank())
+        m["DISPLAY"]?.toIntOrNull()?.let { o.put("displayId", it) }
+        if (top.isNotBlank()) {
+            o.put("component", top)
+            o.put("package", m["PKG"] ?: top.substringBefore('/'))
+            o.put("activity", m["ACT"] ?: top.substringAfter('/', ""))
+        }
+        m["ERROR"]?.let { o.put("error", it) }
+        return o
+    }
+
     fun log(ctx: Context, lines: Int = 30): JSONObject {
         val n = lines.coerceIn(1, 400)
         val m = call(ctx, "log $n", 20)
@@ -310,6 +333,78 @@ internal object VirtualDisplay {
         val d = durationMs.coerceIn(50, 5000)
         val m = call(ctx, "swipe $x1 $y1 $x2 $y2 $d" + pkgSuffix(pkg), 20)
         return kvJson(m)
+    }
+
+    /**
+     * 不带坐标的滚动：按虚拟屏尺寸比例算起止点（模型/脚本不必记分辨率）。
+     *
+     * [dir] 是**手指滑动方向**：`up` = 手指向上滑（看下面的内容）；`down` / `left` / `right` 同理。
+     * [amount] 为滑动距离占屏高（上下）或屏宽（左右）的比例（0.05~0.9，默认 0.5），
+     * [times] 连续滑几次（1~10），每次之间留 120ms 让列表停稳。
+     */
+    fun scroll(
+        ctx: Context,
+        dir: String,
+        amount: Double = 0.5,
+        durationMs: Int = 300,
+        times: Int = 1,
+        pkg: String = "",
+    ): JSONObject {
+        val d = dir.trim().lowercase()
+        if (d != "up" && d != "down" && d != "left" && d != "right") return errorJson("invalid_direction")
+        val n = times.coerceIn(1, 10)
+        val a = if (amount.isNaN()) 0.5 else amount.coerceIn(0.05, 0.9)
+        val wh = screenSize(ctx) ?: return errorJson("no_display_size")
+        val w = wh.first
+        val h = wh.second
+        val dur = durationMs.coerceIn(50, 5000)
+        val ep = scrollEndpoints(d, w, h, a)
+        val x1 = ep[0]
+        val y1 = ep[1]
+        val x2 = ep[2]
+        val y2 = ep[3]
+        var last = JSONObject()
+        for (i in 0 until n) {
+            last = swipe(ctx, x1, y1, x2, y2, dur, pkg)
+            if (!last.optBoolean("ok", true)) {
+                last.put("done", i)
+                last.put("dir", d)
+                return last
+            }
+            if (i < n - 1) runCatching { Thread.sleep(120) }
+        }
+        last.put("dir", d)
+        last.put("amount", a)
+        last.put("times", n)
+        last.put("width", w)
+        last.put("height", h)
+        return last
+    }
+
+    /**
+     * 滚动滑动的起止坐标（x1,y1,x2,y2）。[dir] 为手指方向：up = 从下往上滑（看下面的内容）。
+     * 纯函数（不碰设备），单测直接断言坐标。
+     */
+    internal fun scrollEndpoints(dir: String, w: Int, h: Int, amount: Double): IntArray {
+        val a = if (amount.isNaN()) 0.5 else amount.coerceIn(0.05, 0.9)
+        val cx = w / 2
+        val cy = h / 2
+        val lo = 0.5 - a / 2
+        val hi = 0.5 + a / 2
+        return when (dir) {
+            "up" -> intArrayOf(cx, (h * hi).roundToInt(), cx, (h * lo).roundToInt())
+            "down" -> intArrayOf(cx, (h * lo).roundToInt(), cx, (h * hi).roundToInt())
+            "left" -> intArrayOf((w * hi).roundToInt(), cy, (w * lo).roundToInt(), cy)
+            "right" -> intArrayOf((w * lo).roundToInt(), cy, (w * hi).roundToInt(), cy)
+            else -> intArrayOf(cx, cy, cx, cy)
+        }
+    }
+
+    /** 虚拟屏尺寸（WxH）：优先 state 里的 size，缺失时退到 info 的 MAIN。 */
+    private fun screenSize(ctx: Context): Pair<Int, Int>? {
+        parseFrameSize(status(ctx).optString("size").substringBefore('@'))?.let { return it }
+        val m = call(ctx, "info", 20)
+        return parseFrameSize(m["MAIN"]?.substringBefore('@').orEmpty())
     }
 
     fun longPress(ctx: Context, x: Int, y: Int, pkg: String = ""): JSONObject {

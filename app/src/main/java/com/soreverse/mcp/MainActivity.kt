@@ -94,12 +94,12 @@ import com.soreverse.mcp.core.IntegrityGuard
 import com.soreverse.mcp.core.GitHubRelease
 import com.soreverse.mcp.core.UpdateChannel
 import com.soreverse.mcp.core.SettingsStore
+import com.soreverse.mcp.core.safeLaunch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.launch
 import java.util.Locale
 
 typealias AndroidSettings = android.provider.Settings
@@ -629,9 +629,14 @@ internal fun SoReverseApp(
                                 tab = MainTab.Settings
                             } else if (resumingTaskId == null) {
                                 resumingTaskId = taskId
-                                appScope.launch {
-                                    val failure = resumeTaskWorkspace(context, workspaceState, taskId, t.zh)
-                                    resumingTaskId = null
+                                appScope.safeLaunch {
+                                    var failure: String? = null
+                                    try {
+                                        failure = resumeTaskWorkspace(context, workspaceState, taskId, t.zh)
+                                    } finally {
+                                        // 抛异常也要把转圈态清掉，否则「继续」按钮永远停在被禁用
+                                        resumingTaskId = null
+                                    }
                                     if (failure == null) tab = MainTab.Tools else taskResumeError = failure
                                 }
                             }

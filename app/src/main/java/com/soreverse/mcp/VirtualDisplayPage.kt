@@ -111,7 +111,7 @@ import org.json.JSONObject
  * perform() 里的「纯输入注入」动作：只改虚拟屏画面，不改状态快照里的运行态 / 包名 /
  * 任务栈 —— 做完不必再跑一次特权 snapshot（每次点击/滑动少等一次 shell exec）。
  */
-private val VD_INPUT_ONLY_ACTIONS = setOf("tap", "swipe", "key", "text", "taptext", "wait")
+private val VD_INPUT_ONLY_ACTIONS = setOf("tap", "swipe", "scroll", "key", "text", "taptext", "wait")
 
 @Composable
 internal fun VirtualDisplayPage(
@@ -1248,6 +1248,15 @@ internal fun VirtualDisplayPage(
                             }
                             RemoteKey(if (zh) "输入" else "Text", Icons.Default.Create, busy.isEmpty() && running) {
                                 showText = true
+                            }
+                            // 免坐标滚动：手指上滑 = 看下面的内容（不依赖分辨率，脚本录制同样能用）
+                            RemoteKey(if (zh) "上滑" else "Scroll ↓", null, busy.isEmpty() && running) {
+                                rec(JSONObject().put("action", "scroll").put("dir", "up").put("amount", 0.5))
+                                perform("scroll") { VirtualDisplay.scroll(ctx, "up", 0.5, 300, 1, pkg) }
+                            }
+                            RemoteKey(if (zh) "下滑" else "Scroll ↑", null, busy.isEmpty() && running) {
+                                rec(JSONObject().put("action", "scroll").put("dir", "down").put("amount", 0.5))
+                                perform("scroll") { VirtualDisplay.scroll(ctx, "down", 0.5, 300, 1, pkg) }
                             }
                             // 按无障碍文字点击：不依赖坐标，布局变了脚本也不用改
                             RemoteKey(if (zh) "按文字" else "By text", Icons.Default.Search, busy.isEmpty() && running) {

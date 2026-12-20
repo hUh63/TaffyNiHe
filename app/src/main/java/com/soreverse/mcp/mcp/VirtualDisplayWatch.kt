@@ -1,6 +1,7 @@
 package com.soreverse.mcp.mcp
 
 import android.content.Context
+import com.soreverse.mcp.core.AtomicWrite
 import com.soreverse.mcp.core.EngineProvider
 import com.soreverse.mcp.core.PermissionManager
 import com.soreverse.mcp.core.SettingsStore
@@ -91,13 +92,7 @@ internal object VirtualDisplayWatch {
         runCatching {
             val arr = JSONArray()
             for (w in list) arr.put(w.toJson())
-            val f = file(ctx)
-            val tmp = File(f.parentFile, f.name + ".tmp")
-            tmp.writeText(arr.toString())
-            if (!tmp.renameTo(f)) {
-                f.writeText(tmp.readText())
-                tmp.delete()
-            }
+            AtomicWrite.text(file(ctx), arr.toString())
         }
     }
 

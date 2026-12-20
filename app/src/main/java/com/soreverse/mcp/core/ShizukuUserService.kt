@@ -11,7 +11,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
@@ -149,7 +148,7 @@ class ShizukuUserService() : IShizukuService.Stub() {
 
     private fun pipeFrom(inputStream: InputStream): ParcelFileDescriptor {
         val pipe = ParcelFileDescriptor.createPipe()
-        serviceScope.launch {
+        serviceScope.safeLaunch {
             AutoCloseOutputStream(pipe[1]).use { out ->
                 try {
                     inputStream.copyTo(out)
@@ -164,7 +163,7 @@ class ShizukuUserService() : IShizukuService.Stub() {
     override fun processInput(processId: Long): ParcelFileDescriptor? {
         val process = currentProcesses[processId] ?: return null
         val pipe = ParcelFileDescriptor.createPipe()
-        serviceScope.launch {
+        serviceScope.safeLaunch {
             AutoCloseInputStream(pipe[0]).use { inp ->
                 try {
                     inp.copyTo(process.outputStream)

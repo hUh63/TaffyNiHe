@@ -1,3 +1,33 @@
+## 塔菲逆核 v1.8.57 —— 虚拟屏 scroll/activity + 失败截图进报告 + safeLaunch 漏网同类修复
+
+### 虚拟屏
+- **`scroll`（免坐标滚动）**：`taffy_vdisplay action=scroll dir=up|down|left|right`（`amount` 0.05~0.9 默认 0.5，`times` 1~10，`durationMs` 默认 300）。
+  起止点按虚拟屏尺寸比例现算（起止坐标由 `VirtualDisplay.scrollEndpoints` 纯函数产出，可单测），模型/脚本不必记分辨率；
+  `up` = 手指上滑（看下面的内容）。页面遥控条新增「上滑 / 下滑」两个键，录制同样记成 `scroll` 步骤；`scroll` 属于纯输入动作，不触发 snapshot。
+- **`activity`（当前前台组件）**：一次 dumpsys 返回虚拟屏上当前前台的 `pkg/activity`（`{found, component, package, activity, displayId}`）——
+  「刚才点进了哪个页面」一次调用就能问，不用再 `until=activity` 干等 20 秒。设备侧抽出公共 `top_on_display()`，`waitact` 复用同一段解析。
+- **失败现场截图进日志/报告**：步骤失败时 `withCrashShot` 挂上的 `shot` 原来没人引用（`errText` 只看 error），
+  现在把截图名写进该步日志（`… shot cap-xxx.png`），报告「## 截图」段不再对失败步骤为空。
+- **重试 / 周期运行重置 failedAt**：`attemptOnce` 每次开始清零 `failedAt`。原来只在失败时写、从不重置：
+  重试成功或下一轮成功后，status / 报告里仍挂着上一遍的失败步号（done 却显示「失败于第 N 步」）。
+- **虚拟屏尺寸优先 Override**：`main_size()` 改取 `wm size` 的 `Override size:`（用户在开发者选项里改过分辨率/显示大小的机器上 Physical 是错的），
+  density 同理；单次 `wm` 调用。
+- **原子写**：脚本定义（含 lastStatus）、每次 run 记录、报告 md、run 元信息、日志监听 `watches.json` 全部改走 `AtomicWrite`（fsync + rename）。
+- **时间格式化**：`VirtualDisplayReport.nowText()/fmt()` 复用 ThreadLocal `SimpleDateFormat`（`{{date}}` 每个脚本步骤都会调一次）。
+- `assert type=size`：文件不存在时明确报「文件不存在」而不是「0B < N B」。
+
+### 稳定性 · safeLaunch 漏网（同类错误一并修）
+- 「把所有 `scope.launch` 换成 `safeLaunch`」那一轮没匹配到自定义变量名：`VirtualDisplayAutomation` 的 `bg.launch`（12 处）、
+  `AnalysisWorkspace` 的 `treeScope.launch`、`MainActivity` 的 `appScope.launch`、`ShizukuUserService` 的 `serviceScope.launch`（2 处）
+  仍然是无异常处理器的裸协程 —— 块里漏一个 catch 就打到线程未捕获处理器（闪退）。全部换 `safeLaunch`。
+- 任务页「继续」的协程补 try/finally：`resumeTaskWorkspace` 抛异常也会清掉 `resumingTaskId`，转圈态不会永久卡住。
+
+### 热路径 / 小项
+- `EditorTabs.safeFileBase` 的消毒正则提为常量（编辑器差异标记每 400ms 调一次，原来每次现编 `Regex`）。
+- 日志页退出时「转后台采集」的一次性线程改 daemon。
+- `taffy_vdisplay` schema 补声明 `watchtoggle` 的 `enabled`（原来只有实现读 `args.enabled`、schema 没声明，按 schema 传参的客户端用不了）。
+- 单测 `VirtualDisplayScrollTest`：滚动起止坐标（四方向）、amount 上下限钳制、NaN 兜底、未知方向原地不动。
+
 ## 塔菲逆核 v1.8.56 —— 虚拟屏脚本 sleep 步骤 + 输入动作省一次 snapshot + 统计/任务/编辑器状态原子写
 
 ### 虚拟屏

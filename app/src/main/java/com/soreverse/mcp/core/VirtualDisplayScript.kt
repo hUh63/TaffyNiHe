@@ -25,32 +25,46 @@ internal object VirtualDisplayScript {
      * 展开在**执行前**一次做完（而不是运行时递归），好处是步骤数与耗时上限都能在
      * 开始前确定，也不会出现「脚本自己把自己跑爆」。最多两层嵌套、最多 [maxSteps] 步。
      */
-    fun expand(steps: JSONArray, maxSteps: Int = 200): JSONArray {
-        val out = JSONArray()
+    fun expand(steps: JSONArray, maxSteps: Int = 200): JSONArray = expandChecked(steps, maxSteps).first
 
-        fun append(src: JSONObject, depth: Int) {
-            if (out.length() >= maxSteps) return
+    /**
+     * 与 [expand] 相同，但第二项告诉调用方「是否因为超过 [maxSteps] 而有步骤被丢掉」。
+     *
+     * 旧实现超限时静默截断：脚本少跑一半却显示 done，用户只能靠肉眼对比日志才发现。
+     * 调用方应据第二项直接报错，而不是拿截断的脚本去跑。
+     */
+    fun expandChecked(steps: JSONArray, maxSteps: Int = 200): Pair<JSONArray, Boolean> {
+        val out = JSONArray()
+        var overflow = false
+
+        // 返回 false = 已经因上限提前停止（overflow 已置真，后续步骤不会再被放进去）
+        fun emit(src: JSONObject, depth: Int): Boolean {
+            if (out.length() >= maxSteps) {
+                overflow = true
+                return false
+            }
             val action = src.optString("action")
             if (action == "repeat" && depth < 2) {
-                val n = src.optInt("count", 1).coerceIn(1, 50)
-                val inner = src.optJSONArray("steps") ?: return
-                repeat(n) {
+                // count=0 = 展开为空（不做 0→1 的静默改写）；上限仍 50
+                val n = src.optInt("count", 1).coerceIn(0, 50)
+                val inner = src.optJSONArray("steps") ?: return true
+                for (r in 0 until n) {
                     for (j in 0 until inner.length()) {
                         val it = inner.optJSONObject(j) ?: continue
-                        append(JSONObject(it.toString()), depth + 1)
-                        if (out.length() >= maxSteps) return
+                        if (!emit(JSONObject(it.toString()), depth + 1)) return false
                     }
                 }
-                return
+                return true
             }
             out.put(JSONObject(src.toString()))
+            return true
         }
 
         for (i in 0 until steps.length()) {
-            append(steps.optJSONObject(i) ?: continue, 0)
-            if (out.length() >= maxSteps) break
+            val src = steps.optJSONObject(i) ?: continue
+            if (!emit(src, 0)) break
         }
-        return out
+        return out to overflow
     }
 
     /** `{{name}}` 替换（未定义的占位符原样保留，便于在日志里一眼看出漏了哪个）。 */

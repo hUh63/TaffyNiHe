@@ -20,7 +20,7 @@ internal object VirtualDisplayReport {
 
     private const val MAX_ROWS = 200
 
-    fun markdown(run: JSONObject, lines: List<JSONObject>, channel: String = ""): String {
+    fun markdown(run: JSONObject, lines: List<JSONObject>, channel: String = "", shotDir: String = ""): String {
         val name = run.optString("name").ifBlank { run.optString("jobId") }
         val status = run.optString("status")
         val failedAt = run.optInt("failedAt", -1)
@@ -57,7 +57,10 @@ internal object VirtualDisplayReport {
             for (s in shots) sb.append("- ").append(s).append('\n')
         }
         sb.append('\n').append("---").append('\n').append('\n')
-        sb.append("由塔菲逆核虚拟屏生成。截图保存在 App 私有目录 `files/vdisplay/`，可用文件工具读取。\n")
+        // 截图目录按实际落盘位置写：配了工作区时是 <工作区>/taffy-out/vdisplay，
+        // 写死 files/vdisplay/ 会让人按错误路径去文件工具里找（找不到就误以为没截图）
+        val dirLabel = shotDir.ifBlank { "files/vdisplay/" }
+        sb.append("由塔菲逆核虚拟屏生成。截图保存在 `").append(dirLabel).append("`，可用文件工具读取。\n")
         return sb.toString()
     }
 

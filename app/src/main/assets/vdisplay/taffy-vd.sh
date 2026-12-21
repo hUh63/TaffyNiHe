@@ -23,20 +23,28 @@ kv() { [ -f "$S" ] && sed -n "s/^$1=//p" "$S" 2>/dev/null | head -1; }
 running() {
   [ -f "$S" ] || return 1
   P=$(kv pid)
-  [ -n "$P" ] && kill -0 "$P" 2>/dev/null
+  [ -n "$P" ] && kill -0 "$P" 2>/dev/null || return 1
+  # state 文件跨重启保留：PID 被系统复用时 kill -0 仍为真（且 shell 也能读到新进程 cmdline）
+  # → 校验它确实是虚拟屏宿主 vd.VdMain，否则 start 会误回 ALREADY、cur_disp 指向已不存在的屏。
+  if [ -r "/proc/$P/cmdline" ]; then
+    tr '\0' ' ' < "/proc/$P/cmdline" 2>/dev/null | grep -q "vd.VdMain" || return 1
+  fi
+  return 0
 }
 
 setkv() {
-  [ -f "$S" ] || : > "$S"
-  grep -v "^$1=" "$S" > "$S.tmp" 2>/dev/null
-  echo "$1=$2" >> "$S.tmp"
-  mv -f "$S.tmp" "$S" 2>/dev/null
+  # 临时文件带 pid：并发的两次 setkv（如 launch 连写 4 个键 + 另一路写 size）原来共用 "$S.tmp"，
+  # 后一次的 grep 覆盖前一次的 .tmp → 整段键丢失（丢 display= 后所有输入命令都变 no_display）。
+  T="$S.tmp.$$"
+  { [ -f "$S" ] && grep -v "^$1=" "$S" 2>/dev/null; echo "$1=$2"; } > "$T" 2>/dev/null
+  mv -f "$T" "$S" 2>/dev/null
 }
 
 delkv() {
   [ -f "$S" ] || return 0
-  grep -v "^$1=" "$S" > "$S.tmp" 2>/dev/null
-  mv -f "$S.tmp" "$S" 2>/dev/null
+  T="$S.tmp.$$"
+  grep -v "^$1=" "$S" > "$T" 2>/dev/null
+  mv -f "$T" "$S" 2>/dev/null
 }
 
 sf_of() {
@@ -129,10 +137,13 @@ ui_dump_disp() {
   if uiautomator dump --windows --compressed "$UW" >/dev/null 2>&1 && [ -s "$UW" ]; then
     if grep -q '<displays>' "$UW" 2>/dev/null; then
       awk -v d="$UD" '
+        BEGIN { needle = "id=\"" d "\"" }
         {
           n = split($0, p, "<display ")
           for (i = 2; i <= n; i++) {
-            if (index(p[i], "id=\"" d "\"") == 1) { print "<display " p[i]; exit }
+            # 必须带上收尾引号精确比对：index(.., "id=\"1\"") 会把 id="10" 也命中，
+            # 虚拟屏 id 涨到两位数后会抽错屏（用别的屏的 bounds 去点虚拟屏）。
+            if (substr(p[i], 1, length(needle)) == needle) { print "<display " p[i]; exit }
           }
         }' "$UW" > "$UF" 2>/dev/null
       rm -f "$UW"
@@ -312,6 +323,7 @@ start)
   fi
   Z=$(main_size)
   [ -n "$Z" ] && setkv size "$Z"
+  setkv start "$(date +%s)"
   echo "STATE=STARTED"; echo "DISPLAY=$(kv display)"; echo "PID=$(kv pid)"
   [ -n "$Z" ] && echo "SIZE=$Z"
   ;;
@@ -471,7 +483,6 @@ launch)
       setkv task "$T"
       setkv pkg "$PKG"
       setkv name "$PKG"
-      setkv start "$(date +%s)"
       echo "STATE=LAUNCHED"; echo "DISPLAY=$D"; echo "TASK=$T"; echo "COMPONENT=$C"
       [ -n "$FIX" ] && echo "ISOLATED=$FIX"
       [ -n "$OUT" ] && echo "MSG=$OUT"
@@ -560,14 +571,17 @@ text)
   fi
   ;;
 shot)
-  # shot [pkg] [force]
+  # shot [pkg] [force] [md5key]
   #  - 路径固定落在 /data/local/tmp/.vs（MediaStore 不扫描），调用方取走后立即删除；
   #  - 默认按 md5 去重：画面与上一张完全相同就只回 UNCHANGED=1（自动刷新时 90% 的帧是静止的，
   #    省掉整帧 base64 回传）；force=1 时强制返回画面。
+  #  - md5key 隔离去重缓存：同一块屏可能有多个消费方（页面自动刷新 / 实时轮询 / MCP shot），
+  #    共用一份 last-<d>.md5 时，页面一刷新 MCP/脚本的 shot 就会被判 UNCHANGED 且拿不到图。
   mkdir -p "$SHOT_DIR" 2>/dev/null
   P=$SHOT_DIR/vd-$$-$(date +%s).png
   D=$(cur_disp "$2")
   FORCE=$3
+  KEY=$4
   [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
   rm -f "$P"
   if ! shot_disp "$D" "$P"; then
@@ -575,13 +589,14 @@ shot)
   fi
   SZ=$(stat -c %s "$P" 2>/dev/null || echo 0)
   NEW=$(md5sum "$P" 2>/dev/null | cut -d' ' -f1)
-  OLD=$(cat "$SHOT_DIR/last-$D.md5" 2>/dev/null)
+  MD5F="$SHOT_DIR/last-$D${KEY:+-$KEY}.md5"
+  OLD=$(cat "$MD5F" 2>/dev/null)
   if [ "$FORCE" != "1" ] && [ -n "$OLD" ] && [ "$OLD" = "$NEW" ]; then
     rm -f "$P"
     echo "OK=true"; echo "UNCHANGED=1"; echo "MD5=$NEW"; echo "SIZE=$SZ"; echo "DISPLAY=$D"
     exit 0
   fi
-  [ -n "$NEW" ] && echo "$NEW" > "$SHOT_DIR/last-$D.md5"
+  [ -n "$NEW" ] && echo "$NEW" > "$MD5F"
   echo "OK=true"; echo "SHOT=$P"; echo "SIZE=$SZ"; echo "MD5=$NEW"; echo "DISPLAY=$D"
   ;;
 # 等到画面发生变化（设备侧轮询，避免 App 反复往返）：

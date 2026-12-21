@@ -4,7 +4,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 fun JSONObject.obj(name: String): JSONObject = optJSONObject(name) ?: JSONObject()
-fun JSONObject.str(name: String, default: String = ""): String = optString(name, default)
+// 注意：JSONObject.optString(name, default) 对「键存在且值为 JSON null」返回字面量 "null"
+// （org.json 会把 JSONObject.NULL 转成字符串 "null"），调用方拿 "null" 去当路径/包名就会错。
+// 显式 JSON null / 缺键一律走 default。
+fun JSONObject.str(name: String, default: String = ""): String =
+    if (!has(name) || isNull(name)) default else optString(name, default)
 fun JSONObject.intValue(name: String, default: Int = 0): Int = if (has(name)) optInt(name, default) else default
 fun JSONObject.doubleValue(name: String, default: Double = 0.0): Double = if (has(name)) optDouble(name, default) else default
 fun JSONObject.bool(name: String, default: Boolean = false): Boolean = if (has(name)) optBoolean(name, default) else default

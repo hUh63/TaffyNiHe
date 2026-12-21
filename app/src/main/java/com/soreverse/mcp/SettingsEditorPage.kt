@@ -109,6 +109,12 @@ import java.io.File
 import com.soreverse.mcp.core.safeLaunch
 import com.soreverse.mcp.core.runCatchingCancellable
 
+/**
+ * 查找面板全文扫描上限：composition 里的命中统计每 250ms 快照变一次就跑一遍全文正则，
+ * 400k 字符以上不做（跳转/替换按钮仍走实时文本，不受此限）。
+ */
+private const val FIND_SCAN_MAX = 400_000
+
 /** Shell 内置命令表（补全用，覆盖常用 unix/Android/塔菲语境命令）。 */
 private val SHELL_CMDS: List<Pair<String, String>> = listOf(
     "ls" to "列目录", "cd" to "切换目录", "pwd" to "当前目录", "cat" to "查看文件", "head" to "前几行",
@@ -752,6 +758,20 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
 
 
     // ── 查找（支持正则/大小写）──
+    // 面板计数用：基于 250ms 节流快照 code（不是 liveText() 的整篇拷贝），且大文本不做扫描。
+    // 只用于显示计数/按钮可用态；真正的跳转/替换仍走 currentMatches()（实时文本），
+    // 避免「刚打完字立刻点替换」拿 250ms 前的旧偏移改错位置。
+    fun matchesInSnapshot(text: String): List<Int> {
+        if (findQuery.isEmpty() || text.length > FIND_SCAN_MAX) return emptyList()
+        return if (findRegex) {
+            runCatching { Regex(findQuery).findAll(text).map { it.range.first }.toList() }.getOrDefault(emptyList())
+        } else if (findCaseSensitive) {
+            EditorTextOps.findAll(text, findQuery)
+        } else {
+            EditorTextOps.findAllIgnoreCase(text, findQuery)
+        }
+    }
+
     fun currentMatches(): List<Int>? {
         val text = liveText()
         if (findQuery.isEmpty()) return emptyList()
@@ -1856,8 +1876,10 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     val toolbarIds = remember(toolbarVersion, context) { EditorCommands.order(context) }
     val textActions = EditorTextActions.all()
     val matchCount = remember(findQuery, code, findRegex, findCaseSensitive, showFind) {
-        if (!showFind || findQuery.isEmpty()) emptyList() else currentMatches().orEmpty()
+        if (!showFind) emptyList() else matchesInSnapshot(code)
     }
+    // 超大文本：计数不扫描（显示「文本过大」），但跳转/替换按钮仍走实时匹配，不限制功能
+    val findScanTooLarge = showFind && findQuery.isNotEmpty() && code.length > FIND_SCAN_MAX
     // 行级改动标记（以最近一次备份为基线；IO 放到后台）
     val marks by produceState<Map<Int, EditorDiffMarks.Mark>>(emptyMap(), code, currentFile) {
         // 每个按键都读一次备份文件 + 全量 diff 太浪费；400 ms 内没有新输入才算一次
@@ -1916,7 +1938,7 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
     LaunchedEffect(showFind) { if (showFind) runCatching { findFocus.requestFocus() } }
     // 正则是否合法只取决于 pattern，别每次重组都跑一遍全文匹配
     val regexErr = remember(showFind, findQuery, findRegex) {
-        showFind && findRegex && findQuery.isNotEmpty() && currentMatches() == null
+        showFind && findRegex && findQuery.isNotEmpty() && runCatching { Regex(findQuery) }.isFailure
     }
     val hitIndex = remember(matchCount, tf.selection.start) {
         val k = matchCount.indexOfFirst { it >= tf.selection.start }
@@ -2207,23 +2229,28 @@ internal fun SettingsEditorPage(t: UiText, editorTheme: String = "auto") {
                                 .padding(horizontal = 8.dp),
                             horizontalArrangement = Arrangement.Start,
                         ) {
-                            TextButton(onClick = { jumpToMatch(-1, matchCount) }, enabled = matchCount.isNotEmpty()) {
+                            // 动作不用 matchCount 当缓存：它是 250ms 节流快照算出来的，刚打完字时偏移可能过期
+                            // （按旧偏移替换会改错位置）。点击时用实时文本现算；enabled 只看「有查询且正则合法」，
+                            // 所以大文本被 FIND_SCAN_MAX 跳过计数时按钮依然可用。
+                            val canFind = findQuery.isNotEmpty() && !regexErr
+                            TextButton(onClick = { jumpToMatch(-1) }, enabled = canFind) {
                                 Text((if (zh) "上一个" else "Prev").uppercase(), fontSize = AppText.label)
                             }
-                            TextButton(onClick = { jumpToMatch(1, matchCount) }, enabled = matchCount.isNotEmpty()) {
+                            TextButton(onClick = { jumpToMatch(1) }, enabled = canFind) {
                                 Text((if (zh) "下一个" else "Next").uppercase(), fontSize = AppText.label)
                             }
                             if (replaceExpanded) {
-                                TextButton(onClick = { replaceCurrentMatch(matchCount) }, enabled = matchCount.isNotEmpty()) {
+                                TextButton(onClick = { replaceCurrentMatch() }, enabled = canFind) {
                                     Text((if (zh) "替换" else "Replace").uppercase(), fontSize = AppText.label)
                                 }
-                                TextButton(onClick = { replaceAllMatches(matchCount) }, enabled = matchCount.isNotEmpty()) {
+                                TextButton(onClick = { replaceAllMatches() }, enabled = canFind) {
                                     Text((if (zh) "全部替换" else "Replace all").uppercase(), fontSize = AppText.label)
                                 }
                             }
                         }
                         Text(
                             if (regexErr) (if (zh) "正则错误" else "bad regex")
+                            else if (findScanTooLarge) (if (zh) "文本过大" else "too large to count")
                             else (if (matchCount.isEmpty()) "0/0" else "${hitIndex + 1}/${matchCount.size}"),
                             fontSize = AppText.label,
                             color = if (regexErr) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,

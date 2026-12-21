@@ -307,7 +307,11 @@ object ScriptTool {
                 + "The script runs in a locked-down sandbox: no java/Packages/getClass reflection, no file or network access, no load/print/sleep. "
                 + "A failing tool does not abort the script (it returns {ok:false,error:{...}}), but timeouts (default 8000ms, max 30000) and the tool-call budget (default 50, max 200) abort it. "
                 + "Returns ok / result / logs / elapsedMs / toolCalls.",
-            "runtime", ToolClass.EXTRA, heavy = true,
+            // 不能标 heavy：heavy 由外层调用方（McpHttpServer.callToolWithPolicy）在整段脚本执行
+            // 期间占住 HeavyGate 许可，而脚本内的 tool() 调重工具又要再 acquire 一次 ——
+            // maxConcurrentTools 默认 1 时唯一许可被 taffy_script 自己拿着，脚本调任何重型工具
+            // 都要等满 60s 再报排队超时。许可应当由「真正干活的内层工具」各自获取。
+            "runtime", ToolClass.EXTRA,
         ) {
             objectSchema(props {
                 "source" str "JS 脚本源码；可用 tool(name,args) / toolJson(name,args) / log(...) ；用 return 返回结果"

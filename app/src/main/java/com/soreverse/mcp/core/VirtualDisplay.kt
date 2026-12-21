@@ -127,8 +127,21 @@ internal object VirtualDisplay {
 
     private fun push(bytes: ByteArray, dest: String, mode: String): RootShell.Result {
         val b64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-        // base64 字符集不含引号/反斜杠/$，外层再经 PrivilegeManager 的 quoteArg 包裹是安全的
-        return exec("printf %s '$b64' | base64 -d > $dest.tmp && chmod $mode $dest.tmp && mv -f $dest.tmp $dest", 30)
+        // base64 字符集不含引号/反斜杠/$，外层再经 PrivilegeManager 的 quoteArg 包裹是安全的。
+        // 必须分块：单个 argv 元素上限 MAX_ARG_STRLEN=128KB（Linux 内核硬限，超了 sh 直接 E2BIG 失败），
+        // 整份 base64 塞一条 printf 时资产一涨（脚本 + jar 合计 >96KB 原始 → >128KB base64）部署就永久失败。
+        // 块长取 48000（4 的倍数，base64 4 字符一组解码，逐块 append 结果与整段解码一致）。
+        val chunks = if (b64.isEmpty()) listOf("") else b64.chunked(48000)
+        var last: RootShell.Result = exec(": > $dest.tmp", 15)
+        if (!last.success) return last
+        for (c in chunks) {
+            last = exec("printf %s '$c' | base64 -d >> $dest.tmp", 30)
+            if (!last.success) {
+                exec("rm -f $dest.tmp", 10)
+                return last
+            }
+        }
+        return exec("chmod $mode $dest.tmp && mv -f $dest.tmp $dest", 20)
     }
 
     private fun readAsset(ctx: Context, name: String): ByteArray? = runCatching {
@@ -454,7 +467,7 @@ internal object VirtualDisplay {
     // ── 截图 ──
 
     /** 一帧结果：changed=false 表示与上一帧完全相同（脚本已按 md5 去重，没有回传字节）。 */
-    data class Frame(val changed: Boolean, val shot: Shot?)
+    data class Frame(val changed: Boolean, val shot: Shot?, val reason: String = "")
 
     /**
      * 截取虚拟屏（或 App 当前所在屏）。
@@ -462,12 +475,20 @@ internal object VirtualDisplay {
      * force=false 时设备侧按 md5 去重：画面与上一张完全相同只回 `UNCHANGED=1`，
      * 不产生整帧 base64 回传 —— 自动刷新时绝大多数帧是静止的。
      */
-    fun shot(ctx: Context, pkg: String = "", force: Boolean = false, timeoutSec: Long = 120): Frame? {
+    fun shot(ctx: Context, pkg: String = "", force: Boolean = false, timeoutSec: Long = 120, md5Key: String = ""): Frame? {
         // 设备侧 md5 缓存在 /data/local/tmp 跨进程保留：App 重启后第一张如果恰好与「上一轮
         // 最后一次截图」相同，会被判成 UNCHANGED 而拿不到画面。所以推模式首帧强制取图。
-        val effForce = force || !shotSeen
-        // force 是 $3，必须显式给 $2 占位（空包名也要传 ''），否则 1 会被当成包名
-        val args = "shot " + shq(pkg) + (if (effForce) " 1" else "")
+        // md5Key 非空 = 独立去重命名空间（页面实时刷新用 "live"、手动截图用 "ui"）：
+        // 与默认空间（MCP/脚本 shot）互不干扰，否则页面 350ms 一刷就会把 MCP 的 shot 刷成 UNCHANGED。
+        val effForce = force || (md5Key.isEmpty() && !shotSeen)
+        val effKey = md5Key.takeIf { it.isNotBlank() && it.all { c -> c.isLetterOrDigit() || c == '_' || c == '-' } }
+            ?: ""
+        // 参数位置固定：shot <pkg> <force> <md5key>；key 非空时 force 位必须显式给 0/1 占位
+        val args = when {
+            effKey.isNotEmpty() -> "shot " + shq(pkg) + " " + (if (effForce) "1" else "0") + " " + effKey
+            effForce -> "shot " + shq(pkg) + " 1"
+            else -> "shot " + shq(pkg)
+        }
         val m = call(ctx, args, timeoutSec)
         if (m["OK"] == "false") return null
         if (m["UNCHANGED"] == "1") return Frame(false, null)
@@ -485,7 +506,9 @@ internal object VirtualDisplay {
      *  - 落盘固定写 `<shotDir>/live.png`（覆盖写，不产生一堆临时截图，也不进 pruneShots 计数）。
      */
     fun liveFrame(ctx: Context, pkg: String = "", timeoutSec: Long = 45): Frame? {
-        val m = call(ctx, "shot " + shq(pkg), timeoutSec)
+        // 独立 md5 命名空间 "live"：实时轮询与 MCP/脚本 shot 共用一份 md5 时，轮询一刷新
+        // 就把设备侧 last-<d>.md5 改成当前画面，MCP shot(force=false) 之后恒回 UNCHANGED 且没有图。
+        val m = call(ctx, "shot " + shq(pkg) + " 0 live", timeoutSec)
         if (m["OK"] == "false") return null
         if (m["UNCHANGED"] == "1") return Frame(false, null)
         val path = m["SHOT"] ?: return null
@@ -496,7 +519,7 @@ internal object VirtualDisplay {
             exec("rm -f $path", 10)
             return null
         }
-        shotSeen = true
+        // 不清/不置 shotSeen：实时画面属于独立命名空间，不代表 MCP shot 那边已有可对比的上一帧
         val dir = shotDir(ctx)
         val f = File(dir, "live.png")
         val okWrite = runCatching {
@@ -557,7 +580,8 @@ internal object VirtualDisplay {
         val m = call(ctx, "waitstable $t $sm" + pkgSuffix(pkg), (t + 45).toLong())
         if (m["OK"] == "false") return null
         if (m["STABLE"] != "1") return Frame(false, null)
-        val shot = downloadShot(ctx, m) ?: return Frame(false, null)
+        // 设备侧已稳定但取图/回传失败：不能报成「画面一直在变」，要给调用方一个可区分的失败原因
+        val shot = downloadShot(ctx, m) ?: return Frame(false, null, "shot_fetch_failed")
         return Frame(true, shot)
     }
 

@@ -264,8 +264,16 @@ internal object VirtualDisplayJob {
             ?: return err("JOB_INVALID", "脚本步骤不是合法 JSON 数组", "jobId", job.id)
         if (arr.length() == 0) return err("JOB_EMPTY", "脚本没有步骤", "jobId", job.id)
         if (arr.length() > MAX_STEPS) return err("JOB_TOO_LONG", "步骤数超过上限 $MAX_STEPS", "jobId", job.id)
-        // repeat 在执行前展开：步骤数与耗时上限都能在开始前确定
-        val expanded = VirtualDisplayScript.expand(arr, MAX_STEPS)
+        // repeat 在执行前展开：步骤数与耗时上限都能在开始前确定。
+        // 展开后超上限要明确报错（旧实现静默截断：少跑一半步骤却显示 done）
+        val (expanded, overflow) = VirtualDisplayScript.expandChecked(arr, MAX_STEPS)
+        if (overflow) {
+            return err(
+                "JOB_TOO_LONG",
+                "repeat 展开后超过 $MAX_STEPS 步上限（会被截断，拒绝执行）；请减小 repeat count，或用 intervalSec/rounds 做周期轮询",
+                "jobId", job.id,
+            )
+        }
         // 占位与检查必须在同一把锁里：MCP 线程与 UI 线程同时点「运行」时，
         // 旧写法两边都能看到 current == null → 两个脚本同时操作同一块屏。
         val run = synchronized(startLock) {
@@ -387,7 +395,8 @@ internal object VirtualDisplayJob {
             runCatching {
                 val st = statusOf(run)
                 val lines = synchronized(run.lock) { run.log.toList() }
-                VirtualDisplayReport.write(ctx, run.runId, VirtualDisplayReport.markdown(st, lines))?.let {
+                val shotPath = runCatching { VirtualDisplay.shotDir(ctx).absolutePath }.getOrDefault("")
+                VirtualDisplayReport.write(ctx, run.runId, VirtualDisplayReport.markdown(st, lines, shotDir = shotPath))?.let {
                     reportPath = it.absolutePath
                 }
                 // 元信息单独一份：按脚本找「最近一次运行」时只读它（几百字节）

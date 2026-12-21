@@ -1316,8 +1316,9 @@ private fun ResultStream(tools: ToolPagesState, zh: Boolean) {
                     hint = if (zh) "执行分析工具后，输出会显示在这里" else "Run an analysis tool and its output shows here",
                 )
             } else if (viewMode == 2) {
+                val lines = remember(current.text) { current.text.split("\n") }
                 LazyColumn(Modifier.fillMaxSize()) {
-                    items(current.text.split("\n")) { line -> DisasmLine(line) }
+                    items(lines) { line -> DisasmLine(line) }
                 }
             } else {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
@@ -1335,7 +1336,7 @@ private fun ResultStream(tools: ToolPagesState, zh: Boolean) {
 @Composable
 private fun TextSummary(text: String, zh: Boolean) {
     if (text.isBlank()) return
-    val json = runCatching { JSONObject(text) }.getOrNull()
+    val json = remember(text) { runCatching { JSONObject(text) }.getOrNull() }
     if (json == null) { Text(text, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, fontSize = AppText.body, color = MaterialTheme.colorScheme.onSurface, lineHeight = 18.sp); return }
     val sb = StringBuilder()
     describeJson(json, sb, zh, 0)
@@ -1371,7 +1372,7 @@ private fun ExtraInfoText(ov: JSONObject, zh: Boolean) {
 @Composable
 private fun StructuredJsonView(text: String, zh: Boolean) {
     if (text.isBlank()) return
-    val json = runCatching { JSONObject(text) }.getOrNull()
+    val json = remember(text) { runCatching { JSONObject(text) }.getOrNull() }
     if (json == null) { Text(text, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, fontSize = AppText.label, color = MaterialTheme.colorScheme.onSurface, lineHeight = 16.sp); return }
 
     val ov = json.optJSONObject("overview")
@@ -1417,9 +1418,10 @@ private fun StructuredJsonView(text: String, zh: Boolean) {
     if (cryptoArr != null && cryptoArr.length() > 0) { StructuredCryptoCard(cryptoArr, zh); return }
     val keys = json.keys().asSequence().filter { it != "ok" && it != "pagination" }.toList()
     if (keys.isEmpty()) { Text(json.toString(2), style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, fontSize = AppText.label, color = MaterialTheme.colorScheme.onSurface); return }
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        keys.forEach { k -> val v = json.opt(k); val vStr = when (v) { is JSONObject -> "{${v.length()} fields}\n${v.toString(2).take(500)}"; is org.json.JSONArray -> "[${v.length()} items]\n${(0 until v.length()).joinToString("\n") { i -> "  [$i] ${v.opt(i)}" }.take(500)}"; null -> "—"; else -> v.toString() }; Kv(k, vStr) }
+    val kvRows = remember(json) {
+        keys.map { k -> val v = json.opt(k); val vStr = when (v) { is JSONObject -> "{${v.length()} fields}\n${v.toString(2).take(500)}"; is org.json.JSONArray -> "[${v.length()} items]\n${(0 until v.length()).joinToString("\n") { i -> "  [$i] ${v.opt(i)}" }.take(500)}"; null -> "—"; else -> v.toString() }; k to vStr }
     }
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) { kvRows.forEach { (k, vStr) -> Kv(k, vStr) } }
 }
 
 @Composable
@@ -5107,7 +5109,7 @@ private fun OllvmView(tools: ToolPagesState, zh: Boolean, context: android.conte
                         }
                     }
                     if (scanJson.isNotBlank()) {
-                        val so = runCatching { JSONObject(scanJson) }.getOrNull()
+                        val so = remember(scanJson) { runCatching { JSONObject(scanJson) }.getOrNull() }
                         val se = if (so == null) (if (zh) "扫描结果无法解析" else "scan result unparsable") else errMessageOf(scanJson)
                         if (se.isNotBlank()) {
                             MonoLine(se, cs.error, AppText.label)

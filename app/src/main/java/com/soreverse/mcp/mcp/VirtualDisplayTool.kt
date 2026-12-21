@@ -453,6 +453,14 @@ object VirtualDisplayTool {
                 "stable" -> {
                     val f = VirtualDisplay.waitStable(ctx.context, pkg, t, args.optInt("stableMs", 700))
                         ?: return err("WAIT_FAILED", "等待失败：显示器未运行或截图不可用", "pkg", pkg)
+                    // 设备侧已判定稳定但整帧回传/落盘失败：与「画面一直在变」是两回事，必须分开报
+                    if (f.reason.isNotBlank()) {
+                        return err(
+                            "WAIT_SHOT_FAILED",
+                            "画面已稳定，但截图回传失败（${f.reason}）：检查设备存储与特权通道后重试",
+                            "pkg", pkg,
+                        )
+                    }
                     val o = JSONObject().put("stable", f.changed)
                     f.shot?.let { o.put("shot", shotJson(it, inline)) }
                     if (!f.changed) o.put("hint", "超时内画面一直在变（仍有动画/视频），可加大 timeoutSec 或改用 until=activity")

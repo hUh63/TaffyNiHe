@@ -8,7 +8,6 @@ import com.soreverse.mcp.core.CloudflareTunnelManager
 import com.soreverse.mcp.core.EngineProvider
 import com.soreverse.mcp.core.HeavyGate
 import com.soreverse.mcp.core.ToolPerf
-import com.soreverse.mcp.core.SelfArtifactGuard
 import com.soreverse.mcp.core.SettingsStore
 import com.soreverse.mcp.core.StoragePermissionHelper
 import com.soreverse.mcp.core.WorkspacePolicy
@@ -134,6 +133,26 @@ class McpHttpServer(private val context: Context, private val port: Int, private
     // 无上限的会话表 = 一个不带 session id 的循环请求就能把内存打满（默认无鉴权时谁都能发）。
     private val MAX_SESSIONS = 512
     private val SESSION_TIMEOUT_MS = 30 * 60 * 1000L // 30 minutes
+    // POST 计数：过期会话全表扫描（removeIf）原来每个 POST 都跑一次，512 条 × 每请求一次纯属浪费；
+    // 现在每 64 个 POST 才扫一次（TTL 30 分钟，晚几十个请求清掉完全无感）。
+    private val sessionPostCounter = java.util.concurrent.atomic.AtomicInteger()
+
+    /**
+     * 登记/续期一条会话。
+     *
+     * 满表时**一次淘汰一批**（超出的量 + 32 条缓冲），而不是超 1 条就 sortedBy 全表只删 1 条 ——
+     * 后者在会话表长期贴着上限时，每个 POST 都要排序 512 条再删一条，等于每请求都白做一次 O(n log n)。
+     */
+    private fun touchSession(sessionId: String, now: Long) {
+        sessions[sessionId] = now
+        if (sessions.size > MAX_SESSIONS) {
+            val drop = (sessions.size - MAX_SESSIONS + 32).coerceAtLeast(1)
+            sessions.entries.sortedBy { it.value }.take(drop).forEach { sessions.remove(it.key) }
+        }
+        if ((sessionPostCounter.incrementAndGet() and 63) == 0) {
+            sessions.entries.removeIf { now - it.value > SESSION_TIMEOUT_MS }
+        }
+    }
 
     /**
      * Per-tool sliding-window rate limiter. A 60s deque of call timestamps
@@ -366,11 +385,7 @@ class McpHttpServer(private val context: Context, private val port: Int, private
     private suspend fun handleSseConnection(call: ApplicationCall) {
         // v2.1.0: SSE long connection with 15s heartbeat
         val sessionId = UUID.randomUUID().toString()
-        sessions[sessionId] = System.currentTimeMillis()
-        if (sessions.size > MAX_SESSIONS) {
-            // 超限时按创建时间淘汰最旧的一批，避免无鉴权下会话表无限增长
-            sessions.entries.sortedBy { it.value }.take(sessions.size - MAX_SESSIONS).forEach { sessions.remove(it.key) }
-        }
+        touchSession(sessionId, System.currentTimeMillis())
         AppLog.i("SSE connection established: session=$sessionId")
 
         call.response.headers.apply {
@@ -460,16 +475,8 @@ class McpHttpServer(private val context: Context, private val port: Int, private
         // v2.1.0: Session management - create or validate session
         val existingSessionId = call.request.header("Mcp-Session-Id")
         val sessionId = existingSessionId ?: UUID.randomUUID().toString()
-        sessions[sessionId] = System.currentTimeMillis()
-        if (sessions.size > MAX_SESSIONS) {
-            // 超限时按创建时间淘汰最旧的一批，避免无鉴权下会话表无限增长
-            sessions.entries.sortedBy { it.value }.take(sessions.size - MAX_SESSIONS).forEach { sessions.remove(it.key) }
-        }
+        touchSession(sessionId, System.currentTimeMillis())
         call.response.headers.append("Mcp-Session-Id", sessionId)
-
-        // Clean up expired sessions
-        val now = System.currentTimeMillis()
-        sessions.entries.removeIf { now - it.value > SESSION_TIMEOUT_MS }
 
         val methods = linkedSetOf<String>()
         val response = dispatchBody(body, methods)
@@ -870,10 +877,6 @@ $historyRows
             busy.put("nextActions", JSONArray(listOf("Retry the exact same tool call after a short delay.")))
             return busy
         }
-        // 上游 1.0.20 借鉴: 自身 artifact 守卫——任何工具(含桥接转发/unified 路由)
-        // 的参数引用塔菲自身 APK 或内置 SO 时拒绝, 防止 MCP 客户端/桥接工具
-        // 读改运行中应用的文件或破坏自身完整性校验。
-        SelfArtifactGuard.findSelfArg(context, args)?.let { return SelfArtifactGuard.forbidden(it, name) }
         // 服务级调用超时：卡死的工具不再永久占用工作线程（超时后底层线程被
         // interrupt 标记，IO 收尾可能仍在后台进行，结果丢弃）。
         //

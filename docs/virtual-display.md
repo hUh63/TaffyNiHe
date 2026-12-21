@@ -501,3 +501,14 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 - **main_size 优先 Override**：`wm size` 的 `Override size:` / `wm density` 的 `Override density:` 优先。
 - 脚本定义 / run 记录 / 报告 / meta / watches.json 全部 `AtomicWrite`。
 
+
+## v1.8.58 去重命名空间/推送分块/repeat 截断 + MCP heavy 死锁
+
+- **shot md5 命名空间**：`taffy-vd.sh shot <pkg> <force> <key>`，md5 文件 `last-<d>-<key>.md5`；`VirtualDisplay.shot(..., md5Key)`（页面 `live`/`ui`，MCP 默认）、`liveFrame` 用 `live` 且不改 `shotSeen`。
+- **push 分块**：`push()` 按 48KB base64 分块 `printf | base64 -d >> .tmp` 再 chmod/mv（避开单参数 128KB 上限）。
+- **setkv/delkv**：临时文件 `$S.tmp.$$`，并发写不再互相覆盖。
+- **repeat**：`expandChecked` 返回是否截断；`start` 截断报 `JOB_TOO_LONG`；`count=0` 展开为空。
+- **ui_dump_disp**：`id="N"` 带宽引号精确匹配（不再命中 `id="10"`）。
+- **waitStable**：`Frame.reason`，取图失败报 `WAIT_SHOT_FAILED`。
+- **报告**：截图目录按 `VirtualDisplay.shotDir(ctx)` 实写。
+- **start= / running()**：`start` 写 `start=`、`launch` 不重置；`running()` 校验 `/proc/<pid>/cmdline` 含 `vd.VdMain`。

@@ -283,25 +283,31 @@ internal fun VirtualDisplayPage(
         busy = "shot"
         if (!auto) error = ""
         scope.safeLaunch {
-            // 自动刷新不强制：设备侧会按 md5 去重，静止画面直接返回 changed=false，
-            // 既省一次整帧传输，也省一次解码与重组（画面没变就什么都不用做）。
-            val frame = withContext(Dispatchers.IO) { VirtualDisplay.shot(ctx, pkg, force = !auto) }
-            if (frame == null) {
+            // busy 必须在 finally 里清：VirtualDisplay.shot 抛异常（shell 往返/JSON/解码）时
+            // safeLaunch 会吞掉异常，旧实现只在三条正常返回路径上 clear → busy 永久停在
+            // "shot"，此后截图/点击/开始停止/问 AI 全部被 `if (busy.isNotEmpty()) return` 挡住。
+            try {
+                // 自动刷新不强制：设备侧会按 md5 去重，静止画面直接返回 changed=false，
+                // 既省一次整帧传输，也省一次解码与重组（画面没变就什么都不用做）。
+                // md5Key="ui"：页面自己的截图去重空间，与 MCP/脚本的 shot 默认空间隔离
+                // （共用一份时页面自动刷新会把 MCP 的 shot 刷成 UNCHANGED 且没有图）
+                val frame = runCatchingCancellable {
+                    withContext(Dispatchers.IO) { VirtualDisplay.shot(ctx, pkg, force = !auto, md5Key = "ui") }
+                }.getOrNull()
+                if (frame == null) {
+                    if (!auto) error = if (zh) "截图失败（锁屏/息屏或该画面无法截取）" else "Screenshot failed"
+                    return@safeLaunch
+                }
+                val s = frame.shot
+                if (!frame.changed || s == null) return@safeLaunch
+                val bmp = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(s.file.absolutePath) }
+                shot = s
+                frameState.value = bmp
+                blackHint = bmp != null && com.soreverse.mcp.core.ScreenLuma.looksBlack(bmp)
+                if (bmp == null) error = if (zh) "截图解码失败" else "Decode failed"
+            } finally {
                 busy = ""
-                if (!auto) error = if (zh) "截图失败（锁屏/息屏或该画面无法截取）" else "Screenshot failed"
-                return@safeLaunch
             }
-            val s = frame.shot
-            if (!frame.changed || s == null) {
-                busy = ""
-                return@safeLaunch
-            }
-            val bmp = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(s.file.absolutePath) }
-            busy = ""
-            shot = s
-            frameState.value = bmp
-            blackHint = bmp != null && com.soreverse.mcp.core.ScreenLuma.looksBlack(bmp)
-            if (bmp == null) error = if (zh) "截图解码失败" else "Decode failed"
         }
     }
 
@@ -310,22 +316,29 @@ internal fun VirtualDisplayPage(
         busy = name
         error = ""
         scope.safeLaunch {
-            val r = withContext(Dispatchers.IO) {
-                runCatchingCancellable { block() }.getOrElse {
-                    JSONObject().put("ok", false).put("error", it.message ?: "failed")
+            // 同样用 finally 兜住 busy：取消（runCatchingCancellable 会重抛 CancellationException）
+            // 或安全启动块里任何意外异常，旧写法都会让 busy 卡在动作名上
+            var started = false
+            try {
+                val r = withContext(Dispatchers.IO) {
+                    runCatchingCancellable { block() }.getOrElse {
+                        JSONObject().put("ok", false).put("error", it.message ?: "failed")
+                    }
                 }
-            }
-            busy = ""
-            if (!r.optBoolean("ok", false)) {
-                error = failText(r)
-                if (name == "start") {
-                    logs = withContext(Dispatchers.IO) { VirtualDisplay.log(ctx, 20).optString("lines") }
+                started = r.optBoolean("ok", false)
+                if (!started) {
+                    error = failText(r)
+                    if (name == "start") {
+                        logs = withContext(Dispatchers.IO) { VirtualDisplay.log(ctx, 20).optString("lines") }
+                    }
                 }
+                // 纯输入注入不改变状态快照（运行态/包名/任务栈），跳过这次特权 snapshot
+                if (name !in VD_INPUT_ONLY_ACTIONS) refreshStatusNow()
+            } finally {
+                busy = ""
             }
-            // 纯输入注入不改变状态快照（运行态/包名/任务栈），跳过这次特权 snapshot
-            if (name !in VD_INPUT_ONLY_ACTIONS) refreshStatusNow()
             // 启动成功后等画面稳定再截一张，否则拿到的是空白过渡帧
-            if (name == "start" && r.optBoolean("ok", false)) {
+            if (name == "start" && started) {
                 delay(900)
                 takeShot(auto = true)
             }

@@ -35,6 +35,26 @@ class VirtualDisplayScriptTest {
     }
 
     @Test
+    fun expandCheckedReportsOverflow() {
+        val inner = JSONArray().put(JSONObject().put("action", "tap"))
+        val src = JSONArray().put(JSONObject().put("action", "repeat").put("count", 50).put("steps", inner))
+        val (out, overflow) = VirtualDisplayScript.expandChecked(src, 10)
+        assertEquals(10, out.length())
+        assertTrue(overflow)
+        // 刚好等于上限不算截断
+        val (exact, noOverflow) = VirtualDisplayScript.expandChecked(src, 50)
+        assertEquals(50, exact.length())
+        assertFalse(noOverflow)
+    }
+
+    @Test
+    fun repeatZeroExpandsToNothing() {
+        val inner = JSONArray().put(JSONObject().put("action", "tap"))
+        val src = JSONArray().put(JSONObject().put("action", "repeat").put("count", 0).put("steps", inner))
+        assertEquals(0, VirtualDisplayScript.expand(src, 200).length())
+    }
+
+    @Test
     fun undefinedPlaceholderIsKept() {
         assertEquals("a {{missing}} b", VirtualDisplayScript.interpolate("a {{missing}} b", mapOf("pkg" to "com.x")))
         assertEquals("a com.x b", VirtualDisplayScript.interpolate("a {{pkg}} b", mapOf("pkg" to "com.x")))

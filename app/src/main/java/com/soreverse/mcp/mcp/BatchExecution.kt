@@ -108,6 +108,11 @@ internal class BatchExecutor(
     private val rollbackSnapshots: (Map<String, String>) -> JSONArray,
     private val releaseSnapshots: (Map<String, String>) -> Unit = {},
 ) {
+    private companion object {
+        /** resultKey 只允许标识符形态（漏出的 key 不是合法 key 会污染结果 map 的引用路径）。 */
+        val RESULT_KEY_RE = Regex("^[A-Za-z0-9_]+$")
+    }
+
     fun execute(args: JSONObject): JSONObject {
         val steps = args.optJSONArray("steps") ?: JSONArray()
         val stopOnError = if (args.has("stopOnError")) args.bool("stopOnError", true) else true
@@ -155,7 +160,7 @@ internal class BatchExecutor(
             }
             val succeeded = if (payload.has("ok")) payload.optBoolean("ok") else !payload.has("error")
             results.put(JSONObject().put("step", index).put("tool", toolName).put("resultKey", resultKey).put("arguments", resolvedArgs).put("ok", succeeded).put("result", payload))
-            if (resultKey.matches(Regex("^[a-zA-Z0-9_]+$"))) keyed[resultKey] = payload
+            if (resultKey.matches(RESULT_KEY_RE)) keyed[resultKey] = payload
             if (!succeeded && stopOnError) {
                 return released(ok(JSONObject()
                     .put("steps", results)

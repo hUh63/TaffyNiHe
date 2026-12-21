@@ -1685,7 +1685,8 @@ internal fun LogcatViewerPage(t: UiText) {
 
         // ── 日志列表（LazyColumn 只渲染可见行，2000 行也不卡；weight 占满剩余空间）──
         // appLogVisible 计算必须在 LazyColumn 之外（LazyListScope 非 Composable 上下文，不能调 remember）
-        val appLogVisible = remember(appLogLines.size, levelSet) {
+        // 同 visible 的坑：缓冲区满 2000 行后 size 恒定，只用 size 当 key 列表会冻在那一刻
+        val appLogVisible = remember(appLogLines.size, appLogLines.lastOrNull(), appLogLines.firstOrNull(), levelSet) {
             if (!appLogMode) emptyList() else {
                 val full = levelSet.size == 6
                 val allowed = levelSet.mapNotNull { it.firstOrNull() }.toSet()
@@ -1703,7 +1704,7 @@ internal fun LogcatViewerPage(t: UiText) {
         }
         val logListState = rememberLazyListState()
         // 新日志到达自动滚到底部（暂停时不滚）
-        LaunchedEffect(appLogMode, visible.size, visible.lastOrNull(), appLogLines.size) {
+        LaunchedEffect(appLogMode, visible.size, visible.lastOrNull(), appLogLines.size, appLogLines.lastOrNull()) {
             if (!paused) {
                 runCatching {
                     val total = logListState.layoutInfo.totalItemsCount

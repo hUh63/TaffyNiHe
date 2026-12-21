@@ -20,6 +20,44 @@ import kotlin.math.min
  */
 object FileTools {
 
+    /**
+     * 把 `*.so` 这类通配转为整串匹配的正则：除 `*`（→ `.*`）/ `?`（→ `.`）外的字符一律按字面转义。
+     * 旧实现只 replace 了 `.` `*` `?`，用户写 `[` 或 `+` 就是非法/错义正则（抛异常变 TOOL_ERROR）。
+     */
+    private fun globRegex(glob: String, ignoreCase: Boolean = true): Regex {
+        val sb = StringBuilder()
+        for (ch in glob) {
+            when (ch) {
+                '*' -> sb.append(".*")
+                '?' -> sb.append('.')
+                else -> sb.append(Regex.escape(ch.toString()))
+            }
+        }
+        return sb.toString().toRegex(if (ignoreCase) setOf(RegexOption.IGNORE_CASE) else emptySet())
+    }
+
+    /** encoding 参数校验：非法编码名直接回 INVALID_ARGUMENT，别让 Charset.forName 抛成 TOOL_ERROR。 */
+    private fun badEncoding(a: JSONObject): JSONObject? {
+        val enc = a.str("encoding", "UTF-8").ifBlank { "UTF-8" }
+        if (runCatching { Charset.forName(enc) }.isSuccess) return null
+        return err("INVALID_ARGUMENT", "不支持的文本编码: $enc（常用 UTF-8 / GBK / UTF-16LE）", "encoding", enc)
+    }
+
+    /**
+     * base64/hex 模式分段读：从 [offsetBytes] 起最多读 [maxBytes] 字节。
+     *
+     * 用 FileChannel.position 定位而不是把跳动量读掉，偏移再大也是 O(1)；
+     * readCapped 是自写有界读（readNBytes 在 Android < 13 上不可用）。
+     */
+    private fun readRange(file: File, offsetBytes: Long, maxBytes: Int): ByteArray {
+        if (offsetBytes <= 0L) return file.inputStream().use { com.soreverse.mcp.core.StreamCompat.readCapped(it, maxBytes) }
+        return java.io.FileInputStream(file).use { fis ->
+            val ch = fis.channel
+            ch.position(offsetBytes.coerceIn(0L, ch.size()))
+            com.soreverse.mcp.core.StreamCompat.readCapped(fis, maxBytes)
+        }
+    }
+
     // ── taffy_file_list ──
     val list = EngineToolHandler(
         ToolMeta("taffy_file_list",
@@ -41,18 +79,15 @@ object FileTools {
         if (!dir.isDirectory) return@EngineToolHandler err("NOT_DIR", "路径不是目录或不存在", "path", a.str("path"))
         val limit = a.intValue("limit", 200).coerceIn(1, 5000)
         val cursor = a.str("cursor")
-        val cursorIdx = cursor.toIntOrNull() ?: 0
+        // 负游标会让 files.drop(-1) 抛 IllegalArgumentException（整条调用变 TOOL_ERROR）
+        val cursorIdx = (cursor.toIntOrNull() ?: 0).coerceAtLeast(0)
 
         var files = dir.listFiles()?.toList() ?: return@EngineToolHandler err("IO_ERROR", "无法读取目录", "path", a.str("path"))
 
         // Filter
         val filter = a.str("filter")
         if (filter.isNotBlank()) {
-            val regex = filter
-                .replace(".", "\\.")
-                .replace("*", ".*")
-                .replace("?", ".")
-                .toRegex(RegexOption.IGNORE_CASE)
+            val regex = globRegex(filter, ignoreCase = true)
             files = files.filter { regex.matches(it.name) }
         }
 
@@ -103,7 +138,8 @@ object FileTools {
                 "encoding" str "文本编码（默认 UTF-8）"
                 "offset" int "起始行号（text 模式, 从 1 开始, 默认 1）"
                 "limit" int "最多返回行数（text 模式, 默认 500, 最大 10000）"
-                "maxBytes" int "最多读取字节数（base64/hex 模式, 默认 1MB）"
+                "maxBytes" int "最多读取字节数（base64/hex 模式, 默认 1MB; base64 上限 8MB）"
+                "offsetBytes" int "起始字节偏移（base64/hex 模式, 默认 0; 大文件配合 nextOffsetBytes 分块读）"
             })
         }
     ) { _, a, _ ->
@@ -114,27 +150,35 @@ object FileTools {
 
         when (mode) {
             "base64" -> {
-                val maxBytes = a.intValue("maxBytes", 1_000_000).coerceIn(1, 100_000_000)
+                // 上限 8MB：base64 会膨胀 4/3（8MB → 10.7MB 字符串），旧上限 100MB 会编码出 133MB 字符串，
+                // 加上响应封装/落盘拷贝峰值轻松超 256MB → OOM。超过 8MB 用 offsetBytes 分块读。
+                val maxBytes = a.intValue("maxBytes", 1_000_000).coerceIn(1, 8_000_000)
+                val offsetBytes = a.intValue("offsetBytes", 0).coerceAtLeast(0).toLong()
                 // readNBytes 是 Java 9 API，Android 直到 API 33 才提供；在 Android 10~12 上
                 // 抛 NoSuchMethodError（LinkageError，catch(Exception) 抓不住）→ 整个读取失败。
-                val bytes = file.inputStream().use { com.soreverse.mcp.core.StreamCompat.readCapped(it, maxBytes) }
+                val bytes = readRange(file, offsetBytes, maxBytes)
                 val b64 = java.util.Base64.getEncoder().encodeToString(bytes)
+                val endOffset = offsetBytes + bytes.size
                 ok(JSONObject()
                     .put("mode", "base64")
                     .put("path", path)
                     .put("fileSize", file.length())
+                    .put("offsetBytes", offsetBytes)
                     .put("readBytes", bytes.size)
-                    .put("truncated", file.length() > maxBytes)
+                    .put("truncated", endOffset < file.length())
+                    .apply { if (endOffset < file.length()) put("nextOffsetBytes", endOffset) }
                     .put("content", b64))
             }
             "hex" -> {
                 val maxBytes = a.intValue("maxBytes", 4096).coerceIn(1, 1_000_000)
-                val bytes = file.inputStream().use { com.soreverse.mcp.core.StreamCompat.readCapped(it, maxBytes) }
+                val offsetBytes = a.intValue("offsetBytes", 0).coerceAtLeast(0).toLong()
+                val bytes = readRange(file, offsetBytes, maxBytes)
+                val endOffset = offsetBytes + bytes.size
                 val sb = StringBuilder()
                 var i = 0
                 while (i < bytes.size) {
                     val end = min(i + 16, bytes.size)
-                    sb.append("%08X  ".format(i))
+                    sb.append("%08X  ".format(offsetBytes + i))
                     for (j in i until end) sb.append("%02X ".format(bytes[j]))
                     if (end - i < 16) sb.append("   ".repeat(16 - (end - i)))
                     sb.append(" |")
@@ -149,11 +193,14 @@ object FileTools {
                     .put("mode", "hex")
                     .put("path", path)
                     .put("fileSize", file.length())
+                    .put("offsetBytes", offsetBytes)
                     .put("readBytes", bytes.size)
-                    .put("truncated", file.length() > maxBytes)
+                    .put("truncated", endOffset < file.length())
+                    .apply { if (endOffset < file.length()) put("nextOffsetBytes", endOffset) }
                     .put("content", sb.toString()))
             }
             else -> { // text
+                badEncoding(a)?.let { return@EngineToolHandler it }
                 val encoding = a.str("encoding", "UTF-8").ifBlank { "UTF-8" }
                 val offset = (a.intValue("offset", 1) - 1).coerceAtLeast(0)
                 val limit = a.intValue("limit", 500).coerceIn(1, 10000)
@@ -201,6 +248,7 @@ object FileTools {
         val content = a.str("content")
         val inputFormat = a.str("inputFormat", "text")
         val writeMode = a.str("mode", "overwrite")
+        badEncoding(a)?.let { return@EngineToolHandler it }
         val encoding = a.str("encoding", "UTF-8").ifBlank { "UTF-8" }
 
         val file = File(path)
@@ -210,7 +258,11 @@ object FileTools {
         file.parentFile?.mkdirs()
 
         val bytes = if (inputFormat == "base64") {
-            java.util.Base64.getDecoder().decode(content)
+            val decoded = runCatching { java.util.Base64.getDecoder().decode(content) }
+            if (decoded.isFailure) {
+                return@EngineToolHandler err("INVALID_ARGUMENT", "content 不是合法的 base64 编码", "content", content.take(32))
+            }
+            decoded.getOrThrow()
         } else {
             content.toByteArray(Charset.forName(encoding))
         }
@@ -254,13 +306,18 @@ object FileTools {
         val pattern = a.str("pattern")
         if (pattern.isBlank()) return@EngineToolHandler err("NO_PATTERN", "请输入搜索模式", "pattern", "")
 
+        badEncoding(a)?.let { return@EngineToolHandler it }
         val encoding = a.str("encoding", "UTF-8").ifBlank { "UTF-8" }
         val limit = a.intValue("limit", 100).coerceIn(1, 5000)
         val ignoreCase = a.bool("ignoreCase", false)
 
-        val regex = if (a.bool("regex", false)) {
-            if (ignoreCase) Regex(pattern, RegexOption.IGNORE_CASE) else Regex(pattern)
+        val compiled = if (a.bool("regex", false)) {
+            runCatching { if (ignoreCase) Regex(pattern, RegexOption.IGNORE_CASE) else Regex(pattern) }
         } else null
+        if (compiled != null && compiled.isFailure) {
+            return@EngineToolHandler err("INVALID_PATTERN", "正则表达式不合法: ${compiled.exceptionOrNull()?.message ?: pattern}", "pattern", pattern)
+        }
+        val regex = compiled?.getOrNull()
 
         val query = if (ignoreCase) pattern.lowercase() else pattern
 
@@ -311,6 +368,7 @@ object FileTools {
         val find = a.str("find")
         if (find.isBlank()) return@EngineToolHandler err("NO_FIND", "请指定要查找的文本", "find", "")
 
+        badEncoding(a)?.let { return@EngineToolHandler it }
         val encoding = a.str("encoding", "UTF-8").ifBlank { "UTF-8" }
         val replaceText = a.str("replace")
         val mode = a.str("mode", "all")
@@ -324,7 +382,11 @@ object FileTools {
         val text = file.readText(Charset.forName(encoding))
 
         val resultText = if (a.bool("regex", false)) {
-            val regex = if (ignoreCase) Regex(find, RegexOption.IGNORE_CASE) else Regex(find)
+            val compiled = runCatching { if (ignoreCase) Regex(find, RegexOption.IGNORE_CASE) else Regex(find) }
+            if (compiled.isFailure) {
+                return@EngineToolHandler err("INVALID_PATTERN", "正则表达式不合法: ${compiled.exceptionOrNull()?.message ?: find}", "find", find)
+            }
+            val regex = compiled.getOrThrow()
             if (mode == "first") regex.replaceFirst(text, replaceText) else regex.replace(text, replaceText)
         } else {
             if (mode == "first") {
@@ -444,6 +506,7 @@ object FileTools {
             })
         }
     ) { _, a, _ ->
+        badEncoding(a)?.let { return@EngineToolHandler it }
         val encoding = a.str("encoding", "UTF-8").ifBlank { "UTF-8" }
         val contextLines = a.intValue("contextLines", 3).coerceIn(0, 50)
 
@@ -549,8 +612,7 @@ object FileTools {
         val useHash = a.bool("hash", false)
         val limit = a.intValue("limit", 500).coerceIn(1, 5000)
         val filter = a.str("filter")
-        val filterRegex = if (filter.isNotBlank())
-            Regex(filter.replace(".", "\\.").replace("*", ".*").replace("?", "."), RegexOption.IGNORE_CASE) else null
+        val filterRegex = if (filter.isNotBlank()) globRegex(filter, ignoreCase = true) else null
 
         fun collect(root: File): Map<String, File> {
             val out = HashMap<String, File>()
@@ -713,19 +775,7 @@ object FileTools {
         // Filter
         val filter = a.str("filter")
         if (filter.isNotBlank()) {
-            fun globToRegex(glob: String): String {
-                val sb = StringBuilder()
-                for (ch in glob) {
-                    when (ch) {
-                        '*' -> sb.append(".*")
-                        '?' -> sb.append('.')
-                        else -> sb.append(Regex.escape(ch.toString()))
-                    }
-                }
-                return sb.toString()
-            }
-            val regex = globToRegex(filter)
-                .toRegex(if (a.bool("caseSensitive", false)) setOf() else setOf(RegexOption.IGNORE_CASE))
+            val regex = globRegex(filter, ignoreCase = !a.bool("caseSensitive", false))
             files = files.filter { !it.isDirectory && regex.matches(it.name) }
         } else {
             files = files.filter { !it.isDirectory }
@@ -760,7 +810,7 @@ object FileTools {
                     val find = a.str("find")
                     val repl = a.str("replace")
                     if (find.isBlank()) oldName
-                    else Regex(find).replace(oldName, repl)
+                    else runCatching { Regex(find).replace(oldName, repl) }.getOrElse { oldName }
                 }
                 "number" -> {
                     val start = a.intValue("startFrom", 1)

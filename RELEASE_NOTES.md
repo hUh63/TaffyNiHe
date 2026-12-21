@@ -1,3 +1,30 @@
+## 塔菲逆核 v1.8.58 —— 虚拟屏去重/推送/状态 8 项 + MCP heavy 死锁/大响应/热路径 + 日志面板冻结
+
+### 虚拟屏
+- **截图 md5 去重串用**：设备侧只有一份 `last-<display>.md5`，页面实时轮询/自动刷新一刷新就把它写成当前画面 → 之后 MCP/脚本的 `shot(force=false)` 恒回 `UNCHANGED` 且没有图。`shot` 增加 md5 命名空间 `$4`（`last-<d>-<key>.md5`），`VirtualDisplay.shot(..., md5Key=...)`：页面刷新用 `live`、页面手动截图用 `ui`，MCP/脚本默认空间互不干扰；`liveFrame` 不再改 `shotSeen`。
+- **部署资产 E2BIG**：`push()` 把整份 base64 塞进单个 `printf '%s'` 参数（Linux 单参数上限 128KB），资产一涨部署就永久失败。改为 48KB 分块（4 的倍数，逐块 `base64 -d >> .tmp`）再 chmod+mv，失败清 tmp 回明确错误。
+- **状态文件并发丢键**：`setkv`/`delkv` 共用 `$S.tmp`，两路并发写互相覆盖整段键丢失 → 临时文件带 `$$`。
+- **`repeat` 静默截断 / `count=0`**：新增 `expandChecked` 返回是否截断，`VirtualDisplayJob.start` 截断时直接 `JOB_TOO_LONG`（不再少跑一半步骤却显示 done）；`count` 允许 0（不再 0→1 静默改写）。
+- **无障碍按 display 精确匹配**：`ui_dump_disp` 前缀匹配会把 `id="10"` 命中成 `id="1"` → 带宽引号精确比对。
+- **`until stable` 失败原因**：`Frame` 加 `reason`；设备侧已稳定但取图回传失败报 `WAIT_SHOT_FAILED`，不再混成「画面一直在变」。
+- **报告截图目录**：按 `VirtualDisplay.shotDir(ctx)` 实际路径写（配工作区时是 `<工作区>/taffy-out/vdisplay`）。
+- **`start=` 与 PID 复用**：`start=` 由 `start` 写（起屏时长），`launch` 不再重置；`running()` 校验 `/proc/<pid>/cmdline` 含 `vd.VdMain`，避免跨重启残留 + PID 复用误判 ALREADY。
+
+### MCP / 服务端
+- **`taffy_script` heavy 死锁**：`taffy_script` 自身标 `heavy=true`，外层调用方在整段脚本期间占住 HeavyGate 唯一许可，脚本内 `tool()` 调重型工具再 acquire 必然等满 60s 报排队超时。去掉 `taffy_script` 的 heavy 标记，许可由内层真正干活的工具各自获取。
+- **`taffy_file` base64 OOM**：上限 100MB（→133MB 字符串）降到 8MB，新增 `offsetBytes` 分块读 + `nextOffsetBytes`，hex 同步支持偏移。
+- **重复 SelfArtifactGuard 泄漏 heavy 许可**：`callToolWithPolicy` 中 heavy acquire 之后那段与 `ToolPolicy.precheck` 完全重复，命中会 return 漏 release → 删除。
+- **会话表热路径**：满 512 时「超 1 条就 sortedBy 全表删 1 条 + 每 POST removeIf 扫过期」→ 一次淘汰一批（超出量 + 32），每 64 个 POST 才清过期。
+- **参数校验**：负 cursor / 非法 filter / 非法 encoding / 非法正则 / 非法 base64 全部回 `INVALID_ARGUMENT`/`INVALID_PATTERN`（原来抛异常变 TOOL_ERROR）；通配转正则改为全元字符转义。
+- **`JSONObject.str(name, default)`**：显式 JSON null 不再返回字面量 `"null"`。
+- `BatchExecution` 每步现编正则提常量。
+
+### UI / 编辑器
+- **应用日志面板冻结**：`appLogVisible` 的 `remember` 只用 `size` 当 key，满 2000 行后恒定 → 新日志看不到；补首尾元素进 key，自动滚动同理。
+- **虚拟屏页 `busy` 卡死**：`takeShot`/`perform` 的 `busy` 改 try/finally，shot 走 `runCatchingCancellable`（异常后不再整页按钮失效）。
+- **查找面板主线程重活**：`matchCount` 改基于节流快照 `code` + 400k 扫描闸门（超大文本显示「文本过大」，跳转/替换按钮仍走实时匹配）；`regexErr` 只做编译校验；跳转/替换不再拿快照偏移当缓存。
+- **分析页重复解析**：汇编行 split、`TextSummary`/`StructuredJsonView` 的 `JSONObject(text)`、嵌套 `toString(2)`、`scanJson` 解析全部 `remember(key)`。
+
 ## 塔菲逆核 v1.8.57 —— 虚拟屏 scroll/activity + 失败截图进报告 + safeLaunch 漏网同类修复
 
 ### 虚拟屏

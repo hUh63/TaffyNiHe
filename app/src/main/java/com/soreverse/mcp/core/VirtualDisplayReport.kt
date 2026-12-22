@@ -43,7 +43,8 @@ internal object VirtualDisplayReport {
             val action = e.optString("action")
             if (action == "run" || action == "stop-request") continue
             val ok = e.optBoolean("ok", true)
-            val msg = e.optString("msg").replace("|", "\\|")
+            // 错误文案常带换行：不压成空格会把 markdown 表格行截断、后面整张表错列
+            val msg = e.optString("msg").replace("|", "\\|").replace('\r', ' ').replace('\n', ' ')
             sb.append("| ").append(e.optInt("i", 0) + 1).append(" | ")
                 .append(action).append(" | ")
                 .append(if (ok) "ok" else "**失败**").append(" | ")

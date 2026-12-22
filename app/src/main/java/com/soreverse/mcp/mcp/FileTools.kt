@@ -326,8 +326,10 @@ object FileTools {
         file.useLines(Charset.forName(encoding)) { lines ->
             lines.forEachIndexed { idx, line ->
                 if (count >= limit) return@forEachIndexed
+                // ignoreCase 走 contains(ignoreCase=true)：每行 lowercase() 会为整份文件
+                // 额外分配一堆临时字符串（大日志/大源码搜索时是纯 GC 压力）
                 val matched = if (regex != null) regex.containsMatchIn(line)
-                    else if (ignoreCase) line.lowercase().contains(query)
+                    else if (ignoreCase) line.contains(query, ignoreCase = true)
                     else line.contains(query)
                 if (matched) {
                     results.put(JSONObject().put("lineNumber", idx + 1).put("content", line))
@@ -408,9 +410,16 @@ object FileTools {
 
         if (backup) {
             val bak = File("${path}.bak")
-            file.copyTo(bak, overwrite = true)
+            // 备份也要原子写：copyTo 直接截断目标，上一份 .bak 写到一半被杀就丢了
+            if (!AtomicWrite.copyFrom(bak, file)) {
+                return@EngineToolHandler err("BACKUP_FAILED", "备份写入失败（权限或存储空间不足）", "path", path)
+            }
         }
-        file.writeText(resultText, Charset.forName(encoding))
+        // 与 taffy_file_write 一致走原子写（临时文件 + rename）：原来 writeText 先把原文件
+        // 截断成 0 字节再写，写一半失败/被杀进程 = 原文件没了、只剩半截。
+        if (!AtomicWrite.bytes(file, resultText.toByteArray(Charset.forName(encoding)))) {
+            return@EngineToolHandler err("WRITE_FAILED", "写入失败（权限或存储空间不足）", "path", path)
+        }
 
         ok(JSONObject()
             .put("path", path)

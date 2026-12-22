@@ -506,7 +506,7 @@ internal object VirtualDisplayJob {
                 }
                 "expect" -> {
                     // want=ok/fail 看步骤本身成败；want=found/notfound 看上一步的 found 布尔
-                    // （waittext / ui 这类「等到了没有」的步骤，超时也是 ok=true，必须能断言）
+                    // （waittext / waitgone / ui 这类「等到了没有」的步骤，超时也是 ok=true，必须能断言）
                     val want = step.optString("want", "ok").ifBlank { "ok" }.lowercase()
                     val pass = VirtualDisplayScript.expectPass(want, lastOk, lastFound)
                     if (pass) {

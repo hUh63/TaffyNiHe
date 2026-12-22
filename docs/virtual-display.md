@@ -522,3 +522,8 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 - **`ui <needle> [pkg]`**：`action=ui` / `assert type=ui` 透传 `pkg`。
 - **`locate`**：同时识别 `topResumedActivity=` 与 `ResumedActivity:{`。
 - **`WAIT_SHOT_FAILED`**：`waitFrame` 取图失败带 `reason`，`wait` / `until=change` 区分「没变化」与「取图失败」。
+
+## v1.8.60 waitgone 接入 expect + 报告表格修复
+
+- **`waitgone` 回 `found`**：结果同时带 `found`（= `gone`），脚本里 `waitgone` 后可直接 `{"action":"expect","want":"found"}` 断言「文字已消失」；`expectPass` 文档与 `attemptOnce` 注释同步。
+- **报告表格**：步骤说明里的换行压成空格，避免截断 Markdown 表格。

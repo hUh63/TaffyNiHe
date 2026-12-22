@@ -39,6 +39,28 @@ object AtomicWrite {
     fun text(target: File, text: String): Boolean =
         bytes(target, text.toByteArray(Charsets.UTF_8))
 
+    /**
+     * 流式复制 [src] → [target]（先写同目录临时文件 + fsync 再原子改名），不整块进内存。
+     * 用于「备份」这类大文件（被覆盖的原件要保一份时，不能直接 target.outputStream 截断写）。
+     */
+    fun copyFrom(target: File, src: File): Boolean = runCatching {
+        val dir = target.parentFile
+        if (dir != null && !dir.exists()) dir.mkdirs()
+        val tmp = File(dir, "." + target.name + ".tmp" + System.nanoTime())
+        try {
+            src.inputStream().use { input ->
+                java.io.FileOutputStream(tmp).use { out ->
+                    input.copyTo(out, 64 * 1024)
+                    out.flush()
+                    runCatching { out.fd.sync() }
+                }
+            }
+            move(tmp, target)
+        } finally {
+            if (tmp.exists()) runCatching { tmp.delete() }
+        }
+    }.getOrDefault(false)
+
     private fun move(tmp: File, target: File): Boolean {
         // 首选「原子替换」
         val atomic = runCatching {

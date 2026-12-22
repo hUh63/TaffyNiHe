@@ -772,8 +772,12 @@ internal object VirtualDisplay {
         val t = timeoutSec.coerceIn(1, 30)
         val m = call(ctx, "waitgone " + shq(needle) + " " + t + pkgSuffix(pkg), (t + 35).toLong())
         if (m["OK"] == "false") return kvJson(m)
+        val gone = m["GONE"] == "1"
         val o = JSONObject()
-        o.put("gone", m["GONE"] == "1")
+        o.put("gone", gone)
+        // 同时回 found：脚本的 expect(want=found/notfound) 判的是上一步的 found 布尔，
+        // waittext 用它表示「等到了」，waitgone 用它表示「确实消失了」。
+        o.put("found", gone)
         o.put("waitedMs", m["WAITED"]?.toIntOrNull() ?: 0)
         o.put("timeoutSec", t)
         return o

@@ -56,7 +56,8 @@ object EditSnapshotService {
                 .put("sha256", sha256(file))
                 .put("createdAt", System.currentTimeMillis())
                 .put("restore", copy.absolutePath)
-            File(snapDir, "meta.json").writeText(meta.toString(), Charsets.UTF_8)
+            // 原子写：meta.json 半截 = 快照不可回滚（orig 还在但「找不到」）
+            com.soreverse.mcp.core.AtomicWrite.text(File(snapDir, "meta.json"), meta.toString())
             trimOld(toolDir)
             id to snapDir
         } catch (e: Exception) {

@@ -19,14 +19,21 @@ object AtomicWrite {
         val dir = target.parentFile
         if (dir != null && !dir.exists()) dir.mkdirs()
         val tmp = File(dir, "." + target.name + ".tmp" + System.nanoTime())
-        // 必须 sync：只 write 不落盘时，rename 成功但数据还在页缓存里，
-        // 断电/内核崩溃后目标文件可能变成 0 字节（rename 的原子性只保证「目录项」）。
-        java.io.FileOutputStream(tmp).use { out ->
-            out.write(data)
-            out.flush()
-            runCatching { out.fd.sync() }
+        try {
+            // 必须 sync：只 write 不落盘时，rename 成功但数据还在页缓存里，
+            // 断电/内核崩溃后目标文件可能变成 0 字节（rename 的原子性只保证「目录项」）。
+            java.io.FileOutputStream(tmp).use { out ->
+                out.write(data)
+                out.flush()
+                runCatching { out.fd.sync() }
+            }
+            move(tmp, target)
+        } finally {
+            // 写失败（存储满/权限）或 move 失败时 tmp 会留在目标目录里：每次失败都攒一个
+            // 「.<name>.tmp<n>」垃圾文件（备份 1GB 的 SO 时就是 1GB 垃圾）。move 成功时
+            // tmp 已被改名，exists() 为 false，不会误删。
+            if (tmp.exists()) runCatching { tmp.delete() }
         }
-        move(tmp, target)
     }.getOrDefault(false)
 
     fun text(target: File, text: String): Boolean =

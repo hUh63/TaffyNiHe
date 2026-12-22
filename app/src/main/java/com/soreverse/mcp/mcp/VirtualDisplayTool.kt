@@ -69,8 +69,8 @@ object VirtualDisplayTool {
     private val tool: ToolHandler = object : ToolHandler {
         override val meta = ToolMeta(
             "taffy_vdisplay",
-            "【虚拟屏·后台跑 App】在设备上创建一块隐藏虚拟屏（shell/root 身份，VirtualDisplay），把任意应用启动到这块屏上并注入点击/滑动/按键/文本，再把画面截图回传 —— 全程不占用用户正在用的主屏。action=status 查状态；stream 查实时帧流状态（是否运行/帧率/镜像或兜底/镜像失败原因/虚拟屏宽高/是否降载 throttled/上次错误）；start/stop 启停；launch 投放应用到虚拟屏（可指定 Activity，不指定则用 launcher；只在虚拟屏里起新任务，绝不把手机切到该应用前台）；tap/swipe/key/text 注入操作（坐标空间与截图一致，等于主屏分辨率；key 传 keyCode 或按键名 back/home/enter/del/tab/space 等）；scroll 按方向滚动（up/down/left/right，免坐标，可 times 连滑）；activity 查虚拟屏当前前台组件（pkg/activity，一次 dumpsys）；ui/uilist/taptext/waittext 在 Android 11+ 按 display 抓无障碍层级（读的是虚拟屏而不是主屏）；taptext 按文字/资源 ID 点击（坐标由无障碍层级现算，不用写死；nth 选第几个，wait 先等它出现再点）；waittext 等某段文字出现（可 tap=true 出现即点）；ui 不带文字时返回当前页面节点清单（文本/描述/资源ID/坐标/是否可点，uilist 等价）；shot 截图并回传本地文件；park/takeover 搬回主屏；reclaim 把掉到主屏/别的屏的该包任务搬回虚拟屏；where/apps/tasks 查询；snapshot=状态+任务一次取；screenon/wake 绕过锁屏息屏；anim 关闭系统动画缩放加速自动化（可恢复）；until=等画面变化/等稳定/等某 Activity 成为前台（一次调用替掉多次往返）；float=在其他应用之上开虚拟屏悬浮小窗（实时画面 + 拖动/缩放/点按操作；标题栏双击最大化、长按调透明度、贴边自动吸附，floatOn=false 关闭）；flow=一次串行多步。**后台自动化**：jobsave 保存脚本（步骤可含 action=tool 调其它工具，如日志/抓包/文件）、jobs/jobget/jobrm 管理、jobrun 后台执行（默认立即返回 runId，不需要停留在任何页面；intervalSec/rounds/keepGoing 可做周期巡检）；**事件触发**：watchadd 监听 logcat 关键字（命中新行且不在冷却期就自动 jobrun 指定脚本）、watchlist/watchrm/watchtoggle 管理（App 进程存活时生效，不抢占正在跑的脚本）、jobstatus/joblog/jobstop 查询与停止、templates 内置模板（probe/triage/cold-start）。虚拟屏不需要被看着：脚本在后台跑，页面关掉也继续。可在「设置 → 虚拟屏」的「启用虚拟屏」开关整体关闭（关闭后本工具不广告，调用返回 VDISPLAY_DISABLED）。需要 root 或已授权的 Shizuku。",
-            "Hidden virtual display: create a shell/root-owned VirtualDisplay, launch any app onto it, inject taps/swipes/keys/text and capture screenshots without touching the user's foreground screen. action=status reports state; start/stop manage the display; launch puts an app (optional explicit activity, else its launcher) onto the virtual display only — it always creates the task there and never brings the app to the phone's foreground; tap/swipe/key/text inject input (same coordinate space as screenshots = main display size); scroll swipes by direction without coordinates (up/down/left/right, times=N to repeat); activity reports the current foreground component (pkg/activity) on the virtual display; on Android 11+ ui/uilist/taptext/waittext dump the accessibility tree per display (the virtual display, not the phone screen); taptext taps by text/content-desc/resource-id using bounds from that tree (nth picks the Nth match; wait seconds waits for it first); waittext waits until a text appears (tap=true taps it when found); ui without text returns the visible text nodes with coordinates and a clickable flag; shot captures and returns a local file (inline=true also returns base64); park moves the task back to the main display in the background, takeover moves it back and brings it to front, reclaim moves a task that ended up on the main display back onto the virtual display; where tells which display a package is on; apps lists launchable apps; diag/info/log are diagnostics. Requires root or granted Shizuku.",
+            "【虚拟屏·后台跑 App】在设备上创建一块隐藏虚拟屏（shell/root 身份，VirtualDisplay），把任意应用启动到这块屏上并注入点击/滑动/按键/文本，再把画面截图回传 —— 全程不占用用户正在用的主屏。action=status 查状态；stream 查实时帧流状态（是否运行/帧率/镜像或兜底/镜像失败原因/虚拟屏宽高/是否降载 throttled/上次错误）；start/stop 启停；launch 投放应用到虚拟屏（可指定 Activity，不指定则用 launcher；只在虚拟屏里起新任务，绝不把手机切到该应用前台）；tap/swipe/key/text 注入操作（坐标空间与截图一致，等于主屏分辨率；key 传 keyCode 或按键名 back/home/enter/del/tab/space 等）；scroll 按方向滚动（up/down/left/right，免坐标，可 times 连滑）；activity 查虚拟屏当前前台组件（pkg/activity，一次 dumpsys）；ui/uilist/taptext/waittext 在 Android 11+ 按 display 抓无障碍层级（读的是虚拟屏而不是主屏）；taptext 按文字/资源 ID 点击（坐标由无障碍层级现算，不用写死；nth 选第几个，wait 先等它出现再点）；waittext 等某段文字出现（可 tap=true 出现即点）；waitgone 等某段文字消失（等「加载中」遮罩退场）；ui 不带文字时返回当前页面节点清单（文本/描述/资源ID/坐标/是否可点，uilist 等价）；shot 截图并回传本地文件；park/takeover 搬回主屏；reclaim 把掉到主屏/别的屏的该包任务搬回虚拟屏；where/apps/tasks 查询；snapshot=状态+任务一次取；screenon/wake 绕过锁屏息屏；anim 关闭系统动画缩放加速自动化（可恢复）；until=等画面变化/等稳定/等某 Activity 成为前台（一次调用替掉多次往返）；float=在其他应用之上开虚拟屏悬浮小窗（实时画面 + 拖动/缩放/点按操作；标题栏双击最大化、长按调透明度、贴边自动吸附，floatOn=false 关闭）；flow=一次串行多步。**后台自动化**：jobsave 保存脚本（步骤可含 action=tool 调其它工具，如日志/抓包/文件）、jobs/jobget/jobrm 管理、jobrun 后台执行（默认立即返回 runId，不需要停留在任何页面；intervalSec/rounds/keepGoing 可做周期巡检）；**事件触发**：watchadd 监听 logcat 关键字（命中新行且不在冷却期就自动 jobrun 指定脚本）、watchlist/watchrm/watchtoggle 管理（App 进程存活时生效，不抢占正在跑的脚本）、jobstatus/joblog/jobstop 查询与停止、templates 内置模板（probe/triage/cold-start）。虚拟屏不需要被看着：脚本在后台跑，页面关掉也继续。可在「设置 → 虚拟屏」的「启用虚拟屏」开关整体关闭（关闭后本工具不广告，调用返回 VDISPLAY_DISABLED）。需要 root 或已授权的 Shizuku。",
+            "Hidden virtual display: create a shell/root-owned VirtualDisplay, launch any app onto it, inject taps/swipes/keys/text and capture screenshots without touching the user's foreground screen. action=status reports state; start/stop manage the display; launch puts an app (optional explicit activity, else its launcher) onto the virtual display only — it always creates the task there and never brings the app to the phone's foreground; tap/swipe/key/text inject input (same coordinate space as screenshots = main display size); scroll swipes by direction without coordinates (up/down/left/right, times=N to repeat); activity reports the current foreground component (pkg/activity) on the virtual display; on Android 11+ ui/uilist/taptext/waittext dump the accessibility tree per display (the virtual display, not the phone screen); taptext taps by text/content-desc/resource-id using bounds from that tree (nth picks the Nth match; wait seconds waits for it first); waittext waits until a text appears (tap=true taps it when found); waitgone waits until a text disappears (e.g. a loading overlay); ui without text returns the visible text nodes with coordinates and a clickable flag; shot captures and returns a local file (inline=true also returns base64); park moves the task back to the main display in the background, takeover moves it back and brings it to front, reclaim moves a task that ended up on the main display back onto the virtual display; where tells which display a package is on; apps lists launchable apps; diag/info/log are diagnostics. Requires root or granted Shizuku.",
             "runtime",
             ToolClass.EXTRA,
             heavy = false,
@@ -83,7 +83,7 @@ object VirtualDisplayTool {
                     "tasks", "parktask", "longpress", "doubletap", "wait", "record",
                     "snapshot", "screenon", "wake", "anim", "ime", "flow", "until", "float",
                     "jobsave", "jobs", "jobget", "jobrun", "jobstatus", "joblog", "jobstop", "jobrm", "templates",
-                    "jobreport", "assert", "ui", "uilist", "taptext", "waittext", "watchadd", "watchlist", "watchrm", "watchtoggle",
+                    "jobreport", "assert", "ui", "uilist", "taptext", "waittext", "waitgone", "watchadd", "watchlist", "watchrm", "watchtoggle",
                     "scroll", "activity",
                 )
                 "pkg" str "包名（launch/where/tap/swipe/key/text/shot/reclaim 的可选目标；注入类动作只会打到虚拟屏自己的显示器，绝不会退回主屏）"
@@ -140,7 +140,7 @@ object VirtualDisplayTool {
                 "watchId" str "watchrm/watchtoggle: 监听 id（来自 watchlist）"
                 "enabled" bool "watchtoggle: 显式设为启用/停用（不传则翻转当前状态）"
                 "type".oneOf("assert: file (默认) | size | text | pixel | notBlack | luma | ui", "file", "size", "text", "pixel", "notBlack", "luma", "ui")
-                "contains" str "assert type=text/ui: 要匹配的文本"
+                "contains" str "assert type=text/ui、ui、waitgone: 要匹配的文本（waitgone = 等它从界面上消失）"
                 "color" str "assert type=pixel: 期望颜色 RRGGBB"
                 "tolerance" int "assert type=pixel: 颜色容差（默认 24）"
                 "minBytes" int "assert type=size: 最小字节数"
@@ -369,7 +369,7 @@ object VirtualDisplayTool {
                         // 没给文字 = 要「这一屏上有什么」：返回节点清单（uilist）
                         reply(VirtualDisplay.uiList(ctx.context, pkg, args.optInt("limit", 60)))
                     } else {
-                        reply(VirtualDisplay.uiContains(ctx.context, n))
+                        reply(VirtualDisplay.uiContains(ctx.context, n, pkg))
                     }
                 }
                 "uilist" -> reply(VirtualDisplay.uiList(ctx.context, pkg, args.optInt("limit", 60)))
@@ -393,6 +393,11 @@ object VirtualDisplayTool {
                             tap = args.optBoolean("tap", false),
                         ),
                     )
+                }
+                "waitgone" -> {
+                    val n = args.optString("text", "").ifBlank { args.optString("contains", "") }
+                    if (n.isBlank()) return err("ARGUMENT_REQUIRED", "waitgone 需要 text（要等它消失的文字 / content-desc / 资源 ID）", "text", n)
+                    reply(VirtualDisplay.waitGone(ctx.context, n, args.optInt("timeoutSec", 8), pkg))
                 }
                 "watchadd" -> {
                     val jid = args.optString("jobId", "")
@@ -469,6 +474,14 @@ object VirtualDisplayTool {
                 "change" -> {
                     val f = VirtualDisplay.waitFrame(ctx.context, pkg, t)
                         ?: return err("WAIT_FAILED", "等待失败：显示器未运行或截图不可用", "pkg", pkg)
+                    // 设备侧已判定画面变化但取图/回传失败：与「画面一直没变」必须分开报
+                    if (f.reason.isNotBlank()) {
+                        return err(
+                            "WAIT_SHOT_FAILED",
+                            "画面已变化，但截图回传失败（${f.reason}）：检查设备存储与特权通道后重试",
+                            "pkg", pkg,
+                        )
+                    }
                     val o = JSONObject().put("changed", f.changed)
                     f.shot?.let { o.put("shot", shotJson(it, inline)) }
                     if (!f.changed) o.put("hint", "超时内画面没有变化（可能是静态页，或操作没生效）")
@@ -504,7 +517,7 @@ object VirtualDisplayTool {
             if (type.equals("ui", true)) {
                 val needle = step.optString("contains").ifBlank { step.optString("text") }
                 if (needle.isBlank()) return err("ARGUMENT_REQUIRED", "ui 断言需要 contains", "contains", "")
-                val r = VirtualDisplay.uiContains(ctx.context, needle)
+                val r = VirtualDisplay.uiContains(ctx.context, needle, step.optString("pkg"))
                 if (!r.optBoolean("ok", true)) return err("UI_DUMP_FAILED", "界面层级 dump 失败（部分 ROM 不支持）", "pkg", step.optString("pkg"))
                 return if (r.optBoolean("found", false)) {
                     ok(JSONObject().put("detail", "界面含「${needle.take(40)}」"))
@@ -667,6 +680,9 @@ object VirtualDisplayTool {
             val t = args.optInt("timeoutSec", 20)
             val frame = VirtualDisplay.waitFrame(ctx.context, pkg, t)
                 ?: return err("WAIT_FAILED", "等待失败：显示器未运行或截图不可用", "pkg", pkg)
+            if (frame.reason.isNotBlank()) {
+                return err("WAIT_SHOT_FAILED", "画面已变化，但截图回传失败（${frame.reason}）：检查设备存储与特权通道后重试", "pkg", pkg)
+            }
             val o = JSONObject()
             o.put("changed", frame.changed)
             o.put("timeoutSec", t.coerceIn(2, 30))

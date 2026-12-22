@@ -316,8 +316,8 @@ object ScriptTool {
             objectSchema(props {
                 "source" str "JS 脚本源码；可用 tool(name,args) / toolJson(name,args) / log(...) ；用 return 返回结果"
                 "input" str "可选：传给脚本的全局 args（JSON 字符串）"
-                "timeoutMs" str "可选：执行超时毫秒，默认 8000，上限 30000"
-                "maxToolCalls" str "可选：最多允许的工具调用次数，默认 50，上限 200"
+                "timeoutMs" int "可选：执行超时毫秒，默认 8000，上限 30000"
+                "maxToolCalls" int "可选：最多允许的工具调用次数，默认 50，上限 200"
             })
         }
 

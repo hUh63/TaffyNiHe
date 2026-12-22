@@ -125,7 +125,7 @@ internal object AgentRoles {
         id = "runtime",
         nameZh = "运行时",
         nameEn = "Runtime",
-        goalZh = "在隐藏虚拟屏上真实跑起目标应用：启屏、投放、点击/滑动/输入、截图验证，并结合日志与抓包解释看到的界面行为。不要写死坐标：用 taffy_vdisplay(action=ui) 取当前页面的节点清单，action=taptext 按文字/资源 ID 点击，action=waittext 等某段文字出现（tap=true 出现即点）；页面加载用 until activity/stable。整段操作可以先用 taffy_vdisplay(action=jobsave) 存成脚本，再 jobrun 让它在后台跑（不需要有人盯着屏幕，跑完会记进任务历史），最后 joblog 取每一步的结果。",
+        goalZh = "在隐藏虚拟屏上真实跑起目标应用：启屏、投放、点击/滑动/输入、截图验证，并结合日志与抓包解释看到的界面行为。不要写死坐标：用 taffy_vdisplay(action=ui) 取当前页面的节点清单，action=taptext 按文字/资源 ID 点击，action=waittext 等某段文字出现（tap=true 出现即点）、action=waitgone 等某段文字消失（等「加载中」遮罩退场）；页面加载用 until activity/stable。整段操作可以先用 taffy_vdisplay(action=jobsave) 存成脚本，再 jobrun 让它在后台跑（不需要有人盯着屏幕，跑完会记进任务历史），最后 joblog 取每一步的结果。",
         goalEn = "Run the target app on a hidden virtual display: start it, launch, inject taps/swipes/text, verify with screenshots, and explain the observed UI behaviour with logcat and capture evidence.",
         toolNames = listOf(
             "taffy_vdisplay",

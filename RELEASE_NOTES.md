@@ -1,3 +1,18 @@
+## 塔菲逆核 v1.8.59 —— 虚拟屏 waitgone / 并发与状态修复 + 脚本 schema 修正 + 原子写清理
+
+### 虚拟屏
+- **新能力 `waitgone`（等文字消失）**：`taffy_vdisplay action=waitgone text=加载中 [timeoutSec=8] [pkg=…]`。与 `waittext` 成对：设备侧 `taffy-vd.sh` 新增 `waitgone <needle> <timeoutSec> [pkg]`，轮询无障碍层级直到目标文字不再出现（`GONE=1`）；超时仍可见回 `gone=false`（不是错误）；全程 dump 失败回 `dump_failed`（不能假装文字已消失）。等「加载中」遮罩退场 / 等弹窗关掉，不再靠固定 sleep 或 `until stable` 猜。
+- **同屏并发等待串帧**：`wait` / `waitstable` 的临时帧文件原为固定名 `w-<d>-a.png` / `s-<d>-a.png`，两路等待（页面实时 + 脚本）同屏并发会互相覆盖前后帧 → 误报变化/稳定。文件名加 `$$`（每进程独立）。
+- **`state_dump` 与 `running()` 判定统一**：原来 `status/snapshot` 只看 `kill -0`，state 跨重启保留 + PID 被复用时会报 `STATE=RUNNING`（而 `start` 内部 `running()` 已校验 cmdline）。抽出 `pid_ok()`（存活 + `/proc/<pid>/cmdline` 含 `vd.VdMain`），两处共用。
+- **`record stop` 等录屏收尾**：`kill -INT` 后原来固定 `sleep 1` —— screenrecord 写 moov 索引慢于 1s 时拿到的 mp4 可能损坏，且删掉 pidfile 后仍可能留下未退出的录制进程。改为轮询等进程退出（最多 4s），未退再 `kill -9`。
+- **`ui` 支持 `pkg`**：设备侧 `ui <needle> [pkg]` 按包定位所在屏；`VirtualDisplay.uiContains(ctx, needle, pkg)`；工具 `action=ui` 与 `assert type=ui` 均透传 `pkg`（此前忽略）。
+- **`locate` 兼容只给 `ResumedActivity:` 的 ROM**：`waitact <pkg>` 原来只认 `topResumedActivity=`，部分 ROM 下会一直等到超时。
+- **`WAIT_SHOT_FAILED` 覆盖 `wait` / `until=change`**：`waitFrame` 在设备侧已判定变化但取图失败时带 `reason`，不再报成「画面没有变化」。
+
+### MCP / 核心
+- **`taffy_script` schema 修正**：`timeoutMs` / `maxToolCalls` 由 `str` 改为 `int`（与实际读取语义一致，客户端按 schema 填数字不再被误导）。
+- **`AtomicWrite` 失败路径清临时文件**：写失败或 move 失败时残留的 `.名字.tmp<n>` 会在 finally 里删除（备份大文件反复失败不再攒垃圾文件）；新增 `AtomicWriteTest`。
+
 ## 塔菲逆核 v1.8.58 —— 虚拟屏去重/推送/状态 8 项 + MCP heavy 死锁/大响应/热路径 + 日志面板冻结
 
 ### 虚拟屏

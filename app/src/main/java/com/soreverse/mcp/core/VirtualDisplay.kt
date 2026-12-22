@@ -555,7 +555,8 @@ internal object VirtualDisplay {
         val m = call(ctx, "wait $t" + pkgSuffix(pkg), (t + 45).toLong())
         if (m["OK"] == "false") return null
         if (m["CHANGED"] != "1") return Frame(false, null)
-        val shot = downloadShot(ctx, m) ?: return null
+        // 设备侧已判定变化但取图/回传失败：与「画面一直没变」是两回事，用 reason 区分
+        val shot = downloadShot(ctx, m) ?: return Frame(false, null, "shot_fetch_failed")
         return Frame(true, shot)
     }
 
@@ -754,11 +755,27 @@ internal object VirtualDisplay {
         return o
     }
 
-    fun uiContains(ctx: Context, needle: String): JSONObject {
+    fun uiContains(ctx: Context, needle: String, pkg: String = ""): JSONObject {
         if (needle.isBlank()) return errorJson("needle_required")
-        val m = call(ctx, "ui " + shq(needle), 30)
+        val m = call(ctx, "ui " + shq(needle) + pkgSuffix(pkg), 30)
         val o = kvJson(m)
         o.put("found", m["FOUND"] == "1")
+        return o
+    }
+
+    /**
+     * 等某段文字从界面上消失（`waitgone`）—— 与 [waitText] 成对：等「加载中」遮罩退场、
+     * 等弹窗关掉。超时仍可见回 gone=false（不是错误）；全程 dump 失败回 dump_failed。
+     */
+    fun waitGone(ctx: Context, needle: String, timeoutSec: Int = 8, pkg: String = ""): JSONObject {
+        if (needle.isBlank()) return errorJson("needle_required")
+        val t = timeoutSec.coerceIn(1, 30)
+        val m = call(ctx, "waitgone " + shq(needle) + " " + t + pkgSuffix(pkg), (t + 35).toLong())
+        if (m["OK"] == "false") return kvJson(m)
+        val o = JSONObject()
+        o.put("gone", m["GONE"] == "1")
+        o.put("waitedMs", m["WAITED"]?.toIntOrNull() ?: 0)
+        o.put("timeoutSec", t)
         return o
     }
 

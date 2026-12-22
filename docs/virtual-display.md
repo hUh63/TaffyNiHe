@@ -512,3 +512,13 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 - **waitStable**：`Frame.reason`，取图失败报 `WAIT_SHOT_FAILED`。
 - **报告**：截图目录按 `VirtualDisplay.shotDir(ctx)` 实写。
 - **start= / running()**：`start` 写 `start=`、`launch` 不重置；`running()` 校验 `/proc/<pid>/cmdline` 含 `vd.VdMain`。
+
+## v1.8.59 waitgone / 并发与状态修复
+
+- **`waitgone`**：`taffy_vdisplay action=waitgone text=加载中 [timeoutSec=8] [pkg=…]` → 设备侧 `waitgone <needle> <timeoutSec> [pkg]` 轮询无障碍层级直到文字消失（`GONE=1`）；超时 `gone=false`；全程 dump 失败 `dump_failed`。与 `waittext` 成对，替代「等遮罩退场」的固定 sleep。
+- **并发等待**：`wait` / `waitstable` 临时帧文件加 `$$`（`w-<d>-<pid>-a.png` 等），同屏多路等待不再互相覆盖。
+- **状态判定**：`pid_ok()`（`kill -0` + `/proc/<pid>/cmdline` 含 `vd.VdMain`）供 `running()` 与 `state_dump()` 共用，PID 复用不再误报 `STATE=RUNNING`。
+- **`record stop`**：等 screenrecord 退出（最多 4s）再回收 pidfile，未退才 `kill -9`。
+- **`ui <needle> [pkg]`**：`action=ui` / `assert type=ui` 透传 `pkg`。
+- **`locate`**：同时识别 `topResumedActivity=` 与 `ResumedActivity:{`。
+- **`WAIT_SHOT_FAILED`**：`waitFrame` 取图失败带 `reason`，`wait` / `until=change` 区分「没变化」与「取图失败」。

@@ -20,16 +20,20 @@ SHOT_DIR=$B/.vs
 
 kv() { [ -f "$S" ] && sed -n "s/^$1=//p" "$S" 2>/dev/null | head -1; }
 
-running() {
-  [ -f "$S" ] || return 1
-  P=$(kv pid)
-  [ -n "$P" ] && kill -0 "$P" 2>/dev/null || return 1
-  # state 文件跨重启保留：PID 被系统复用时 kill -0 仍为真（且 shell 也能读到新进程 cmdline）
-  # → 校验它确实是虚拟屏宿主 vd.VdMain，否则 start 会误回 ALREADY、cur_disp 指向已不存在的屏。
-  if [ -r "/proc/$P/cmdline" ]; then
-    tr '\0' ' ' < "/proc/$P/cmdline" 2>/dev/null | grep -q "vd.VdMain" || return 1
+# 进程校验：pid 存活，且（能读到 cmdline 时）确实是虚拟屏宿主 vd.VdMain。
+# state 文件跨重启保留：PID 被系统复用时 kill -0 仍为真（且 shell 也能读到新进程 cmdline）
+# → 只认 vd.VdMain；否则 start 会误回 ALREADY、cur_disp 指向已不存在的屏、status 报 RUNNING。
+pid_ok() {
+  [ -n "$1" ] && kill -0 "$1" 2>/dev/null || return 1
+  if [ -r "/proc/$1/cmdline" ]; then
+    tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null | grep -q "vd.VdMain" || return 1
   fi
   return 0
+}
+
+running() {
+  [ -f "$S" ] || return 1
+  pid_ok "$(kv pid)"
 }
 
 setkv() {
@@ -64,7 +68,9 @@ locate() {
   [ -z "$1" ] && return 0
   dumpsys activity activities 2>/dev/null | awk -v p="$1" '
     /^Display #/ { d = substr($2, 2) }
-    d != "0" && /topResumedActivity=/ && index($0, " " p "/") > 0 { print d; exit }'
+    # 同时认 topResumedActivity= 与 ResumedActivity:{ 两行：部分 ROM 只给后者，
+    # 只认前者时 waitact <pkg> 会一直等到超时（而 activity 动作用 top_on_display 是认得出来的）。
+    d != "0" && /topResumedActivity=|ResumedActivity:\{/ && index($0, " " p "/") > 0 { print d; exit }'
 }
 
 # 虚拟屏命令的目标 display：一律指向虚拟屏自己的 display（kv display），
@@ -285,7 +291,7 @@ state_dump() {
       esac
     done < "$S"
   fi
-  if [ -n "$SD_P" ] && kill -0 "$SD_P" 2>/dev/null; then echo "STATE=RUNNING"; else echo "STATE=STOPPED"; fi
+  if pid_ok "$SD_P"; then echo "STATE=RUNNING"; else echo "STATE=STOPPED"; fi
   [ -n "$SD_D" ] && echo "DISPLAY=$SD_D"
   [ -n "$SD_P" ] && echo "PID=$SD_P"
   [ -n "$SD_T" ] && echo "TASK=$SD_T"
@@ -607,8 +613,8 @@ wait)
   [ "$T" -lt 2 ] 2>/dev/null && T=2
   D=$(cur_disp "$3")
   [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
-  A=$SHOT_DIR/w-$D-a.png
-  B=$SHOT_DIR/w-$D-b.png
+  A=$SHOT_DIR/w-$D-$$-a.png
+  B=$SHOT_DIR/w-$D-$$-b.png
   if ! shot_disp "$D" "$A"; then echo "OK=false"; echo "ERROR=shot_failed"; exit 1; fi
   H1=$(md5sum "$A" 2>/dev/null | cut -d' ' -f1)
   T0=$(date +%s)
@@ -675,8 +681,8 @@ waitstable)
   mkdir -p "$SHOT_DIR" 2>/dev/null
   D=$(cur_disp "$4")
   [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
-  A=$SHOT_DIR/s-$D-a.png
-  B=$SHOT_DIR/s-$D-b.png
+  A=$SHOT_DIR/s-$D-$$-a.png
+  B=$SHOT_DIR/s-$D-$$-b.png
   if ! shot_disp "$D" "$A"; then echo "OK=false"; echo "ERROR=shot_failed"; exit 1; fi
   H1=$(md5sum "$A" 2>/dev/null | cut -d' ' -f1)
   T0=$(date +%s)
@@ -799,6 +805,50 @@ waittext)
   echo "OK=true"; echo "FOUND=$FOUND"; echo "WAITED=$WAITED"; echo "NTH=$NTH"
   [ "$FOUND" = "1" ] && echo "BOUNDS=$B"
   ;;
+# 等某段文字消失（等「加载中/转圈」这类遮罩退场；与 waittext 成对）：
+#   waitgone <needle> <timeoutSec> [pkg]
+# 命中 = 某次 dump 成功且不再含该文字（GONE=1）；超时仍可见 → GONE=0（不是错误）；
+# 全程 dump 失败 → dump_failed（uiautomator 不可用，不能假装文字已消失）。
+waitgone)
+  NK=$2
+  T=${3:-8}
+  case "$T" in ''|*[!0-9]*) T=8 ;; esac
+  [ "$T" -lt 1 ] && T=1
+  [ "$T" -gt 30 ] && T=30
+  [ -z "$NK" ] && { echo "OK=false"; echo "ERROR=needle_required"; exit 1; }
+  D=$(cur_disp "$4")
+  [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
+  mkdir -p "$SHOT_DIR" 2>/dev/null
+  F=$SHOT_DIR/gone-$$-$(date +%s).xml
+  T0=$(date +%s)
+  TRY=0
+  BAD=0
+  GONE=0
+  while true; do
+    TRY=$((TRY + 1))
+    if ui_dump_disp "$F" "$D" && [ -s "$F" ]; then
+      L=$(ui_find "$F" "$NK" 1)
+      if [ -z "$L" ]; then
+        GONE=1
+        break
+      fi
+    else
+      BAD=$((BAD + 1))
+    fi
+    NOW=$(date +%s)
+    [ $((NOW - T0)) -ge "$T" ] && break
+    sleep 0.6
+  done
+  rm -f "$F"
+  WAITED=$(( ($(date +%s) - T0) * 1000 ))
+  [ "$WAITED" -gt $((T * 1000)) ] && WAITED=$((T * 1000))
+  if [ "$GONE" != "1" ] && [ "$TRY" -gt 0 ] && [ "$BAD" -ge "$TRY" ]; then
+    echo "OK=false"; echo "ERROR=dump_failed"
+    echo "HINT=uiautomator 需要系统可用的 Accessibility；部分 ROM 在虚拟屏上无法 dump"
+    exit 1
+  fi
+  echo "OK=true"; echo "GONE=$GONE"; echo "WAITED=$WAITED"
+  ;;
 # 当前页面的节点清单（给人和 AI「看这一屏上有什么」）：
 #   uilist [pkg] [max]
 uilist)
@@ -825,10 +875,11 @@ uilist)
 # 只把「有没有命中」回传（FOUND=1/0），XML 本身不出设备 —— dump 一次要 1~3s、
 # 层级动辄几百 KB，回传给 App 纯属浪费。dump 失败时明确回 ERROR=dump_failed，
 # 不假装「没找到」（那是两件完全不同的事）。
+# ui <needle> [pkg] —— pkg 给出时按该包定位所在屏（与 uilist/taptext 一致）
 ui)
   NK=$2
   [ -z "$NK" ] && { echo "OK=false"; echo "ERROR=needle_required"; exit 1; }
-  D=$(cur_disp "")
+  D=$(cur_disp "${3:-}")
   [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
   mkdir -p "$SHOT_DIR" 2>/dev/null
   F=$SHOT_DIR/ui-$$-$(date +%s).xml
@@ -976,8 +1027,15 @@ record)
     PIDF=$SHOT_DIR/rec.pid
     if [ -f "$PIDF" ]; then
       PID=$(cat "$PIDF" 2>/dev/null)
-      [ -n "$PID" ] && kill -INT "$PID" 2>/dev/null
-      sleep 1
+      if [ -n "$PID" ]; then
+        kill -INT "$PID" 2>/dev/null
+        # screenrecord 收到 SIGINT 后要把 moov 索引写完才退出：固定 sleep 1 太短时
+        # 拿到的 mp4 可能没索引（部分播放器直接报坏文件）。这里等它自己退出（最多 4s），
+        # 超时仍在才强杀，避免删掉 pidfile 后留一个还在录的孤儿进程。
+        r=0
+        while [ $r -lt 20 ] && kill -0 "$PID" 2>/dev/null; do sleep 0.2; r=$((r+1)); done
+        kill -0 "$PID" 2>/dev/null && kill -9 "$PID" 2>/dev/null
+      fi
       rm -f "$PIDF"
     fi
     F=$(ls -t "$SHOT_DIR"/rec-*.mp4 2>/dev/null | head -1)
@@ -1085,7 +1143,7 @@ reclaim)
   ;;
 *)
   echo "ERROR=unknown_action"
-  echo "USAGE=start|stop|status|snapshot|info|diag|log|launch <pkg> [activity]|where [pkg]|tasks|tap x y [pkg]|longpress x y [pkg]|dtap x y [pkg]|swipe x1 y1 x2 y2 [ms] [pkg]|key CODE [pkg]|text S [pkg]|textb64 B64|ime|shot [pkg] [force]|wait [sec] [pkg]|waitact [sec] [pkg] [activity]|waitstable [sec] [stableMs] [pkg]|ui <text>|uilist [pkg] [max]|taptext <text> [pkg] [nth]|waittext <text> [sec] [nth] [pkg]|screenon on|off|wake|anim on|off|park|parktask <taskId>|takeover|reclaim [pkg]|record start [sec] [bps]|record stop"
+  echo "USAGE=start|stop|status|snapshot|info|diag|log|launch <pkg> [activity]|where [pkg]|tasks|tap x y [pkg]|longpress x y [pkg]|dtap x y [pkg]|swipe x1 y1 x2 y2 [ms] [pkg]|key CODE [pkg]|text S [pkg]|textb64 B64|ime|shot [pkg] [force]|wait [sec] [pkg]|waitact [sec] [pkg] [activity]|waitstable [sec] [stableMs] [pkg]|ui <text> [pkg]|uilist [pkg] [max]|taptext <text> [pkg] [nth]|waittext <text> [sec] [nth] [pkg]|waitgone <text> [sec] [pkg]|screenon on|off|wake|anim on|off|park|parktask <taskId>|takeover|reclaim [pkg]|record start [sec] [bps]|record stop"
   exit 1
   ;;
 esac

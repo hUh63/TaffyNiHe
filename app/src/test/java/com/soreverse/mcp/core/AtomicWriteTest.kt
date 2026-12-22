@@ -36,9 +36,11 @@ class AtomicWriteTest {
 
     @Test
     fun failedMoveReturnsFalseAndCleansTemp() {
-        // 目标是目录 → 无法覆盖成文件：move 全部兜底路径都失败
+        // 目标是「非空目录」→ 所有 move 路径都失败（注意：空目录会被 Files.move REPLACE_EXISTING 直接替换掉）
         val target = tmp.newFolder("target")
+        java.io.File(target, "keep.txt").writeText("k")
         assertFalse(AtomicWrite.text(target, "x"))
+        assertTrue("目标目录不应被破坏", java.io.File(target, "keep.txt").isFile)
         val leftovers = tmp.root.listFiles()!!.filter { it.name.contains(".tmp") }
         assertTrue("失败后不应留下临时文件: $leftovers", leftovers.isEmpty())
     }

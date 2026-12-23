@@ -109,11 +109,24 @@ internal object VirtualDisplay {
             if (!force && stamp == deployedStamp) {
                 return linkedMapOf("OK" to "true", "CACHED" to "true", "STAMP" to stamp.take(16))
             }
+            // 进程重启后 deployedStamp 是空的：本地记的是同一份指纹，就先只问设备「还在不在」，
+            // 而不是把 44KB 脚本 + jar 整份重推（原来每次重启 App 的首次调用要 5~7 次特权 exec）。
+            val prefs = runCatching { app.getSharedPreferences("vd_prefs", Context.MODE_PRIVATE) }.getOrNull()
+            if (!force && prefs?.getString("deploy_stamp", "") == stamp) {
+                val chk = exec("test -s $SCRIPT && test -s $JAR && echo DEPLOYED", 15)
+                if (chk.stdout.contains("DEPLOYED")) {
+                    deployedStamp = stamp
+                    return linkedMapOf("OK" to "true", "CACHED" to "true", "STAMP" to stamp.take(16))
+                }
+            }
             val rs = push(sh, SCRIPT, "755")
             val rj = push(jar, JAR, "644")
             val check = exec("test -s $SCRIPT && test -s $JAR && echo DEPLOYED", 20)
             val done = check.stdout.contains("DEPLOYED")
-            if (done) deployedStamp = stamp
+            if (done) {
+                deployedStamp = stamp
+                runCatching { prefs?.edit()?.putString("deploy_stamp", stamp)?.apply() }
+            }
             val out = linkedMapOf(
                 "OK" to done.toString(),
                 "STAMP" to stamp.take(16),
@@ -836,25 +849,38 @@ internal object VirtualDisplay {
 
     private fun readRemote(path: String, size: Long, deleteAfter: Boolean = false): ByteArray? {
         if (size <= 0L || size > MAX_REMOTE_BYTES) return null
-        val out = ByteArrayOutputStream(size.toInt().coerceIn(1024, MAX_REMOTE_BYTES.toInt()))
-        var off = 0L
-        while (off < size) {
-            val want = minOf(CHUNK.toLong(), size - off)
+        val total = size.toInt()
+        // 预分配一整块按偏移填：原来 ByteArrayOutputStream(size) 之后再 toByteArray() 还要再拷一份，
+        // 48MB 录制峰值直接翻倍成 96MB。块读不满就立刻失败：少一截的截图/录像是坏文件，
+        // 旧代码按 take 推进偏移、下一块 skip 错位，只会把数据读花后静默交出去。
+        val out = ByteArray(total)
+        var off = 0
+        while (off < total) {
+            val want = minOf(CHUNK, total - off)
             val count = (want + 1023) / 1024
             // 最后一块顺手删掉设备侧文件（`&&` 保 pipeline 的退出码语义：管道失败就不删、r.success 为 false）：
             // 实时轮询（liveFrame）与截图取回原来每帧都多跑一次 `rm -f` 特权 exec。
-            val del = if (deleteAfter && off + want >= size) " && rm -f $path" else ""
+            val del = if (deleteAfter && off + want >= total) " && rm -f $path" else ""
             val r = exec("dd if=$path bs=1024 skip=${off / 1024} count=$count 2>/dev/null | base64" + del, 45)
             if (!r.success) return null
-            // base64 输出只有 base64 字符与换行：按字面量去掉换行即可（比逐字符 filter 少一次全量拷贝）
-            val clean = r.stdout.replace("\n", "").replace("\r", "").trim()
-            val part = runCatching { Base64.decode(clean, Base64.DEFAULT) }.getOrNull() ?: return null
-            val take = minOf(part.size, want.toInt())
-            if (take <= 0) return null
-            out.write(part, 0, take)
-            off += take
+            val part = runCatching { Base64.decode(b64Compact(r.stdout), Base64.DEFAULT) }.getOrNull() ?: return null
+            if (part.size < want) return null
+            System.arraycopy(part, 0, out, off, want)
+            off += want
         }
-        return out.toByteArray()
+        return out
+    }
+
+    /** base64 命令输出只有 base64 字符与换行：没有就原样返回，有就一遍过滤（省掉两次整串 replace 拷贝）。 */
+    private fun b64Compact(s: String): String {
+        for (c in s) {
+            if (c == '\n' || c == '\r' || c == ' ') {
+                val sb = StringBuilder(s.length)
+                for (x in s) if (x != '\n' && x != '\r' && x != ' ') sb.append(x)
+                return sb.toString()
+            }
+        }
+        return s.trim()
     }
 
     /** 截图/录制目录：配了工作区就放 `<工作区>/taffy-out/vdisplay`，否则应用私有目录。 */

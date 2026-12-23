@@ -363,6 +363,7 @@ internal fun VirtualDisplayPage(
         if (busy.isNotEmpty()) return
         busy = "ai"
         scope.safeLaunch {
+            try {
             val r = runCatchingCancellable {
                 withContext(Dispatchers.IO) { VirtualDisplay.uiList(ctx, pkg, 40) }
             }.getOrNull()
@@ -382,14 +383,18 @@ internal fun VirtualDisplayPage(
                     }
                 }
             }
-            busy = ""
-            ChatBridge.pending.value = UiTree.screenPrompt(
-                pkg = pkg,
-                displayId = status?.optInt("displayId", -1) ?: -1,
-                nodes = list,
-                shotPath = shot?.file?.absolutePath.orEmpty(),
-            )
-            onOpenChat()
+                ChatBridge.pending.value = UiTree.screenPrompt(
+                    pkg = pkg,
+                    displayId = status?.optInt("displayId", -1) ?: -1,
+                    nodes = list,
+                    shotPath = shot?.file?.absolutePath.orEmpty(),
+                )
+                onOpenChat()
+            } finally {
+                // 与 takeShot/perform 同一条约束：busy 必须走 finally 复位（screenPrompt/onOpenChat
+                // 抛异常时旧写法会把 busy 永久卡在 "ai"，之后所有操作都被挡住）
+                busy = ""
+            }
         }
     }
 

@@ -214,6 +214,8 @@ internal class RikkaAgentEngine(
             // 同一轮里反复猜同一个不存在的工具，说明只回一份工具清单不够。
             // 第 2 次明确「不要自行拼写」，第 3 次起要求直接收尾——否则模型会在
             // 工具名上把步数烧光（一次 run 的 maxSteps 通常只有十几步）。
+            // 模型可以一直换着名字猜（每个名字一个键）：表大小给个上界，满了清一次
+            if (unknownToolAttempts.size >= 256 && requestedName !in unknownToolAttempts) unknownToolAttempts.clear()
             val attempt = (unknownToolAttempts[requestedName] ?: 0) + 1
             unknownToolAttempts[requestedName] = attempt
             val hint = when {

@@ -974,11 +974,11 @@ object SoDeepTools {
                 val dir = File(ctx.context.filesDir, "pseudoc-out")
                 dir.mkdirs()
                 val f = File(dir, if (safe.endsWith(".c")) safe else "$safe.c")
-                val w = runCatching { f.writeText(merged.toString()) }
-                if (w.isSuccess) {
+                val okWrite = com.soreverse.mcp.core.AtomicWrite.text(f, merged.toString())
+                if (okWrite) {
                     payload.put("outPath", f.absolutePath).put("outBytes", f.length())
                 } else {
-                    payload.put("outError", w.exceptionOrNull()?.message ?: "write failed")
+                    payload.put("outError", "write failed")
                 }
             }
 

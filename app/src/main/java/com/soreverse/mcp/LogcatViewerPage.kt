@@ -755,7 +755,7 @@ internal fun LogcatViewerPage(t: UiText) {
                 val f = File(context.filesDir, "logcat_saved_$stamp.log")
                 val text = if (appLogMode) appLogLines.joinToString("\n") else synchronized(logs) { logs.joinToString("\n") { it.raw } }
                 // 落盘前过一遍脱敏：日志里常带 MCP access token / AI key / 带凭据的 URL
-                f.writeText(com.soreverse.mcp.core.StreamingRedaction.redact(text))
+                com.soreverse.mcp.core.AtomicWrite.text(f, com.soreverse.mcp.core.StreamingRedaction.redact(text))
                 f
             }
             withContext(Dispatchers.Main) {

@@ -90,7 +90,7 @@ internal fun SettingsHelpPage(t: UiText, onBack: () -> Unit) {
                     .clickable {
                         val md = buildToolContractsMarkdown(zh)
                         val f = java.io.File(context.filesDir, "taffy-tools-SKILL.md")
-                        runCatching { f.writeText(md) }
+                        runCatching { com.soreverse.mcp.core.AtomicWrite.text(f, md) }
                         clipboard.setText(AnnotatedString(md))
                         Toast.makeText(context, if (zh) "已导出并复制: ${f.absolutePath}" else "Exported & copied: ${f.absolutePath}", Toast.LENGTH_LONG).show()
                     }

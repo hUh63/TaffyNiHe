@@ -83,7 +83,14 @@ internal object VirtualDisplayTemplates {
             "cold-start" -> COLD_START
             else -> return null
         }
-        val text = src.toString().replace("{{pkg}}", pkg)
-        return runCatching { JSONArray(text) }.getOrNull()
+        // 结构化替换：旧实现在 JSON 文本上 replace("{{pkg}}", pkg)，包名里带引号/反斜杠会把 JSON
+        // 弄坏（materialize 返回 null → 调用方误报 TEMPLATE_NOT_FOUND）。substitute 逐层替换字符串值。
+        val vars = mapOf("pkg" to pkg)
+        val out = JSONArray()
+        for (i in 0 until src.length()) {
+            val o = src.optJSONObject(i) ?: continue
+            out.put(VirtualDisplayScript.substitute(o, vars))
+        }
+        return out
     }
 }

@@ -5466,7 +5466,7 @@ private fun PseudoView(
                                 val nm = tools.selectedFunctionName.ifBlank { target }
                                     .replace(Regex("[^A-Za-z0-9_.-]"), "_").take(48)
                                 val out = java.io.File(dir, (nm.ifBlank { "func" }) + ".c")
-                                out.writeText(pseudo)
+                                com.soreverse.mcp.core.AtomicWrite.text(out, pseudo)
                                 out
                             }.getOrNull()
                         }

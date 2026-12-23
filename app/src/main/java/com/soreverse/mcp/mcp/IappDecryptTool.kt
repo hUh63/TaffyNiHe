@@ -240,7 +240,7 @@ object IappDecryptTool {
 
     private fun writeOut(file: File, bytes: ByteArray) {
         file.parentFile?.mkdirs()
-        file.writeBytes(bytes)
+        com.soreverse.mcp.core.AtomicWrite.bytes(file, bytes)
     }
 
     private fun safeMemberPath(name: String): String? {

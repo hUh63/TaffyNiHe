@@ -183,7 +183,7 @@ internal object DexRenameEngine {
                 throw IllegalStateException("写出 $name 失败（可能是引用数超过 65535）: ${e.message}", e)
             }
             val out = File(outDir, if (name.isBlank()) "renamed.dex" else "renamed_$name")
-            out.writeBytes(store.data)
+            AtomicWrite.bytes(out, store.data)
             outFiles.add(out)
             dexByEntry[name] = out
             totalClasses += count

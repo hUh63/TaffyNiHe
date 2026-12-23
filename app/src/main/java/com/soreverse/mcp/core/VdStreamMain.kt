@@ -243,6 +243,7 @@ object VdStreamMain {
             val freader = FrameReader(w, h)
             fr = freader
             var cur: Image? = first
+            var badFrames = 0
             while (true) {
                 // 背压：客户端主线程忙 → 暂停抓帧（不做 read/拷贝/缩放/JPEG 编码），等它恢复再继续
                 if (throttled.get()) {
@@ -260,7 +261,15 @@ object VdStreamMain {
                 cur = null
                 val frame = freader.read(img)
                 runCatching { img.close() }
-                if (frame == null) continue
+                if (frame == null) {
+                    // 读帧失败（plane 布局异常等）不能原地 continue：既没 pace 也没 sleep，
+                    // acquire → 失败 → acquire 会把助手进程一个核跑满。连续失败就收工，让客户端重连/回落。
+                    badFrames++
+                    if (badFrames > 30) return true
+                    Thread.sleep(4)
+                    continue
+                }
+                badFrames = 0
                 pacer.pace()
                 if (!fe.encode(out, frame)) return true
             }

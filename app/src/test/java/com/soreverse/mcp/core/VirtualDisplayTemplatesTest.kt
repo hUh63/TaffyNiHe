@@ -42,6 +42,19 @@ class VirtualDisplayTemplatesTest {
     }
 
     @Test
+    fun materializeHandlesQuoteInPkg() {
+        // 旧实现是在 JSON 文本上 replace("{{pkg}}", pkg)：包名带引号会把 JSON 弄坏 → 返回 null
+        val steps = VirtualDisplayTemplates.materialize("probe", "com.ex\"ample")
+        assertNotNull("包名带引号不应把 JSON 弄坏", steps)
+        var launchPkg: String? = null
+        for (i in 0 until steps!!.length()) {
+            val s = steps.getJSONObject(i)
+            if (s.optString("action") == "launch") launchPkg = s.optString("pkg")
+        }
+        assertEquals("com.ex\"ample", launchPkg)
+    }
+
+    @Test
     fun materializeUnknownReturnsNull() {
         assertNull(VirtualDisplayTemplates.materialize("nope", "com.x"))
     }

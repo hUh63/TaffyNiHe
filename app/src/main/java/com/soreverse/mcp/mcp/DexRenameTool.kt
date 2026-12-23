@@ -146,7 +146,7 @@ object DexRenameTool {
             }
 
             if (!isApk) {
-                target.writeBytes(replaced.values.first())
+                com.soreverse.mcp.core.AtomicWrite.bytes(target, replaced.values.first())
                 return ok(payload.put("path", target.absolutePath).put("backup", backup.absolutePath))
             }
 

@@ -198,8 +198,12 @@ internal fun AutomationCard(
         seq = 0L
         run = null
         runId = ""
-        val r = call("jobrun", extraArgs)
-        busy = ""
+        // jobrun 会读写脚本/模板文件（磁盘 IO）：放 IO 线程；busy 用 finally 复位（取消/异常也不卡按钮）
+        val r = try {
+            withContext(Dispatchers.IO) { call("jobrun", extraArgs) }
+        } finally {
+            busy = ""
+        }
         if (!r.optBoolean("ok", false)) {
             error = errOf(r)
             // JOB_BUSY：直接接管正在跑的那个 run，而不是让用户对着错误码发呆

@@ -1,3 +1,20 @@
+## 塔菲逆核 v1.8.62 —— 虚拟屏排查（读帧空转/监听缓存/部署重推/模板替换）+ 原子写第二批 + 内存
+
+### 虚拟屏
+- **`materialize` 结构化替换**：模板占位符原来是在 **JSON 文本**上 `replace("{{pkg}}", pkg)` —— 包名（或带引号/反斜杠的入参）会把 JSON 弄坏，`materialize` 返回 null，调用方误报 `TEMPLATE_NOT_FOUND`。改为走 `VirtualDisplayScript.substitute` 逐层替换字符串值（新增单测 `materializeHandlesQuoteInPkg`）。
+- **监听列表同一秒写入不刷新**：`VirtualDisplayWatch` 的 loop 只按 `watches.json` 的 mtime 判断要不要重读缓存；同一秒内 `add` / `toggle` / `touch` 紧挨着发生时 mtime 相同 → 新加的监听不生效、刚停用的还在触发。新增写入世代号 `saveGen`，loop 用 `mtime + gen` 双判定。
+- **镜像抓帧失败空转**：`VdStreamMain` 的 mirror 循环在读帧返回 null 时原地 `continue`（既没 pace 也没 sleep）→ `acquire → 失败 → acquire` 把助手进程一个核跑满。改为连续失败计数 + 4ms 退避，超过 30 帧收工让客户端重连/回落。
+- **部署冷启动不重推**：`deploy()` 的指纹只在进程内缓存，重启 App 后首次调用会把 44KB 脚本 + jar 整份重推（5~7 次特权 exec）。现在指纹落到 `vd_prefs/deploy_stamp`，同指纹只要 **1 次** `test -s` 校验设备上还在就直接 CACHED。
+- **页面 `askAi` busy 泄漏**：`busy="ai"` 只在正常路径复位（`screenPrompt`/`onOpenChat` 抛异常即永久卡死、之后所有操作被挡）。改 `try/finally`；`launchRun` 同样补 `finally` 并把 `jobrun` 放 IO 线程。
+- **取帧内存 + 截断安全**：`readRemote` 改为预分配整块按偏移填充（原来 `ByteArrayOutputStream(size)` + `toByteArray()` 双份，48MB 录制峰值 96MB）；base64 去换行改为单遍过滤；块读不满**立刻失败**（旧代码按 `take` 推进偏移、下一块 `skip` 错位，把坏数据静默交出去）。
+
+### 核心 / MCP（同类错误：原子写第二批）
+- 导出/产物/配置写盘统一 `AtomicWrite`：伪 C 导出（`AnalysisWorkspace`）、日志存盘（`LogcatViewerPage`）、工具契约导出（`SettingsHelpPage`）、伪 C 合并落盘（`SoDeepTools`）、dex 重命名输出（`DexRenameTool` / `DexRenameEngine`）、iapp 解密输出（`IappDecryptTool`）、归档解包条目（`ArchiveTools`）、会员入口 hook/报告（`VipEntryTool`）、扩展 meta/plugin/README（`SettingsExtensionsPage`）。
+- `RikkaAgentEngine.unknownToolAttempts` 加上界（256 条满则清），模型持续换名猜工具时表不再无限增长。
+
+### 内存
+- 见上：`readRemote` 峰值减半、`b64Compact` 少两次整串拷贝、`materialize` 不再整段 JSON 文本拷贝。
+
 ## 塔菲逆核 v1.8.61 —— 原子写全量收口（smali/APK 编辑/加固）+ until=gone + 恢复发布说明历史
 
 ### 核心 / MCP

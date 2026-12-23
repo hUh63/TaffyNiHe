@@ -267,7 +267,7 @@ internal fun SettingsExtensionsPage(t: UiText, onDest: (SettingsDest) -> Unit) {
                         }
                         if (!File(dir, "plugin.py").isFile) throw IllegalStateException("zip 内缺少 plugin.py")
                         if (!innerMeta) {
-                            File(dir, "meta.json").writeText(JSONObject()
+                            com.soreverse.mcp.core.AtomicWrite.text(File(dir, "meta.json"), JSONObject()
                                 .put("schema", 1).put("name", o.optString("name", id)).put("id", id)
                                 .put("version", o.optString("version", "1.0"))
                                 .put("author", o.optString("author", "market"))
@@ -276,8 +276,8 @@ internal fun SettingsExtensionsPage(t: UiText, onDest: (SettingsDest) -> Unit) {
                         }
                     } else {
                         // 单文件 .py 插件
-                        File(dir, "plugin.py").writeText(bytes.decodeToString())
-                        File(dir, "meta.json").writeText(JSONObject()
+                        com.soreverse.mcp.core.AtomicWrite.text(File(dir, "plugin.py"), bytes.decodeToString())
+                        com.soreverse.mcp.core.AtomicWrite.text(File(dir, "meta.json"), JSONObject()
                             .put("schema", 1)
                             .put("name", o.optString("name", id)).put("id", id)
                             .put("version", o.optString("version", "1.0"))
@@ -309,7 +309,7 @@ internal fun SettingsExtensionsPage(t: UiText, onDest: (SettingsDest) -> Unit) {
                     withContext(Dispatchers.IO) {
                         file.copyTo(File(dir, "plugin.py"), overwrite = true)
                         if (!File(dir, "meta.json").isFile) {
-                            File(dir, "meta.json").writeText(
+                            com.soreverse.mcp.core.AtomicWrite.text(File(dir, "meta.json"), 
                                 JSONObject().put("name", id).put("id", id).put("version", "1.0")
                                     .put("source", "taffy").toString(2),
                             )
@@ -413,7 +413,7 @@ internal fun SettingsExtensionsPage(t: UiText, onDest: (SettingsDest) -> Unit) {
         val clean = id.replace(Regex("[^A-Za-z0-9_.-]"), "_").ifBlank { "plugin_${System.currentTimeMillis()}" }
         val dir = File(pluginsRoot, clean)
         dir.mkdirs()
-        File(dir, "plugin.py").writeText(
+        com.soreverse.mcp.core.AtomicWrite.text(File(dir, "plugin.py"), 
             """
 meta = {
     "name": "$name",
@@ -433,12 +433,12 @@ def run(ext):
     return "插件运行成功。编辑本文件开始你的扩展！"
 """.trim() + "\n",
         )
-        File(dir, "meta.json").writeText(
+        com.soreverse.mcp.core.AtomicWrite.text(File(dir, "meta.json"), 
             JSONObject().put("schema", 1).put("name", name.ifBlank { clean }).put("id", clean).put("version", "1.0")
                 .put("author", "taffy user").put("description", "塔菲逆核插件").put("source", "taffy")
                 .put("entry", "plugin.py").toString(2),
         )
-        File(dir, "README.md").writeText(
+        com.soreverse.mcp.core.AtomicWrite.text(File(dir, "README.md"), 
             """# $clean
 
 ${if (name.isBlank()) clean else name} —— 塔菲逆核插件。

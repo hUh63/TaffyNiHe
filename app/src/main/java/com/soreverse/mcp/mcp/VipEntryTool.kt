@@ -58,7 +58,7 @@ object VipEntryTool {
                         val script = VipEntryScanner.buildHookScript(pkg, result.findings)
                         val out = outputFile(ctx, file, args.str("outPath"), ".vip_hook.js")
                         if (args.str("outPath").isBlank() && out.parentFile?.name == "vip-scan") TempFiles.pruneProducts(out.parentFile, ".vip_hook.js")
-                        out.writeText(script)
+                        com.soreverse.mcp.core.AtomicWrite.text(out, script)
                         ok(
                             JSONObject()
                                 .put("action", "hook")
@@ -78,7 +78,7 @@ object VipEntryTool {
                         val script = VipEntryScanner.buildMinimalHookScript(pkg, result.findings)
                         val out = outputFile(ctx, file, args.str("outPath"), ".vip_min.js")
                         if (args.str("outPath").isBlank() && out.parentFile?.name == "vip-scan") TempFiles.pruneProducts(out.parentFile, ".vip_min.js")
-                        out.writeText(script)
+                        com.soreverse.mcp.core.AtomicWrite.text(out, script)
                         val top = result.findings
                             .filter { it.kind == "METHOD" && it.smaliSig.isNotBlank() }
                             .maxByOrNull { it.score }
@@ -99,7 +99,7 @@ object VipEntryTool {
                         val md = VipEntryScanner.buildReport(pkg, result)
                         val out = outputFile(ctx, file, args.str("outPath"), ".vip_report.md")
                         if (args.str("outPath").isBlank() && out.parentFile?.name == "vip-scan") TempFiles.pruneProducts(out.parentFile, ".vip_report.md")
-                        out.writeText(md)
+                        com.soreverse.mcp.core.AtomicWrite.text(out, md)
                         ok(
                             JSONObject()
                                 .put("action", "report")

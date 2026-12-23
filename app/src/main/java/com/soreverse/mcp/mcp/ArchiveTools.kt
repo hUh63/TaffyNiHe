@@ -418,7 +418,7 @@ object ArchiveTools {
                             } else {
                                 outFile.parentFile?.mkdirs()
                                 if (!outFile.exists() || overwrite) {
-                                    outFile.writeBytes(data)
+                                    com.soreverse.mcp.core.AtomicWrite.bytes(outFile, data)
                                     if (hdr.mtime > 0) outFile.setLastModified(hdr.mtime * 1000)
                                     extracted++
                                 } else skipped++

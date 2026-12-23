@@ -53,6 +53,9 @@ internal object VirtualDisplayWatch {
 
     private val lock = Any()
 
+    /** 监听文件的写入世代：loop 用它判断缓存要不要重读（只比 mtime 在同一秒的两次写里分不出来）。 */
+    @Volatile private var saveGen: Long = 0L
+
     @Volatile private var thread: Thread? = null
 
     private fun file(ctx: Context): File =
@@ -94,6 +97,9 @@ internal object VirtualDisplayWatch {
             for (w in list) arr.put(w.toJson())
             AtomicWrite.text(file(ctx), arr.toString())
         }
+        // 世代号：loop 只看 mtime 不够 —— 同一秒内的两次写（add/toggle/touch 紧挨着发生）mtime 相同，
+        // 监听列表会一直用旧缓存：新加的监听不生效、刚停用的还在触发。
+        saveGen++
     }
 
     fun list(ctx: Context): List<Watch> = synchronized(lock) { loadLocked(ctx) }
@@ -189,6 +195,7 @@ internal object VirtualDisplayWatch {
         val jobCheckedAt = HashMap<String, Long>()
         val jobExists = HashMap<String, Boolean>()
         var cachedMtime = -1L
+        var cachedGen = -1L
         var cached: List<Watch> = emptyList()
         while (true) {
             var hasEnabled = false
@@ -201,8 +208,10 @@ internal object VirtualDisplayWatch {
                 val now = System.currentTimeMillis()
                 val f = file(ctx)
                 val mt = if (f.isFile) f.lastModified() else 0L
-                if (mt != cachedMtime) {
+                val gen = saveGen
+                if (mt != cachedMtime || gen != cachedGen) {
                     cachedMtime = mt
+                    cachedGen = gen
                     cached = list(ctx)
                 }
                 val watchList = cached

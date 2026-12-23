@@ -531,3 +531,12 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 ## v1.8.61 until=gone
 
 - **`until=gone`**：`taffy_vdisplay action=until until=gone value=加载中 [timeoutSec=8] [pkg=…]` —— 与 `action=waitgone` 同一实现（返回 `gone` / `found` / `waitedMs`；`value` 亦可写 `contains`）。`until` 四态：`change` / `stable` / `activity` / `gone`。
+
+## v1.8.62 读帧空转 / 监听缓存 / 部署重推 / 模板替换
+
+- **`materialize`**：模板占位符改结构化替换（`VirtualDisplayScript.substitute`），包名里带引号不再把 JSON 弄坏；`probe/triage/cold-start` 的步骤结构与返回字段不变。
+- **`VirtualDisplayWatch`**：写入世代号 `saveGen` 参与缓存判定（`mtime + gen`），同一秒内 add/toggle/touch 后 loop 立刻看到新列表。
+- **`VdStreamMain` mirror**：读帧返回 null 时 4ms 退避并计连续失败，>30 帧结束镜像路线（交客户端重连/回落），不再无 pace 空转。
+- **`deploy()`**：`vd_prefs/deploy_stamp` 记住已部署指纹；冷启动同指纹只做 1 次 `test -s` 校验，不重推 44KB 脚本。
+- **`readRemote`**：单块预分配 + 单遍 base64 去空白；块读不满直接失败（不再 skip 错位读花数据）。
+- **页面**：`askAi` / `launchRun` 的 busy 改 `finally` 复位。

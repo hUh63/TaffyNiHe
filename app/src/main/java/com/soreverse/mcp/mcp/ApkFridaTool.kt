@@ -119,8 +119,8 @@ Java.perform(function () {
                 .put("type", "script")
                 .put("path", "./$SCRIPT_LIB")
                 .put("on_change", "reload"))
-        File(libDir, CONFIG_LIB).writeText(config.toString(2))
-        File(libDir, SCRIPT_LIB).writeText(scriptText)
+        com.soreverse.mcp.core.AtomicWrite.text(File(libDir, CONFIG_LIB), config.toString(2))
+        com.soreverse.mcp.core.AtomicWrite.text(File(libDir, SCRIPT_LIB), scriptText)
 
         val manifest = File(dir, "AndroidManifest.xml")
         var manifestChanged = false
@@ -232,7 +232,7 @@ Java.perform(function () {
         )
         val at = if (prologueLine >= 0) prologueLine + 1 else (if (localsLine >= 0) localsLine + 1 else insertAt + 1)
         lines.addAll(at, inject)
-        smaliFile.writeText(lines.joinToString("\n"))
+        com.soreverse.mcp.core.AtomicWrite.text(smaliFile, lines.joinToString("\n"))
 
         return ok(JSONObject()
             .put("action", "patch_entry")

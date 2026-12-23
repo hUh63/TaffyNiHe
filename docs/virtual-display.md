@@ -527,3 +527,7 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 
 - **`waitgone` 回 `found`**：结果同时带 `found`（= `gone`），脚本里 `waitgone` 后可直接 `{"action":"expect","want":"found"}` 断言「文字已消失」；`expectPass` 文档与 `attemptOnce` 注释同步。
 - **报告表格**：步骤说明里的换行压成空格，避免截断 Markdown 表格。
+
+## v1.8.61 until=gone
+
+- **`until=gone`**：`taffy_vdisplay action=until until=gone value=加载中 [timeoutSec=8] [pkg=…]` —— 与 `action=waitgone` 同一实现（返回 `gone` / `found` / `waitedMs`；`value` 亦可写 `contains`）。`until` 四态：`change` / `stable` / `activity` / `gone`。

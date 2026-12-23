@@ -69,7 +69,7 @@ object ApkEditTools {
                         val oldPkg = Regex("package=\"([^\"]+)\"").find(xml)?.groupValues?.get(1) ?: ""
                         val renamed = xml.replaceFirst("package=\"$oldPkg\"", "package=\"$pkg\"")
                         if (renamed == xml) return err("NO_CHANGE", "manifest 中未找到 package=\"$oldPkg\"，未写入", "oldPackage", oldPkg)
-                        manifest.writeText(renamed)
+                        com.soreverse.mcp.core.AtomicWrite.text(manifest, renamed)
                         ok(JSONObject().put("action", "rename_package").put("oldPackage", oldPkg).put("newPackage", pkg).put("hint", "包名已改,需检查引用旧包名的地方"))
                     }
                     "add_permission" -> {
@@ -79,7 +79,7 @@ object ApkEditTools {
                         val mutated = xml.replaceFirst("</manifest>", "    <uses-permission android:name=\"$perm\" />\n</manifest>")
                         // 没命中反而写回同样内容还报 success，客户端会以为权限加上了
                         if (mutated == xml) return err("NO_CHANGE", "manifest 中未找到 </manifest>，未写入", "permission", perm)
-                        manifest.writeText(mutated)
+                        com.soreverse.mcp.core.AtomicWrite.text(manifest, mutated)
                         ok(JSONObject().put("action", "add_permission").put("permission", perm))
                     }
                     "remove_permission" -> {
@@ -87,7 +87,7 @@ object ApkEditTools {
                         if (perm.isBlank()) return err("INVALID_ARGUMENT", "remove_permission 需要 permission 参数", "permission", "")
                         val mutated = xml.replace(Regex("\\s*<uses-permission android:name=\"$perm\"\\s*/>\\s*\\n?"), "")
                         if (mutated == xml) return err("NOT_FOUND", "manifest 中没有该权限: $perm", "permission", perm)
-                        manifest.writeText(mutated)
+                        com.soreverse.mcp.core.AtomicWrite.text(manifest, mutated)
                         ok(JSONObject().put("action", "remove_permission").put("permission", perm))
                     }
                     "add_component" -> {
@@ -104,7 +104,7 @@ object ApkEditTools {
                         val mutated = xml.replaceFirst("</application>", "        $tag\n    </application>")
                         if (mutated == xml) return err("NO_CHANGE", "manifest 中未找到 </application>，未写入", "componentName", name)
                         xml = mutated
-                        manifest.writeText(xml)
+                        com.soreverse.mcp.core.AtomicWrite.text(manifest, xml)
                         ok(JSONObject().put("action", "add_component").put("type", type).put("name", name))
                     }
                     "remove_component" -> {
@@ -125,7 +125,7 @@ object ApkEditTools {
                         if (mutated == xml) {
                             return err("NOT_FOUND", "manifest 中没有该组件: $name", "componentName", name)
                         }
-                        manifest.writeText(mutated)
+                        com.soreverse.mcp.core.AtomicWrite.text(manifest, mutated)
                         ok(JSONObject().put("action", "remove_component").put("name", name))
                     }
                     "set_debuggable" -> {
@@ -135,7 +135,7 @@ object ApkEditTools {
                         } else {
                             xml = xml.replaceFirst("<application", "<application android:debuggable=\"$dbg\"")
                         }
-                        manifest.writeText(xml)
+                        com.soreverse.mcp.core.AtomicWrite.text(manifest, xml)
                         ok(JSONObject().put("action", "set_debuggable").put("debuggable", dbg))
                     }
                     "set_exported" -> {
@@ -164,7 +164,7 @@ object ApkEditTools {
                         if (xml == before) {
                             return err("NOT_FOUND", "manifest 中没有该组件: $name", "componentName", name)
                         }
-                        manifest.writeText(xml)
+                        com.soreverse.mcp.core.AtomicWrite.text(manifest, xml)
                         ok(JSONObject().put("action", "set_exported").put("component", name).put("exported", exp))
                     }
                     else -> err("UNKNOWN_ACTION", "未知 action: $action", "action", action)

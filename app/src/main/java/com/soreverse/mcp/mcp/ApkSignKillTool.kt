@@ -268,7 +268,7 @@ object ApkSignKillTool {
                         .put("returnType", returnType(block.sigLine)))
                     total++
                 }
-                if (!dryRun) f.writeText(working)
+                if (!dryRun) com.soreverse.mcp.core.AtomicWrite.text(f, working)
             }
 
             return ok(JSONObject()

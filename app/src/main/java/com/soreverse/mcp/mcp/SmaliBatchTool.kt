@@ -206,7 +206,7 @@ object SmaliBatchTool {
                     // 只在没有备份时创建：apkPath 是「就地改写」的目标，第二次 rebuild 时它已经是
                     // 改过的产物，overwrite=true 会把真正的原始包覆盖掉（回退拿到半改产物）。
                     if (!backup.exists()) File(apkPath).copyTo(backup, overwrite = false)
-                    File(apkPath).writeBytes(bytes)
+                    com.soreverse.mcp.core.AtomicWrite.bytes(File(apkPath), bytes)
                     ok(JSONObject()
                         .put("action", "rebuild")
                         .put("mode", "single.dex")
@@ -329,7 +329,7 @@ object SmaliBatchTool {
                         val replaced = text.replace(refOldInner, refNewInner).replace(refOldSelf, refNewSelf)
                         if (replaced != text) {
                             val refs = countOccurrences(text, refOldInner) + countOccurrences(text, refOldSelf)
-                            f.writeText(replaced)
+                            com.soreverse.mcp.core.AtomicWrite.text(f, replaced)
                             totalFiles++; totalRefs += refs
                         }
                     }
@@ -419,7 +419,7 @@ object SmaliBatchTool {
                             if (before != replaced) defs = 1
                         }
                         if (replaced != text) {
-                            f.writeText(replaced)
+                            com.soreverse.mcp.core.AtomicWrite.text(f, replaced)
                             totalFiles++; totalRefs += refs; totalDefs += defs
                         }
                     }
@@ -456,7 +456,7 @@ object SmaliBatchTool {
                 }
                 manifest.put("files", files)
                 val mf = File(workRoot, "manifest.json")
-                mf.writeText(manifest.toString(), Charsets.UTF_8)
+                com.soreverse.mcp.core.AtomicWrite.text(mf, manifest.toString())
                 mf.absolutePath
             }.getOrElse { "" }
         }

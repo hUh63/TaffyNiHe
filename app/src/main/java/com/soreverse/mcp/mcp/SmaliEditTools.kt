@@ -233,7 +233,7 @@ object SmaliEditTools {
                 val smaliFile = File(outDir, className.replace('.', '/') + ".smali")
                 val parentDir = smaliFile.parentFile
                 if (parentDir != null && !parentDir.exists()) parentDir.mkdirs()
-                smaliFile.writeText(smaliCode)
+                com.soreverse.mcp.core.AtomicWrite.text(smaliFile, smaliCode)
 
                 // 4. smali → dex 重编
                 val newDex = File.createTempFile("recompiled_", ".dex")
@@ -351,7 +351,7 @@ object SmaliEditTools {
                     outDir.deleteRecursively()
                     return err("INSTRUCTION_NOT_FOUND", "方法 $method 中未找到指令: $from (第 $occurrence 处)", "from", from)
                 }
-                smaliFile.writeText(patched)
+                com.soreverse.mcp.core.AtomicWrite.text(smaliFile, patched)
 
                 // 3. smali → dex 重编
                 val newDex = File.createTempFile("recompiled_", ".dex")
@@ -457,7 +457,7 @@ object SmaliEditTools {
                             } else {
                                 replaceAllStringLiteral(text, escapedOld, escapedNew)
                             }
-                            if (patched != null) { smaliFile.writeText(patched); dexChanged = true }
+                            if (patched != null) { com.soreverse.mcp.core.AtomicWrite.text(smaliFile, patched); dexChanged = true }
                         }
                         if (!dexChanged) { outDir.deleteRecursively(); continue }
 
@@ -673,7 +673,7 @@ object SmaliEditTools {
                         replaceAllStringLiteral(text, escapedOld, escapedNew)
                     }
                     if (patched != null) {
-                        f.writeText(patched)
+                        com.soreverse.mcp.core.AtomicWrite.text(f, patched)
                         replaced += if (newString.isEmpty()) 1 else (patched.split(newString).size - 1).coerceAtLeast(1)
                     }
                 }

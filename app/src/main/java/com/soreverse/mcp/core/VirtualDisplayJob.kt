@@ -679,8 +679,16 @@ internal object VirtualDisplayJob {
         }
         val n = limit.coerceIn(1, MAX_LOG)
         val out = JSONArray()
-        val from = if (arr.length() > n) arr.length() - n else 0
-        for (i in from until arr.length()) out.put(arr.optJSONObject(i))
+        if (sinceSeq <= 0L) {
+            // 首次拉取（sinceSeq=0）：取最近的 n 条
+            val from = if (arr.length() > n) arr.length() - n else 0
+            for (i in from until arr.length()) out.put(arr.optJSONObject(i))
+        } else {
+            // 增量拉取必须取 sinceSeq 之后「最早」的 n 条：旧实现固定取最后 n 条，一次新日志超过
+            // limit（重试/周期轮里一步紧接着一步）时前面那截被永久跳过（seq 已推进到末尾），UI 日志缺行。
+            val cnt = minOf(arr.length(), n)
+            for (i in 0 until cnt) out.put(arr.optJSONObject(i))
+        }
         if (out.length() > 0) last = out.optJSONObject(out.length() - 1)?.optLong("seq") ?: last
         return JSONObject()
             .put("runId", run.runId)

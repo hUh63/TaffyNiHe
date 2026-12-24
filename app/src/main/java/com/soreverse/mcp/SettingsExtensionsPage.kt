@@ -307,7 +307,7 @@ internal fun SettingsExtensionsPage(t: UiText, onDest: (SettingsDest) -> Unit) {
                     val dir = File(pluginsRoot, id)
                     dir.mkdirs()
                     withContext(Dispatchers.IO) {
-                        file.copyTo(File(dir, "plugin.py"), overwrite = true)
+                        com.soreverse.mcp.core.AtomicWrite.copyFrom(File(dir, "plugin.py"), file)
                         if (!File(dir, "meta.json").isFile) {
                             com.soreverse.mcp.core.AtomicWrite.text(File(dir, "meta.json"), 
                                 JSONObject().put("name", id).put("id", id).put("version", "1.0")

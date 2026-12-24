@@ -540,3 +540,10 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 - **`deploy()`**：`vd_prefs/deploy_stamp` 记住已部署指纹；冷启动同指纹只做 1 次 `test -s` 校验，不重推 44KB 脚本。
 - **`readRemote`**：单块预分配 + 单遍 base64 去空白；块读不满直接失败（不再 skip 错位读花数据）。
 - **页面**：`askAi` / `launchRun` 的 busy 改 `finally` 复位。
+
+## v1.8.63 增量日志 / waitact 计时 / 像素断言内存 / ui 断言错分类
+
+- **`joblog`**：`sinceSeq > 0` 时取 `sinceSeq` 之后最早的 `limit` 条（旧实现取最后 `limit` 条 → 一次新日志超限时中间被永久跳过）；`sinceSeq = 0` 仍取最近 `limit` 条。
+- **`waitact`**：设备侧按「累计睡眠 vs 墙钟」取大值计时，不再被每轮 dumpsys 拖长超时。
+- **`assert type=pixel`**：`BitmapRegionDecoder` 只解 1×1 区域（回落整图），不再为 1 个像素解 10MB 位图。
+- **`assert type=ui`**：仅 `dump_failed` / `dump_empty` 报 `UI_DUMP_FAILED`，`no_display` / `no_privileged_channel` 按真实错误码返回。

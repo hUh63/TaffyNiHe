@@ -131,23 +131,18 @@ internal object VirtualDisplayScript {
                 if (txt.contains(needle)) true to "命中「${needle.take(40)}」" else false to "未命中「${needle.take(40)}」"
             }
             "pixel" -> {
-                val bmp = decode(path) ?: return false to "图片无法解码：$path"
-                try {
-                    val x = step.optInt("x", -1)
-                    val y = step.optInt("y", -1)
-                    if (x < 0 || y < 0) return false to "pixel 断言需要 x / y"
-                    val actual = ScreenLuma.pixelAt(bmp, x, y)
-                        ?: return false to "坐标越界（${bmp.width}x${bmp.height}）"
-                    val expect = ScreenLuma.parseHexColor(step.optString("color"))
-                        ?: return false to "color 需要 RRGGBB"
-                    val tol = step.optInt("tolerance", 24)
-                    if (ScreenLuma.colorMatches(actual, expect, tol)) {
-                        true to "#%06X ≈ #%06X".format(actual and 0xFFFFFF, expect and 0xFFFFFF)
-                    } else {
-                        false to "颜色不符：#%06X vs #%06X（容差 $tol）".format(actual and 0xFFFFFF, expect and 0xFFFFFF)
-                    }
-                } finally {
-                    bmp.recycle()
+                val x = step.optInt("x", -1)
+                val y = step.optInt("y", -1)
+                if (x < 0 || y < 0) return false to "pixel 断言需要 x / y"
+                // 只解这一个像素：整张 1080x2400 解成 ARGB 要 10MB，区域解码只要几十字节
+                val actual = decodePixel(path, x, y) ?: return false to "坐标越界或图片无法解码：$path"
+                val expect = ScreenLuma.parseHexColor(step.optString("color"))
+                    ?: return false to "color 需要 RRGGBB"
+                val tol = step.optInt("tolerance", 24)
+                if (ScreenLuma.colorMatches(actual, expect, tol)) {
+                    true to "#%06X ≈ #%06X".format(actual and 0xFFFFFF, expect and 0xFFFFFF)
+                } else {
+                    false to "颜色不符：#%06X vs #%06X（容差 $tol）".format(actual and 0xFFFFFF, expect and 0xFFFFFF)
                 }
             }
             "notblack" -> {
@@ -225,6 +220,38 @@ internal object VirtualDisplayScript {
         "found" -> lastOk && lastFound
         "notfound", "not_found" -> lastOk && !lastFound
         else -> lastOk
+    }
+
+    /**
+     * 只解 (x,y) 这一个像素（BitmapRegionDecoder，几十字节）；区域解码不可用/越界时回落整图解码。
+     * 原来 pixel 断言直接解整张图：1080x2400 的 ARGB 是 10MB，一条断言就吃掉一屏内存。
+     */
+    private fun decodePixel(path: String, x: Int, y: Int): Int? {
+        if (!File(path).isFile) return null
+        val byRegion = runCatching {
+            val d = android.graphics.BitmapRegionDecoder.newInstance(path, false)
+            try {
+                val one = d.decodeRegion(android.graphics.Rect(x, y, x + 1, y + 1), null)
+                if (one == null) {
+                    null
+                } else {
+                    try {
+                        ScreenLuma.pixelAt(one, 0, 0)
+                    } finally {
+                        one.recycle()
+                    }
+                }
+            } finally {
+                runCatching { d.recycle() }
+            }
+        }.getOrNull()
+        if (byRegion != null) return byRegion
+        val bmp = decode(path) ?: return null
+        return try {
+            ScreenLuma.pixelAt(bmp, x, y)
+        } finally {
+            bmp.recycle()
+        }
     }
 
     /** 解码图片；[maxWidth] > 0 时按 2 的幂采样到接近该宽度（亮度统计用，省内存/解码时间）。 */

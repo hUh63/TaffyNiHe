@@ -524,7 +524,27 @@ object VirtualDisplayTool {
                 val needle = step.optString("contains").ifBlank { step.optString("text") }
                 if (needle.isBlank()) return err("ARGUMENT_REQUIRED", "ui 断言需要 contains", "contains", "")
                 val r = VirtualDisplay.uiContains(ctx.context, needle, step.optString("pkg"))
-                if (!r.optBoolean("ok", true)) return err("UI_DUMP_FAILED", "界面层级 dump 失败（部分 ROM 不支持）", "pkg", step.optString("pkg"))
+                if (!r.optBoolean("ok", true)) {
+                    // no_display / no_privileged_channel 不是「dump 失败」：原来一律报 UI_DUMP_FAILED，
+                    // 会让人误以为是 ROM 不支持 uiautomator
+                    val code = r.optString("error").ifBlank { "VDISPLAY_FAILED" }
+                    if (code == "dump_failed" || code == "dump_empty") {
+                        return err(
+                            "UI_DUMP_FAILED", "界面层级 dump 失败（部分 ROM 不支持）",
+                            "pkg", step.optString("pkg"), "cause" to code,
+                        )
+                    }
+                    return err(
+                        code.uppercase(),
+                        when (code) {
+                            "no_display" -> "虚拟屏未运行（先 action=start）"
+                            "no_privileged_channel" -> "没有 root / Shizuku 通道"
+                            "needle_required" -> "ui 断言需要 contains"
+                            else -> "界面查询失败：$code"
+                        },
+                        "pkg", step.optString("pkg"),
+                    )
+                }
                 return if (r.optBoolean("found", false)) {
                     ok(JSONObject().put("detail", "界面含「${needle.take(40)}」"))
                 } else {

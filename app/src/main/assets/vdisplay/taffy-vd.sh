@@ -647,6 +647,7 @@ waitact)
   [ "$T" -lt 2 ] 2>/dev/null && T=2
   WP=$3
   WA=$4
+  T0=$(date +%s)
   EL=0
   while [ $EL -lt $((T * 1000)) ]; do
     D=""
@@ -665,7 +666,11 @@ waitact)
       esac
     fi
     sleep 0.4
+    # 真实经过时间：原来只 EL+=400，漏掉每轮 dumpsys 的耗时（30~100ms），T=15 时实际要等 17 秒多。
+    # 取「累计睡眠」与「墙钟」的较大值：既不会被 dumpsys 拖长，也不会因 date 只有 1s 粒度而拖长。
+    ELW=$(( ($(date +%s) - T0) * 1000 ))
     EL=$((EL + 400))
+    [ "$ELW" -gt "$EL" ] && EL=$ELW
   done
   echo "OK=true"; echo "FOUND=0"; echo "WAITED=$EL"; exit 0
   ;;

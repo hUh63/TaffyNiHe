@@ -1,3 +1,14 @@
+## 塔菲逆核 v1.8.63 —— 虚拟屏排查（增量日志丢行 / waitact 超时漂移 / 像素断言内存 / ui 断言错分类）+ 杂项
+
+### 虚拟屏
+- **`joblog` 增量拉取丢行**：`VirtualDisplayJob.logs` 在 `sinceSeq > 0` 时旧实现固定取「最后 limit 条」——一次新日志超过 limit（重试/周期轮里连续多步）时前面那截被永久跳过（`seq` 已推进到末尾），UI 日志缺行。改为 `sinceSeq > 0` 取 `sinceSeq` 之后**最早**的 limit 条；`sinceSeq = 0` 仍取最近 limit 条。
+- **`waitact` 超时漂移**：设备侧循环只 `EL += 400`，漏掉每轮 `dumpsys` 的 30~100ms；`timeoutSec=15` 实际会等 17 秒多。改为取「累计睡眠」与「墙钟」的较大值，既不低估也不被 `date +%s` 的 1s 粒度拖长。
+- **`assert type=pixel` 内存**：原来为读一个像素把整张截图解成 ARGB（1080x2400 ≈ 10MB）。改用 `BitmapRegionDecoder` 只解 1×1 区域（几十字节），区域解码不可用/越界时回落整图解码。
+- **`assert type=ui` 错分类**：`no_display` / `no_privileged_channel` 原来一律报 `UI_DUMP_FAILED`（像是 ROM 不支持 uiautomator）。现在只有 `dump_failed` / `dump_empty` 才是 `UI_DUMP_FAILED`，其余按真实错误码返回（`NO_DISPLAY` 等）并给出中文说明。
+
+### 核心 / MCP
+- 扩展安装的 `plugin.py` 复制改 `AtomicWrite.copyFrom`（复制中断不再留下半截插件，与上一批原子写收口同口径）。
+
 ## 塔菲逆核 v1.8.62 —— 虚拟屏排查（读帧空转/监听缓存/部署重推/模板替换）+ 原子写第二批 + 内存
 
 ### 虚拟屏

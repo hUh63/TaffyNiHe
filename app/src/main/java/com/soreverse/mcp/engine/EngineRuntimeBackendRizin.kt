@@ -3,6 +3,7 @@ package com.soreverse.mcp.engine
 import com.soreverse.mcp.core.MemoryPressure
 import com.soreverse.mcp.core.SettingsStore
 import com.soreverse.mcp.core.RzCmdKind
+import com.soreverse.mcp.core.RustCore
 import com.soreverse.mcp.core.classifyRzCommand
 import com.soreverse.mcp.core.err
 import com.soreverse.mcp.core.ok
@@ -733,8 +734,17 @@ private fun EngineRuntime.fallbackByteSearch(bytes: ByteArray, elf: ElfFile, pat
     val boundedStart = start.coerceIn(0, bytes.size)
     val boundedEnd = end.coerceIn(boundedStart, bytes.size)
     val hits = JSONArray()
-    var pos = boundedStart
     val maxHits = 5000
+    // Rust 路径：pin 整份字节做掩码匹配（首字节预筛），返回命中偏移；不可用/异常时走下面的 Kotlin 循环
+    val rustHits = RustCore.byteSearch(bytes, parsed.values, parsed.masks, boundedStart, boundedEnd, maxHits)
+    if (rustHits != null) {
+        for (pos in rustHits) {
+            val va = offsetToVa(elf, pos.toLong())
+            hits.put(JSONObject().put("fileOffset", hex(pos.toLong())).put("va", va?.let(::hex) ?: JSONObject.NULL).put("section", sectionForOffset(elf, pos.toLong())?.name ?: "").put("length", parsed.size))
+        }
+        return hits
+    }
+    var pos = boundedStart
     while (pos <= boundedEnd - parsed.size && hits.length() < maxHits) {
         if (parsed.matchesAt(bytes, pos)) {
             val va = offsetToVa(elf, pos.toLong())

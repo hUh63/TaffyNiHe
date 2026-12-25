@@ -1,5 +1,6 @@
 package com.soreverse.mcp.mcp
 
+import com.soreverse.mcp.core.RustCore
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -52,6 +53,7 @@ internal object ToolNameSuggestion {
     }
 
     fun suggest(name: String, known: Collection<String>, limit: Int = MAX_SUGGESTIONS): List<String> {
+        RustCore.suggestNames(name, known, limit)?.let { return it }
         val n = norm(name)
         if (n.isEmpty()) return emptyList()
         val scored = ArrayList<Pair<String, Int>>()

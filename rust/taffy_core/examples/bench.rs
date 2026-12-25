@@ -1,0 +1,86 @@
+//! Rust 核心库收益基准（`cargo run --release --example bench`）。
+//!
+//! 输出各算法的吞吐/耗时，用于和 Kotlin 侧实现对比（同机 x86 基准；
+//! 在 Android 上以「同样算法、同样数据」横向对比，量级一致）。
+
+use std::time::Instant;
+use taffy_core::{bytesearch, crc32, toolname, vscript};
+
+fn main() {
+    // 10 MiB pseudo-random 数据（模拟一份 libxxx.so）
+    let mut data = vec![0u8; 10 * 1024 * 1024];
+    let mut seed: u32 = 0x1234_5678;
+    for b in data.iter_mut() {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        *b = (seed >> 24) as u8;
+    }
+    let mbps = |bytes: usize, secs: f64| -> f64 {
+        if secs <= 0.0 {
+            0.0
+        } else {
+            bytes as f64 / secs / 1_048_576.0
+        }
+    };
+
+    // --- CRC32（10 MiB）
+    for _ in 0..2 {
+        std::hint::black_box(crc32::crc32(&data));
+    }
+    let t = Instant::now();
+    let mut acc: u32 = 0;
+    let rounds = 10;
+    for _ in 0..rounds {
+        acc ^= crc32::crc32(&data);
+    }
+    let secs = t.elapsed().as_secs_f64() / rounds as f64;
+    println!(
+        "crc32   10 MiB: {:.2} ms  ({:.0} MiB/s)  acc=0x{:08x}",
+        secs * 1000.0,
+        mbps(data.len(), secs),
+        acc
+    );
+
+    // --- 通配符字节搜索（10 MiB，命中 ~0 的 3 字节模式）
+    let values = [0x11u8, 0x22, 0x33];
+    let masks = [0xFFu8, 0xF0, 0xFF];
+    let t = Instant::now();
+    let hits = bytesearch::search(&data, &values, &masks, 0, data.len(), 5000);
+    let secs = t.elapsed().as_secs_f64();
+    println!(
+        "search  10 MiB: {:.2} ms  ({:.0} MiB/s)  hits={}",
+        secs * 1000.0,
+        mbps(data.len(), secs),
+        hits.len()
+    );
+
+    // --- 工具名纠错（200 个候选 × 2000 次查询）
+    let known: Vec<String> = (0..200).map(|i| format!("taffy_so_tool_{:03}", i)).collect();
+    let t = Instant::now();
+    let mut total = 0usize;
+    for i in 0..2000 {
+        let q = format!("so-tool-{:03}x", i % 200);
+        total += toolname::suggest(&q, &known, 3).len();
+    }
+    let secs = t.elapsed().as_secs_f64();
+    println!(
+        "suggest 2000 queries: {:.2} ms  ({} suggestions)",
+        secs * 1000.0,
+        total
+    );
+
+    // --- 虚拟屏占位符替换（1024 字符串）
+    let raw = "cap-{{name}}-{{n}}.png";
+    let keys = ["name", "n"];
+    let values = ["demo", "7"];
+    let t = Instant::now();
+    let mut len = 0usize;
+    for _ in 0..1024 {
+        len += vscript::interpolate(raw, &keys, &values).len();
+    }
+    let secs = t.elapsed().as_secs_f64();
+    println!(
+        "interpolate 1024 strings: {:.2} ms  ({} bytes)",
+        secs * 1000.0,
+        len
+    );
+}

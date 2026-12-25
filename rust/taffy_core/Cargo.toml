@@ -1,0 +1,10 @@
+[package]
+name = "taffy_core"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "TaffyNiHe Rust core: pure algorithms (zero external dependencies), JNI cdylib"
+
+[lib]
+name = "taffy_core"
+crate-type = ["cdylib", "rlib"]

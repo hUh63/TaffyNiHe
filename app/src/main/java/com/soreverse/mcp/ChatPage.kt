@@ -1,5 +1,7 @@
 package com.soreverse.mcp
 
+import com.soreverse.mcp.core.runCatchingCancellable
+
 import android.os.SystemClock
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -330,7 +332,7 @@ internal fun ChatPage(
         }.getOrDefault(0L)
         val sid = ChatMemory.sessionId.value.takeIf { it != 0L } ?: saved
         if (sid != 0L) {
-            val s = withContext(Dispatchers.IO) { runCatching { AiChatStore.load(context, sid) }.getOrNull() }
+            val s = withContext(Dispatchers.IO) { runCatchingCancellable { AiChatStore.load(context, sid) }.getOrNull() }
             if (s != null && messages.isEmpty()) {
                 messages = s.messages.map { toUi(it) }
                 ChatMemory.sessionId.value = s.id
@@ -341,7 +343,7 @@ internal fun ChatPage(
 
     LaunchedEffect(showHistory) {
         if (showHistory) {
-            sessions = withContext(Dispatchers.IO) { runCatching { AiChatStore.list(context) }.getOrDefault(emptyList()) }
+            sessions = withContext(Dispatchers.IO) { runCatchingCancellable { AiChatStore.list(context) }.getOrDefault(emptyList()) }
         }
     }
 

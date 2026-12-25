@@ -515,7 +515,7 @@ internal fun VirtualDisplayPage(
                     val s = f?.shot
                     if (f?.changed == true && s != null) {
                         val b = withContext(Dispatchers.IO) {
-                            runCatching { BitmapFactory.decodeFile(s.file.absolutePath) }.getOrNull()
+                            runCatchingCancellable { BitmapFactory.decodeFile(s.file.absolutePath) }.getOrNull()
                         }
                         if (b != null) {
                             shot = s

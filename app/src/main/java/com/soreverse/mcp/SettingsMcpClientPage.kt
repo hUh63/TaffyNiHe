@@ -1,5 +1,7 @@
 package com.soreverse.mcp
 
+import com.soreverse.mcp.core.runCatchingCancellable
+
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
@@ -67,8 +69,8 @@ internal fun SettingsMcpClientPage(t: UiText) {
     var message by remember { mutableStateOf("") }
 
     suspend fun callTool(args: JSONObject): JSONObject? = withContext(Dispatchers.IO) {
-        runCatching {
-            val h = ToolCatalog.byName["taffy_mcp_client"] ?: return@runCatching null
+        runCatchingCancellable {
+            val h = ToolCatalog.byName["taffy_mcp_client"] ?: return@runCatchingCancellable null
             h.handle(ToolContext(context, SettingsStore(context), EngineProvider.get(context), null), args)
         }.getOrNull()
     }

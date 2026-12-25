@@ -1,5 +1,7 @@
 package com.soreverse.mcp
 
+import com.soreverse.mcp.core.runCatchingCancellable
+
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
@@ -867,7 +869,7 @@ internal fun AutomationCard(
                                 // 会把打开报告的点击卡住
                                 val bmpState = produceState<Bitmap?>(initialValue = null, key1 = p) {
                                     value = withContext(Dispatchers.IO) {
-                                        runCatching { BitmapFactory.decodeFile(p) }.getOrNull()
+                                        runCatchingCancellable { BitmapFactory.decodeFile(p) }.getOrNull()
                                     }
                                 }
                                 val bmp = bmpState.value

@@ -1,5 +1,7 @@
 package com.soreverse.mcp
 
+import com.soreverse.mcp.core.runCatchingCancellable
+
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -124,7 +126,7 @@ internal fun CommandHubScreen(
     LaunchedEffect(running, settings.port) {
         endpoints = if (running) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                runCatching { filteredEndpoints(context, settings, settings.port) }.getOrDefault(emptyList())
+                runCatchingCancellable { filteredEndpoints(context, settings, settings.port) }.getOrDefault(emptyList())
             }
         } else {
             emptyList()

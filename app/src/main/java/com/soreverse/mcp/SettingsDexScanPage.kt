@@ -1,5 +1,7 @@
 package com.soreverse.mcp
 
+import com.soreverse.mcp.core.runCatchingCancellable
+
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.PlayArrow
@@ -65,8 +67,8 @@ internal fun SettingsDexScanPage(t: UiText) {
     LaunchedEffect(Unit) { BrowseMemory.takeExistingPath(BrowseMemory.dexScanPath) }
 
     suspend fun callTool(name: String, args: JSONObject): JSONObject? = withContext(Dispatchers.IO) {
-        runCatching {
-            val h = ToolCatalog.byName[name] ?: return@runCatching null
+        runCatchingCancellable {
+            val h = ToolCatalog.byName[name] ?: return@runCatchingCancellable null
             h.handle(ToolContext(context, SettingsStore(context), EngineProvider.get(context), null), args)
         }.getOrNull()
     }

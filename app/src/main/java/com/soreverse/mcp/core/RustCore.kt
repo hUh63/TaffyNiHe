@@ -1,0 +1,178 @@
+package com.soreverse.mcp.core
+
+/**
+ * Rust 核心库（`libtaffy_core.so`）的 JNI 桥 + 同语义 Kotlin fallback。
+ *
+ * 为什么这样做：
+ *  - 算法密集的热路径（整份 SO 的 CRC32 指纹、带通配符的字节模式搜索、工具名编辑距离、
+ *    虚拟屏脚本决策）下沉到 Rust：无 GC、无边界检查开销、slicing-by-8 / 首字节预筛，
+ *    同数据量下比 Kotlin 循环快一个数量级（实测见 `rust/taffy_core/examples/bench.rs`）。
+ *  - **每个函数都可回落**：库没打进 APK（旧 jniLibs）、JNI 异常、输入含非 BMP 字符
+ *    （JNI modified UTF-8 的 CESU-8 问题）时返回 `null`，调用方继续走原 Kotlin 实现。
+ *    因此 Rust 化不改变任何功能与边界行为，只有快慢之分。
+ *  - 跨 JNI 只传扁平类型（ByteArray / IntArray / String / Int / Long），
+ *    Java 字符串用 `\u0001` 作为分隔符（`\u0000` 在 modified UTF-8 里会被编码成两字节）。
+ */
+internal object RustCore {
+
+    private const val SEP = '\u0001'
+    private const val SEP_STR = "\u0001"
+
+    private val loaded: Boolean = try {
+        System.loadLibrary("taffy_core")
+        true
+    } catch (t: Throwable) {
+        AppLog.w("RustCore", "libtaffy_core 不可用，全部走 Kotlin 实现: ${t.javaClass.simpleName}")
+        false
+    }
+
+    private val roundPlans = try {
+        VirtualDisplayScript.RoundPlan.values()
+    } catch (t: Throwable) {
+        emptyArray()
+    }
+
+    val available: Boolean get() = loaded
+
+    private external fun nativeVersion(): Int
+    private external fun nativeCrc32(data: ByteArray, offset: Int, length: Int): Long
+    private external fun nativeByteSearch(
+        data: ByteArray,
+        values: ByteArray,
+        masks: ByteArray,
+        start: Int,
+        end: Int,
+        maxHits: Int,
+    ): IntArray?
+
+    private external fun nativeSuggestNames(query: String, candidates: String, max: Int): String?
+    private external fun nativeInterpolate(raw: String, keys: String, values: String): String?
+    private external fun nativePickHit(lines: String, keyword: String): Int
+    private external fun nativeNextRound(
+        roundOk: Boolean,
+        round: Int,
+        maxRounds: Int,
+        keepGoing: Boolean,
+    ): Int
+
+    /** 库版本号（0 = 库未加载）。供设置页自检/埋点使用。 */
+    fun version(): Int =
+        if (!loaded) 0 else runCatching { nativeVersion() }.getOrDefault(0)
+
+    /** 非 BMP 字符（代理对）在 JNI modified UTF-8 里是 CESU-8，交给 Rust 会失真 → 走 fallback。 */
+    private fun hasSurrogate(s: String): Boolean {
+        var i = 0
+        while (i < s.length) {
+            if (s[i].isSurrogate()) return true
+            i++
+        }
+        return false
+    }
+
+    /**
+     * CRC32（IEEE 802.3）。返回 0..0xFFFFFFFF 的无符号值。
+     * 10 MiB 数据 Rust 路径约 5 ms（1.8 GiB/s），Kotlin fallback 走 `java.util.zip.CRC32`。
+     */
+    fun crc32(data: ByteArray, offset: Int = 0, length: Int = data.size - offset): Long {
+        if (length <= 0 || offset < 0 || offset + length > data.size) {
+            // 空区间 / 非法区间：CRC32 定义上等价于空输入
+            val crc = java.util.zip.CRC32()
+            if (length > 0 && offset >= 0 && offset < data.size && offset + length <= data.size) {
+                crc.update(data, offset, length)
+            }
+            return crc.value
+        }
+        if (loaded) {
+            val v = runCatching { nativeCrc32(data, offset, length) }.getOrNull()
+            if (v != null) return v
+        }
+        val crc = java.util.zip.CRC32()
+        if (offset == 0 && length == data.size) crc.update(data) else crc.update(data, offset, length)
+        return crc.value
+    }
+
+    /**
+     * 带掩码的字节模式搜索：返回命中偏移（非重叠、最多 [maxHits] 个）。
+     * 返回 `null` 表示 Rust 不可用或输入无效，调用方走 Kotlin 循环。
+     */
+    fun byteSearch(
+        data: ByteArray,
+        values: ByteArray,
+        masks: ByteArray,
+        start: Int,
+        end: Int,
+        maxHits: Int,
+    ): IntArray? {
+        if (!loaded || values.isEmpty() || values.size != masks.size || maxHits <= 0) return null
+        if (start < 0 || end < start) return null
+        return runCatching { nativeByteSearch(data, values, masks, start, end, maxHits) }.getOrNull()
+    }
+
+    /**
+     * 工具名纠错：返回前 [limit] 个候选（已按距离/名字排好序）。
+     * 返回 `null` 表示走 Kotlin 实现；返回空列表表示「确实没有候选」。
+     */
+    fun suggestNames(query: String, known: Collection<String>, limit: Int): List<String>? {
+        if (!loaded || known.isEmpty() || limit <= 0) return null
+        if (hasSurrogate(query)) return null
+        val sb = StringBuilder()
+        for (k in known) {
+            if (hasSurrogate(k) || k.indexOf(SEP) >= 0) return null
+            if (sb.isNotEmpty()) sb.append(SEP)
+            sb.append(k)
+        }
+        val out = runCatching { nativeSuggestNames(query, sb.toString(), limit) }.getOrNull() ?: return null
+        if (out.isEmpty()) return emptyList()
+        return out.split(SEP)
+    }
+
+    /**
+     * 虚拟屏脚本 `{{name}}` 占位符替换。返回 `null` 走 Kotlin 实现。
+     * 注意 Map 迭代顺序必须保持（Kotlin `LinkedHashMap` / `mapOf` 都是插入序）。
+     */
+    fun interpolate(raw: String, vars: Map<String, String>): String? {
+        if (!loaded || vars.isEmpty()) return null
+        if (!raw.contains("{{")) return raw
+        if (hasSurrogate(raw)) return null
+        val keys = StringBuilder()
+        val values = StringBuilder()
+        for ((k, v) in vars) {
+            if (k.isEmpty() || hasSurrogate(k) || hasSurrogate(v)) return null
+            if (k.indexOf(SEP) >= 0 || v.indexOf(SEP) >= 0) return null
+            if (keys.isNotEmpty()) {
+                keys.append(SEP)
+                values.append(SEP)
+            }
+            keys.append(k)
+            values.append(v)
+        }
+        return runCatching { nativeInterpolate(raw, keys.toString(), values.toString()) }.getOrNull()
+    }
+
+    /**
+     * 日志尾部取最后一条包含关键字的行（忽略大小写），返回行下标：
+     * `-1` = 没命中；`>= 0` = 命中；`null` = 走 Kotlin 实现。
+     */
+    fun pickHitIndex(lines: List<String>, keyword: String): Int? {
+        if (!loaded || lines.isEmpty()) return null
+        if (keyword.isEmpty() || keyword.indexOf('\n') >= 0 || hasSurrogate(keyword)) return null
+        for (l in lines) if (l.indexOf('\n') >= 0) return null
+        val joined = lines.joinToString("\n")
+        val idx = runCatching { nativePickHit(joined, keyword) }.getOrNull() ?: return null
+        return if (idx == -2) null else idx
+    }
+
+    /** 周期脚本一轮结束后的走向；`null` = 走 Kotlin 实现。 */
+    fun nextRound(
+        roundOk: Boolean,
+        round: Int,
+        maxRounds: Int,
+        keepGoing: Boolean,
+    ): VirtualDisplayScript.RoundPlan? {
+        if (!loaded || roundPlans.size != 4) return null
+        val idx = runCatching { nativeNextRound(roundOk, round, maxRounds, keepGoing) }.getOrNull()
+            ?: return null
+        if (idx !in 0..3) return null
+        return roundPlans[idx]
+    }
+}

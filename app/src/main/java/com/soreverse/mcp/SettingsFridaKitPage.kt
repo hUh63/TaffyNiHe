@@ -1,5 +1,7 @@
 package com.soreverse.mcp
 
+import com.soreverse.mcp.core.runCatchingCancellable
+
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -74,8 +76,8 @@ internal fun SettingsFridaKitPage(t: UiText) {
     var message by remember { mutableStateOf("") }
 
     suspend fun callTool(name: String, args: JSONObject): JSONObject? = withContext(Dispatchers.IO) {
-        runCatching {
-            val h = ToolCatalog.byName[name] ?: return@runCatching null
+        runCatchingCancellable {
+            val h = ToolCatalog.byName[name] ?: return@runCatchingCancellable null
             val tcx = ToolContext(context, SettingsStore(context), EngineProvider.get(context), null)
             h.handle(tcx, args)
         }.getOrNull()

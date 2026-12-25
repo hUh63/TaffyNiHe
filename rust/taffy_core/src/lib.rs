@@ -1,0 +1,256 @@
+//! TaffyNiHe Rust 核心库（`libtaffy_core.so`）。
+//!
+//! 设计约束（刻意为之，别改坏）：
+//!  1. **零外部依赖**：不引 `jni` / `serde` 等 crate ⇒ CI 不需要访问 crates.io，
+//!     交叉编译只有 rustc 一条依赖链（历史上依赖解析抖动多次卡死 CI）。
+//!  2. **每个算法都有 Kotlin 同语义 fallback**：库没打包进来 / JNI 抛异常 / 输入含
+//!     非 BMP 字符（modified UTF-8 的 CESU-8 问题）时，Kotlin 侧自动回落到原实现，
+//!     功能面零变化。
+//!  3. **JNI 边界只传扁平类型**（ByteArray / IntArray / String / Int / Long），
+//!     不做对象数组往返；大数组走 `GetPrimitiveArrayCritical` 零拷贝 pin。
+//!  4. **所有导出函数 catch_unwind 包裹**：panic 跨 FFI 是 UB，宁可返回「无效」
+//!     让 Kotlin 走 fallback。
+//!
+//! 导出符号与 Kotlin 的 `com.soreverse.mcp.core.RustCore` 一一对应。
+
+pub mod bytesearch;
+pub mod crc32;
+pub mod toolname;
+pub mod vscript;
+
+mod jni_min;
+
+use std::ffi::c_void;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+
+use jni_min::*;
+
+/// 库版本（Kotlin 侧可读来做自检 / 埋点）。
+pub const VERSION: i32 = 1;
+
+const SEP: char = '\u{1}';
+
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeVersion(
+    _env: *mut JniEnvRaw,
+    _this: *mut c_void,
+) -> i32 {
+    VERSION
+}
+
+/// CRC32（IEEE）。`data[offset .. offset+length)` 的 CRC。
+/// 大数组走 pin 零拷贝；返回 0..=0xFFFFFFFF（Long）。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeCrc32(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    data: *mut c_void,
+    offset: i32,
+    length: i32,
+) -> i64 {
+    if env.is_null() || data.is_null() || offset < 0 || length < 0 {
+        return 0;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        let total = array_length(env, data);
+        if total < 0 {
+            return 0i64;
+        }
+        let total = total as i64;
+        let off = offset as i64;
+        let len = length as i64;
+        if off + len > total {
+            return 0i64;
+        }
+        let pinned = pin_byte_array(env, data);
+        match pinned {
+            Some((ptr, _)) => {
+                let slice = std::slice::from_raw_parts(ptr.add(off as usize), len as usize);
+                let v = crc32::crc32(slice) as i64;
+                unpin_byte_array(env, data, ptr);
+                v
+            }
+            None => {
+                // pin 失败（极少数 ART 实现）→ 拷贝后计算
+                match read_byte_array_range(env, data, off as usize, len as usize) {
+                    Some(buf) => crc32::crc32(&buf) as i64,
+                    None => 0,
+                }
+            }
+        }
+    }))
+    .unwrap_or(0)
+}
+
+/// 带掩码的字节模式搜索，返回命中偏移的 int[]；返回 null 表示「无法处理，走 Kotlin fallback」。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeByteSearch(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    data: *mut c_void,
+    values: *mut c_void,
+    masks: *mut c_void,
+    start: i32,
+    end: i32,
+    max_hits: i32,
+) -> *mut c_void {
+    if env.is_null() || data.is_null() || values.is_null() || masks.is_null() {
+        return std::ptr::null_mut();
+    }
+    if start < 0 || end < start || max_hits <= 0 {
+        return std::ptr::null_mut();
+    }
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        let data_len = array_length(env, data);
+        let pat_len = array_length(env, values);
+        let mask_len = array_length(env, masks);
+        if data_len < 0 || pat_len <= 0 || mask_len != pat_len {
+            return None;
+        }
+        let pat = read_byte_array_range(env, values, 0, pat_len as usize)?;
+        let msk = read_byte_array_range(env, masks, 0, mask_len as usize)?;
+        let start = (start as usize).min(data_len as usize);
+        let end = (end as usize).min(data_len as usize);
+        let hits: Vec<i32>;
+        let pinned = pin_byte_array(env, data);
+        match pinned {
+            Some((ptr, _)) => {
+                let slice = std::slice::from_raw_parts(ptr, data_len as usize);
+                let v = bytesearch::search(
+                    slice,
+                    &pat,
+                    &msk,
+                    start,
+                    end,
+                    max_hits as usize,
+                );
+                unpin_byte_array(env, data, ptr);
+                hits = v.into_iter().map(|p| p as i32).collect();
+            }
+            None => {
+                let buf = read_byte_array_range(env, data, 0, data_len as usize)?;
+                let v = bytesearch::search(
+                    &buf,
+                    &pat,
+                    &msk,
+                    start,
+                    end,
+                    max_hits as usize,
+                );
+                hits = v.into_iter().map(|p| p as i32).collect();
+            }
+        }
+        let arr = new_int_array(env, &hits);
+        if arr.is_null() {
+            None
+        } else {
+            Some(arr)
+        }
+    }));
+    match result {
+        Ok(Some(arr)) => arr,
+        _ => std::ptr::null_mut(),
+    }
+}
+
+/// 工具名纠错：`candidates` 以 `\u0001` 分隔，返回 `\u0001` 分隔的前 `max` 个建议（空串=无）。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeSuggestNames(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    query: *mut c_void,
+    candidates: *mut c_void,
+    max: i32,
+) -> *mut c_void {
+    if env.is_null() || query.is_null() || candidates.is_null() || max <= 0 {
+        return std::ptr::null_mut();
+    }
+    let out = catch_unwind(AssertUnwindSafe(|| {
+        let q = get_string(env, query)?;
+        let c = get_string(env, candidates)?;
+        let known: Vec<String> = if c.is_empty() {
+            Vec::new()
+        } else {
+            c.split(SEP).map(|s| s.to_string()).collect()
+        };
+        let s = toolname::suggest(&q, &known, max as usize);
+        Some(s.join(&SEP.to_string()))
+    }))
+    .unwrap_or(None);
+    match out {
+        Some(s) => new_string(env, &s),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// 占位符替换：`keys` / `values` 以 `\u0001` 分隔。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeInterpolate(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    raw: *mut c_void,
+    keys: *mut c_void,
+    values: *mut c_void,
+) -> *mut c_void {
+    if env.is_null() || raw.is_null() || keys.is_null() || values.is_null() {
+        return std::ptr::null_mut();
+    }
+    let out = catch_unwind(AssertUnwindSafe(|| {
+        let r = get_string(env, raw)?;
+        let k = get_string(env, keys)?;
+        let v = get_string(env, values)?;
+        let kv: Vec<&str> = if k.is_empty() { Vec::new() } else { k.split(SEP).collect() };
+        let vv: Vec<&str> = if v.is_empty() { Vec::new() } else { v.split(SEP).collect() };
+        if kv.len() != vv.len() {
+            return None;
+        }
+        Some(vscript::interpolate(&r, &kv, &vv))
+    }))
+    .unwrap_or(None);
+    match out {
+        Some(s) => new_string(env, &s),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// 日志尾部找最后一条包含关键字的行：返回行下标；-1 = 没命中；-2 = 无法处理（走 fallback）。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativePickHit(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    lines: *mut c_void,
+    keyword: *mut c_void,
+) -> i32 {
+    if env.is_null() || lines.is_null() || keyword.is_null() {
+        return -2;
+    }
+    let out = catch_unwind(AssertUnwindSafe(|| {
+        let ls = get_string(env, lines)?;
+        let kw = get_string(env, keyword)?;
+        let v: Vec<String> = if ls.is_empty() {
+            Vec::new()
+        } else {
+            ls.split('\n').map(|s| s.to_string()).collect()
+        };
+        let r = vscript::pick_hit(&v, &kw);
+        Some(match r {
+            Some(i) => i as i32,
+            None => -1,
+        })
+    }))
+    .unwrap_or(None);
+    out.unwrap_or(-2)
+}
+
+/// 周期脚本走向：0 DONE / 1 FAIL / 2 NEXT / 3 NEXT_AFTER_FAIL；-1 = 无法处理。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeNextRound(
+    _env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    round_ok: u8,
+    round: i32,
+    max_rounds: i32,
+    keep_going: u8,
+) -> i32 {
+    vscript::next_round(round_ok != 0, round, max_rounds, keep_going != 0)
+}

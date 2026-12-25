@@ -1,3 +1,21 @@
+## 塔菲逆核 v1.8.64 —— Rust 核心库首批（CRC32 / 掩码字节搜索 / 工具名纠错 / 虚拟屏脚本决策）+ 取消语义收口
+
+### Rust 重构第一批（新目录 `rust/`，零外部依赖）
+- **新增 Rust 核心库 `rust/taffy_core`** → 编译产物 `libtaffy_core.so`，JNI 导出给 `com.soreverse.mcp.core.RustCore`。**不删任何功能**：每个函数在 Kotlin 侧都保留同语义 fallback，库没打进包 / JNI 异常 / 输入含非 BMP 字符时自动回落原实现。
+- **零 crates.io 依赖**：手写最小 JNI 绑定（`jni_min.rs`，表索引由 `jni.h` 的 `offsetof` 用 gcc 实测核对），CI 只依赖 rustc，不需要访问 crates.io（历史上依赖解析抖动多次卡死 CI）。
+- **大数组零拷贝**：`GetPrimitiveArrayCritical` pin 住 Java byte[] 直接读，避免「JNI 先拷 10MB 再算」把收益吃掉。
+- **panic 不跨 FFI**：所有导出函数 `catch_unwind` 包裹，失败返回 0 / null / -1 让 Kotlin 走 fallback。
+- 首批迁移 4 个热路径：
+  - `RzQueryCache.rzContentStamp` → Rust **CRC32**（slicing-by-8，10 MiB 实测 5.45 ms / 1834 MiB/s）；
+  - `EngineRuntimeBackendRizin.fallbackByteSearch` → Rust **掩码字节搜索**（首字节预筛，10 MiB 3 字节模式 6.18 ms / 1619 MiB/s）；
+  - `ToolNameSuggestion.suggest` → Rust **工具名纠错**（归一化 + Levenshtein + 前缀/包含，200 候选 × 2000 次 206 ms）；
+  - `VirtualDisplayScript` → Rust **虚拟屏脚本决策**（`{{var}}` 插值 / 日志尾部命中 / 周期巡检走向）。
+- **测试**：`cargo test --release` 14 项（CRC32 标准向量 + 逐字节对拍、掩码/边界/非重叠、编辑距离/建议、插值/命中/周期矩阵）；`examples/bench.rs` 基准；Kotlin 新增 `RustCoreTest` 6 条（fallback 契约 + CRC32 与 JDK 一致 + RoundPlan 枚举顺序）。CI 在 `build-apk.yml`（arm64）与 `build-multiabi.yml`（4 ABI）新增 `bash rust/build-android.sh`，arm64 跑 `--test` 质量门；链接带 `-Wl,-z,max-page-size=16384` 过 16 KiB 页门禁。
+- 文档：`docs/rust-core.md`、`rust/README.md`。
+
+### 同类错误收口：`withContext(IO) { runCatching { } }` 吞取消（14 处）
+- `ChatPage`(2)、`CommandHub`、`SettingsDexScanPage`、`SettingsFridaKitPage`、`SettingsMcpClientPage`、`SettingsVipScanPage`(2)、`SoDiffViews`(2)、`VirtualDisplayAutomation`、`VirtualDisplayPage`、`AiGatewayServer`(2) 全部改为 `runCatchingCancellable`（`return@runCatching` 标签同步改），页面切走/LaunchedEffect 重启时 IO 能真正取消，不再继续调 native / 写已销毁状态。
+
 ## 塔菲逆核 v1.8.63 —— 虚拟屏排查（增量日志丢行 / waitact 超时漂移 / 像素断言内存 / ui 断言错分类）+ 杂项
 
 ### 虚拟屏

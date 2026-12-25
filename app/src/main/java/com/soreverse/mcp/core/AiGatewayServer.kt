@@ -253,7 +253,7 @@ internal object AiGatewayServer {
 
         if (!wantsStream) {
             val bytes = withContext(Dispatchers.IO) {
-                runCatching { readLimited(input, MAX_BODY_BYTES) }.getOrNull()
+                runCatchingCancellable { readLimited(input, MAX_BODY_BYTES) }.getOrNull()
             }
             runCatching { input.close() }
             runCatching { conn.disconnect() }
@@ -273,7 +273,7 @@ internal object AiGatewayServer {
             val buf = ByteArray(8 * 1024)
             try {
                 while (true) {
-                    val n = withContext(Dispatchers.IO) { runCatching { input.read(buf) }.getOrDefault(-1) }
+                    val n = withContext(Dispatchers.IO) { runCatchingCancellable { input.read(buf) }.getOrDefault(-1) }
                     if (n <= 0) break
                     writeFully(buf, 0, n)
                     flush()

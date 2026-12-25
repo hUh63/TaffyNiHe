@@ -69,6 +69,7 @@ internal object VirtualDisplayScript {
 
     /** `{{name}}` 替换（未定义的占位符原样保留，便于在日志里一眼看出漏了哪个）。 */
     fun interpolate(raw: String, vars: Map<String, String>): String {
+        RustCore.interpolate(raw, vars)?.let { return it }
         if (!raw.contains("{{")) return raw
         var out = raw
         for ((k, v) in vars) out = out.replace("{{$k}}", v)
@@ -179,6 +180,7 @@ internal object VirtualDisplayScript {
      * 空关键字或没命中返回 null —— 调用方不会把「没命中」当成命中。
      */
     fun pickHit(lines: List<String>, keyword: String): String? {
+        RustCore.pickHitIndex(lines, keyword)?.let { return if (it >= 0) lines[it] else null }
         val k = keyword.trim()
         if (k.isEmpty()) return null
         for (i in lines.indices.reversed()) {
@@ -199,6 +201,7 @@ internal object VirtualDisplayScript {
      *  - 失败但 keepGoing 且还有下一轮 → NEXT_AFTER_FAIL。
      */
     fun nextRound(roundOk: Boolean, round: Int, maxRounds: Int, keepGoing: Boolean): RoundPlan {
+        RustCore.nextRound(roundOk, round, maxRounds, keepGoing)?.let { return it }
         val last = round >= maxRounds
         return when {
             roundOk && last -> RoundPlan.DONE

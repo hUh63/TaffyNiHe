@@ -1,5 +1,7 @@
 package com.soreverse.mcp
 
+import com.soreverse.mcp.core.runCatchingCancellable
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
@@ -102,7 +104,7 @@ internal fun SettingsVipScanPage(t: UiText, onDest: (SettingsDest) -> Unit = {})
             busy = true
             status = if (zh) "正在导入文件…" else "Importing…"
             val copied = withContext(Dispatchers.IO) {
-                runCatching {
+                runCatchingCancellable {
                     val name = (uri.lastPathSegment ?: "picked").substringAfterLast('/').ifBlank { "picked" }
                     // 先清掉上次导入的副本：APK 动辄几百 MB，反复选文件会把 cache 撑爆
                     runCatching {
@@ -139,8 +141,8 @@ internal fun SettingsVipScanPage(t: UiText, onDest: (SettingsDest) -> Unit = {})
     }
 
     suspend fun callTool(args: JSONObject): JSONObject? = withContext(Dispatchers.IO) {
-        runCatching {
-            val h = ToolCatalog.byName["taffy_vip_entry_scan"] ?: return@runCatching null
+        runCatchingCancellable {
+            val h = ToolCatalog.byName["taffy_vip_entry_scan"] ?: return@runCatchingCancellable null
             h.handle(ToolContext(context, SettingsStore(context), EngineProvider.get(context), null), args)
         }.getOrNull()
     }

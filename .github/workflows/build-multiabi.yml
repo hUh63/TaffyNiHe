@@ -204,6 +204,15 @@ jobs:
           cp "build/native-${{ matrix.abi }}/exbin_decomp/libexbin_decomp.so" "app/src/main/jniLibs/${{ matrix.abi }}/"
           ls -lh "app/src/main/jniLibs/${{ matrix.abi }}/libexbin_decomp.so"
 
+      - name: 构建 Rust 核心库 (Rust core) - ${{ matrix.abi }}
+        # libtaffy_core.so：零 crates.io 依赖。cargo test 是宿主机纯逻辑测试，只在 arm64 跑一次。
+        # 构建失败只告警：Kotlin 侧 RustCore 会走同语义 fallback，不阻断多 ABI 发布。
+        run: |
+          EXTRA=""
+          if [ "${{ matrix.abi }}" = "arm64-v8a" ]; then EXTRA="--test"; fi
+          bash rust/build-android.sh "${{ matrix.abi }}" $EXTRA \
+            || echo "::warning::Rust 核心库构建失败 (${{ matrix.abi }})"
+
       - name: 编译 unidbg 原生库 (capstone/keystone/unicorn)
         run: |
           # unicorn(QEMU) 依赖 __uint128_t，只有 64 位 ABI 可编译；32 位(armeabi-v7a/x86)跳过，

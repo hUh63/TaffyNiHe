@@ -132,6 +132,14 @@ jobs:
           PY
           ls -l "${SO_PATH}"
 
+      - name: 构建 Rust 核心库 (Rust core)
+        # libtaffy_core.so：CRC32 / 掩码字节搜索 / 工具名纠错 / 虚拟屏脚本决策（零 crates.io 依赖）。
+        # 先跑 cargo test（宿主机纯逻辑门禁），再交叉编译 arm64-v8a 放进 jniLibs。
+        # 编不出来只告警不阻断：Kotlin 侧 RustCore 有同语义 fallback，功能不受影响。
+        run: |
+          bash rust/build-android.sh arm64-v8a --test \
+            || echo "::warning::Rust 核心库构建失败，本轮 APK 不带 libtaffy_core.so（Kotlin fallback 生效）"
+
       - name: 运行单元测试 (Run unit tests)
         # 纯 JVM 单测(不依赖 Android 运行时/Compose), 作为构建前的质量门:
         # 工具目录不变量、地址解析、补丁工具、请求字段等领域逻辑都在这里回归。

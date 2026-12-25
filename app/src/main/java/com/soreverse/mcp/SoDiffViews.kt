@@ -1,5 +1,7 @@
 package com.soreverse.mcp
 
+import com.soreverse.mcp.core.runCatchingCancellable
+
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -52,7 +54,7 @@ internal fun SoDiffView(zh: Boolean, context: android.content.Context) {
         pending = if (asA) "A" else "B"
         scope.safeLaunch {
             val loaded = withContext(Dispatchers.IO) {
-                runCatching {
+                runCatchingCancellable {
                     val resolver = context.contentResolver
                     var name = uri.lastPathSegment?.substringAfterLast('/') ?: "elf"
                     var size = -1L
@@ -95,7 +97,7 @@ internal fun SoDiffView(zh: Boolean, context: android.content.Context) {
         error = null
         scope.safeLaunch {
             val out = withContext(Dispatchers.IO) {
-                runCatching { SoDiff.diff(a.bytes, b.bytes) }
+                runCatchingCancellable { SoDiff.diff(a.bytes, b.bytes) }
             }
             busy = false
             out.onSuccess { result = it; tab = 0 }

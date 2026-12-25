@@ -1,5 +1,7 @@
 package com.soreverse.mcp.engine
 
+import com.soreverse.mcp.core.RustCore
+
 /**
  * 重型 rizin 查询结果缓存（[EngineRuntime.rzFunctions] / [EngineRuntime.rzCfg] / [EngineRuntime.rzXrefs]）。
  *
@@ -57,8 +59,6 @@ internal object RzQueryCache {
  * 相比一次 3~10 秒的全量分析可以忽略；比 Kotlin 逐字节 FNV-1a 快一个数量级，
  * 而这里只需要「内容变了 key 必变」，不需要密码学强度。
  */
-internal fun rzContentStamp(bytes: ByteArray): String {
-    val crc = java.util.zip.CRC32()
-    crc.update(bytes)
-    return java.lang.Long.toHexString(crc.value) + ":" + bytes.size
-}
+internal fun rzContentStamp(bytes: ByteArray): String =
+    // Rust 路径：pin 整份字节做 slicing-by-8 CRC32（无拷贝）；库不可用时 RustCore 内部退回 java.util.zip.CRC32
+    java.lang.Long.toHexString(RustCore.crc32(bytes)) + ":" + bytes.size

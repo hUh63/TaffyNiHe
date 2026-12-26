@@ -220,6 +220,16 @@ internal object VirtualDisplayWatch {
                     lastPoll.keys.retainAll(ids)
                     primed.retainAll(ids)
                 }
+                // 同一跳里多条监听共享一次 logcat：原来每条到点的监听各跑一次特权 shell（N 条 = N 次 exec）。
+                var tailLoaded = false
+                var tailCache: List<String>? = null
+                val tail: () -> List<String>? = {
+                    if (!tailLoaded) {
+                        tailCache = readTail(ctx)
+                        tailLoaded = true
+                    }
+                    tailCache
+                }
                 for (w in watchList) {
                     if (!w.enabled) continue
                     hasEnabled = true
@@ -228,14 +238,14 @@ internal object VirtualDisplayWatch {
                     lastPoll[w.id] = now
                     if (w.id !in primed) {
                         // prime 失败（无通道/取日志超时）不算已初始化：下一跳重试，避免把历史命中行当成新事件
-                        if (prime(ctx, w)) primed.add(w.id)
+                        if (prime(ctx, w, tail)) primed.add(w.id)
                     } else {
                         val chk = jobCheckedAt[w.jobId] ?: 0L
                         if (now - chk > 15_000L || w.jobId !in jobExists) {
                             jobCheckedAt[w.jobId] = now
                             jobExists[w.jobId] = VirtualDisplayJob.get(ctx, w.jobId) != null
                         }
-                        if (jobExists[w.jobId] == true) poll(ctx, w, now)
+                        if (jobExists[w.jobId] == true) poll(ctx, w, now, tail)
                     }
                 }
             }
@@ -244,8 +254,8 @@ internal object VirtualDisplayWatch {
     }
 
     /** 首次见到这条监听：把当前最后一条命中行记为基线，不从历史日志触发。返回是否成功建立基线。 */
-    private fun prime(ctx: Context, w: Watch): Boolean {
-        val lines = readTail(ctx) ?: return false
+    private fun prime(ctx: Context, w: Watch, tail: () -> List<String>?): Boolean {
+        val lines = tail() ?: return false
         val hit = VirtualDisplayScript.pickHit(lines, w.keyword)
         if (hit != null && hit != w.lastLine) touch(ctx, w.id, hit, fired = false, at = System.currentTimeMillis())
         return true
@@ -264,11 +274,11 @@ internal object VirtualDisplayWatch {
         }
     }.getOrNull()
 
-    private fun poll(ctx: Context, w: Watch, now: Long) {
+    private fun poll(ctx: Context, w: Watch, now: Long, tail: () -> List<String>?) {
         if (now - w.lastFiredAt < w.cooldownSec * 1000L) return
         // 虚拟屏正被脚本占用：等它空出来再看（触发型任务不抢占正在跑的巡检）
         if (VirtualDisplayJob.isRunning()) return
-        val lines = readTail(ctx) ?: return
+        val lines = tail() ?: return
         val hit = VirtualDisplayScript.pickHit(lines, w.keyword) ?: return
         if (hit == w.lastLine) return
         val toolCtx = ToolContext(

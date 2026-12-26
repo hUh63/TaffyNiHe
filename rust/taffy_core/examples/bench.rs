@@ -53,6 +53,26 @@ fn main() {
         hits.len()
     );
 
+    // --- UTF-8 C 字符串候选扫描（10 MiB，模拟 .rodata：NUL 分隔的短串）
+    let mut rodata = Vec::with_capacity(data.len());
+    while rodata.len() < data.len() {
+        let n = 8 + (rodata.len() % 24);
+        for k in 0..n {
+            rodata.push(b'a' + ((rodata.len() + k) % 26) as u8);
+        }
+        rodata.push(0);
+    }
+    rodata.truncate(data.len());
+    let t = Instant::now();
+    let pairs = taffy_core::strscan::scan_utf8_cstrings(&rodata, 0, rodata.len(), 4);
+    let secs = t.elapsed().as_secs_f64();
+    println!(
+        "strscan 10 MiB: {:.2} ms  ({:.0} MiB/s)  pairs={}",
+        secs * 1000.0,
+        mbps(rodata.len(), secs),
+        pairs.len() / 2
+    );
+
     // --- 工具名纠错（200 个候选 × 2000 次查询）
     let known: Vec<String> = (0..200).map(|i| format!("taffy_so_tool_{:03}", i)).collect();
     let t = Instant::now();

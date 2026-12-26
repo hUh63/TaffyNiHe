@@ -51,6 +51,8 @@ class RustCoreTest {
         // JVM 单测没有 .so；即使未来把 .so 放到 resources 也得保证「返回值类型 + 语义」对得上。
         if (RustCore.available) return
         assertNull(RustCore.byteSearch(byteArrayOf(1, 2, 3), byteArrayOf(1), byteArrayOf(-1), 0, 3, 10))
+        assertNull(RustCore.scanUtf8Strings(byteArrayOf(1, 2, 3), 0, 3, 2))
+        assertNull(RustCore.scanUtf8Strings(byteArrayOf(1, 2, 3), 0, 99, 2))
         assertNull(RustCore.suggestNames("so_open", listOf("taffy_so_open"), 3))
         assertNull(RustCore.interpolate("{{a}}", mapOf("a" to "b")))
         assertNull(RustCore.pickHitIndex(listOf("E/x: boom"), "boom"))

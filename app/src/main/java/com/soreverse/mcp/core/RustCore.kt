@@ -45,6 +45,13 @@ internal object RustCore {
         maxHits: Int,
     ): IntArray?
 
+    private external fun nativeScanUtf8Strings(
+        data: ByteArray,
+        from: Int,
+        to: Int,
+        minLen: Int,
+    ): IntArray?
+
     private external fun nativeSuggestNames(query: String, candidates: String, max: Int): String?
     private external fun nativeInterpolate(raw: String, keys: String, values: String): String?
     private external fun nativePickHit(lines: String, keyword: String): Int
@@ -106,6 +113,18 @@ internal object RustCore {
         if (!loaded || values.isEmpty() || values.size != masks.size || maxHits <= 0) return null
         if (start < 0 || end < start) return null
         return runCatching { nativeByteSearch(data, values, masks, start, end, maxHits) }.getOrNull()
+    }
+
+    /**
+     * 扫描 `data[from, to)` 里 NUL 分隔、长度 >= [minLen]、严格合法 UTF-8 的片段，
+     * 返回扁平 `[off, len, ...]`（off 相对 data 起点）；`null` 表示走 Kotlin 实现。
+     *
+     * 用于 .rodata 字符串抽取：原实现逐字节 while 循环 + 每个候选一次 `copyOfRange` + 严格 UTF-8 解码，
+     * 这里一次 pin 住输入扫完（不发散、零拷贝），打分/去重仍在 Kotlin 侧。
+     */
+    fun scanUtf8Strings(data: ByteArray, from: Int, to: Int, minLen: Int = 4): IntArray? {
+        if (!loaded || minLen < 0 || from < 0 || to < from || to > data.size) return null
+        return runCatching { nativeScanUtf8Strings(data, from, to, minLen) }.getOrNull()
     }
 
     /**

@@ -15,6 +15,7 @@
 
 pub mod bytesearch;
 pub mod crc32;
+pub mod strscan;
 pub mod toolname;
 pub mod vscript;
 
@@ -253,4 +254,56 @@ pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeNextRou
     keep_going: u8,
 ) -> i32 {
     vscript::next_round(round_ok != 0, round, max_rounds, keep_going != 0)
+}
+
+/// 扫描 `data[from..to)` 中 NUL 分隔、长度 >= `min_len`、严格合法 UTF-8 的片段，
+/// 返回扁平 `[off, len, ...]` 的 int[]（off 相对 data 起点）；null 表示走 Kotlin fallback。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeScanUtf8Strings(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    data: *mut c_void,
+    from: i32,
+    to: i32,
+    min_len: i32,
+) -> *mut c_void {
+    if env.is_null() || data.is_null() || from < 0 || to < from || min_len < 0 {
+        return std::ptr::null_mut();
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        let len = array_length(env, data);
+        if len < 0 {
+            return None;
+        }
+        let len = len as usize;
+        let from_u = (from as usize).min(len);
+        let to_u = (to as usize).min(len);
+        let hits: Vec<i32>;
+        match pin_byte_array(env, data) {
+            Some((ptr, plen)) => {
+                let slice = std::slice::from_raw_parts(ptr, plen as usize);
+                let v = strscan::scan_utf8_cstrings(slice, from_u, to_u, min_len as usize);
+                unpin_byte_array(env, data, ptr);
+                hits = v.into_iter().map(|x| x as i32).collect();
+            }
+            None => {
+                if len == 0 {
+                    return None;
+                }
+                let buf = read_byte_array_range(env, data, 0, len)?;
+                let v = strscan::scan_utf8_cstrings(&buf, from_u, to_u, min_len as usize);
+                hits = v.into_iter().map(|x| x as i32).collect();
+            }
+        }
+        let arr = new_int_array(env, &hits);
+        if arr.is_null() {
+            None
+        } else {
+            Some(arr)
+        }
+    }));
+    match res {
+        Ok(Some(a)) => a,
+        _ => std::ptr::null_mut(),
+    }
 }

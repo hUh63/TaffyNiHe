@@ -1,5 +1,6 @@
 package com.soreverse.mcp.engine
 
+import com.soreverse.mcp.core.RustCore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
@@ -320,6 +321,18 @@ class LiefEngine {
     }
 
     private fun extractUtf8Strings(data: ByteArray, from: Int, to: Int, base: Long, section: String, out: MutableList<StringInfo>, seen: MutableSet<Long>) {
+        // Rust 路径：一次扫描（NUL 分段 + 严格 UTF-8 校验）拿回合法候选 (off,len)；
+        // 打分/去重仍走下面的 emitUtf8StringCandidate，结果与旧实现逐条一致。不可用回退原循环。
+        val rustScan = RustCore.scanUtf8Strings(data, from, to, 4)
+        if (rustScan != null) {
+            var k = 0
+            while (k + 1 < rustScan.size) {
+                val s = rustScan[k]
+                emitUtf8StringCandidate(data, s, s + rustScan[k + 1], base + (s - from), section, out, seen)
+                k += 2
+            }
+            return
+        }
         val length = to - from
         var start = 0
         var i = 0

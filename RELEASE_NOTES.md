@@ -1,3 +1,15 @@
+## 塔菲逆核 v1.8.65 —— Rust 第二批（.rodata 字符串扫描）/ 虚拟屏监听共享 logcat / 字符串扫描提速
+
+### Rust 重构第二批：`.rodata` 字符串抽取下沉 Rust
+- 新增 `rust/taffy_core/src/strscan.rs`（+ JNI `nativeScanUtf8Strings`）：在 `data[from, to)` 内按 NUL 分段，只收录「长度 ≥ minLen 且严格合法 UTF-8」的片段，返回扁平 `[off, len, ...]`。原 Kotlin 是逐字节 `while` 循环 + 每个候选 `copyOfRange` + `CharsetDecoder.REPORT` 解码（10 MiB `.rodata` 会产生几十万个短命对象）；Rust 一次 pin 住输入零拷贝扫完。
+- 接入 `engine/LiefEngine.extractUtf8Strings`（解析主路径，每次打开 SO 都跑）与 `engine/ElfParser.extractStrings`（无 LIEF 兜底）；打分(`confidence`)/`clean`/去重仍走原 `emit*Candidate`，**结果与旧实现逐条一致**；`RustCore.scanUtf8Strings` 返回 `null` 时自动回退原循环。
+- 实测（`cargo run --release --example bench`）：10 MiB `.rodata` 扫描 **11.23 ms（890 MiB/s，43.7 万个候选）**；CRC32 5.10 ms（1961 MiB/s）、掩码字节搜索 4.41 ms（2266 MiB/s）；`cargo test` 增至 **18 项**（新增 strscan 4 项：NUL 分段/边界/非法 UTF-8/多字节中文）。
+- Kotlin 单测 `RustCoreTest` 补 `scanUtf8Strings` 的 fallback 契约（库不可用 / 越界 → null）。
+
+### 虚拟屏
+- **监听线程多条 watch 共享一次 logcat**：`VirtualDisplayWatch.loop` 同一跳里每条到点的监听原来各跑一次特权 `logcat -d -t 150`（N 条 watch = N 次 shell 往返）。改为每次循环共享一份 `readTail` 结果（懒加载，没人用就不取），N 条监听降为 1 次 exec。
+- 其余虚拟屏项在 v1.8.63（`joblog` 增量丢行 / `waitact` 超时漂移 / 像素断言内存 / ui 断言错分类）与 v1.8.64（`VirtualDisplayAutomation` / `VirtualDisplayPage` 的 `runCatching` 吞取消）已修完。
+
 ## 塔菲逆核 v1.8.64 —— Rust 核心库首批（CRC32 / 掩码字节搜索 / 工具名纠错 / 虚拟屏脚本决策）+ 取消语义收口
 
 ### Rust 重构第一批（新目录 `rust/`，零外部依赖）

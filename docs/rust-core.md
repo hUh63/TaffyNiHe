@@ -12,6 +12,7 @@ Kotlin 调用点 ──► com.soreverse.mcp.core.RustCore（JNI 桥 + 同语义
                libtaffy_core.so（rust/taffy_core，零外部依赖）
                    ├─ crc32       slicing-by-8
                    ├─ bytesearch  掩码匹配 + 首字节预筛
+                   ├─ strscan     NUL 分段 + 严格 UTF-8 校验的字符串候选扫描
                    ├─ toolname    归一化 + Levenshtein + 前缀/包含
                    └─ vscript     {{var}} 插值 / 日志命中 / 周期走向
 ```
@@ -21,7 +22,7 @@ CI 在 `build-apk.yml`（arm64）与 `build-multiabi.yml` prep job（4 ABI）里
 
 **库没打进包也没关系**：`RustCore.loaded == false` 时每个函数返回 `null`，调用方走原 Kotlin 实现。
 
-## 已接入的 4 个热路径
+## 已接入的 5 个热路径
 
 | Kotlin 调用点 | Rust 函数 | 说明 |
 |---|---|---|
@@ -29,15 +30,17 @@ CI 在 `build-apk.yml`（arm64）与 `build-multiabi.yml` prep job（4 ABI）里
 | `engine/EngineRuntimeBackendRizin.kt` `fallbackByteSearch` | `nativeByteSearch` | 通配符字节模式搜索内循环（`??` / `.` 半字节掩码） |
 | `mcp/ToolNameSuggestion.kt` `suggest` | `nativeSuggestNames` | 上百个工具名 × 编辑距离；`TOOL_NOT_FOUND` 自愈路径 |
 | `core/VirtualDisplayScript.kt` | `nativeInterpolate` / `nativePickHit` / `nativeNextRound` | 虚拟屏脚本：占位符插值、日志触发匹配、周期巡检走向 |
+| `engine/LiefEngine.kt` `extractUtf8Strings` + `engine/ElfParser.kt` `extractStrings` | `nativeScanUtf8Strings` | `.rodata` 字符串抽取的 NUL 分段 + 严格 UTF-8 校验（打分/去重仍走原 Kotlin emit） |
 
 ## 实测收益（`cargo run --release --example bench`，x86_64 主机）
 
 | 场景 | Rust | 备注 |
 |---|---|---|
-| CRC32 10 MiB | **5.45 ms (1834 MiB/s)** | 零拷贝 pin 输入；Kotlin 侧走 `java.util.zip.CRC32` |
-| 掩码字节搜索 10 MiB（3 字节模式） | **6.18 ms (1619 MiB/s)** | 原 Kotlin 内循环逐字节；首字节预筛后大多数位置只看 1 字节 |
-| 工具名纠错 2000 次 | **206 ms（~0.10 ms/次）** | 200 候选 × 每次 Levenshtein |
-| 占位符插值 1024 次 | 0.22 ms | 小字符串，JNI 往返成本与收益基本抵消（列入观察） |
+| CRC32 10 MiB | **5.10 ms (1961 MiB/s)** | 零拷贝 pin 输入；Kotlin 侧走 `java.util.zip.CRC32` |
+| 掩码字节搜索 10 MiB（3 字节模式） | **4.41 ms (2266 MiB/s)** | 原 Kotlin 内循环逐字节；首字节预筛后大多数位置只看 1 字节 |
+| UTF-8 C 串扫描 10 MiB | **11.23 ms (890 MiB/s, 43.7 万个候选)** | 原 Kotlin：逐字节 while + 每候选 `copyOfRange` + 严格解码（大量短命对象） |
+| 工具名纠错 2000 次 | **167 ms（~0.08 ms/次）** | 200 候选 × 每次 Levenshtein |
+| 占位符插值 1024 次 | 0.17 ms | 小字符串，JNI 往返成本与收益基本抵消（列入观察） |
 
 > 说明：单次 JNI 往返成本 ~1µs。字节级大数组（CRC / 搜索）收益明确；小字符串类收益有限，
 > 保留是因为**统一入口**方便后续把更多逻辑并入同一个库（且数据量变大会自然受益）。

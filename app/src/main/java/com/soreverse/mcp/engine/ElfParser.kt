@@ -1,5 +1,6 @@
 package com.soreverse.mcp.engine
 
+import com.soreverse.mcp.core.RustCore
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.CodingErrorAction
@@ -246,6 +247,17 @@ class ElfParser(private val data: ByteArray) {
     }
 
     private fun extractStrings(bytes: ByteArray, base: Long, section: String, out: MutableList<StringInfo>) {
+        // Rust 路径：NUL 分段 + 严格 UTF-8 校验一次完成；不可用回退原循环。
+        val rustScan = RustCore.scanUtf8Strings(bytes, 0, bytes.size, 4)
+        if (rustScan != null) {
+            var k = 0
+            while (k + 1 < rustScan.size) {
+                val s = rustScan[k]
+                emitStringCandidate(bytes, s, s + rustScan[k + 1], base, section, out)
+                k += 2
+            }
+            return
+        }
         var start = 0
         var i = 0
         while (i <= bytes.size) {

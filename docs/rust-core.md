@@ -13,6 +13,7 @@ Kotlin 调用点 ──► com.soreverse.mcp.core.RustCore（JNI 桥 + 同语义
                    ├─ crc32       slicing-by-8
                    ├─ bytesearch  掩码匹配 + 首字节预筛
                    ├─ entropy     Shannon 熵 / 分段熵（直方图统计）
+                   ├─ xordex      XOR-DEX 候选扫描（无分配头部校验）
                    ├─ strscan     NUL 分段 + 严格 UTF-8 校验的字符串候选扫描
                    ├─ toolname    归一化 + Levenshtein + 前缀/包含
                    └─ vscript     {{var}} 插值 / 日志命中 / 周期走向
@@ -23,7 +24,7 @@ CI 在 `build-apk.yml`（arm64）与 `build-multiabi.yml` prep job（4 ABI）里
 
 **库没打进包也没关系**：`RustCore.loaded == false` 时每个函数返回 `null`，调用方走原 Kotlin 实现。
 
-## 已接入的 6 个热路径
+## 已接入的 7 个热路径
 
 | Kotlin 调用点 | Rust 函数 | 说明 |
 |---|---|---|
@@ -33,6 +34,7 @@ CI 在 `build-apk.yml`（arm64）与 `build-multiabi.yml` prep job（4 ABI）里
 | `core/VirtualDisplayScript.kt` | `nativeInterpolate` / `nativePickHit` / `nativeNextRound` | 虚拟屏脚本：占位符插值、日志触发匹配、周期巡检走向 |
 | `engine/LiefEngine.kt` `extractUtf8Strings` + `engine/ElfParser.kt` `extractStrings` | `nativeScanUtf8Strings` | `.rodata` 字符串抽取的 NUL 分段 + 严格 UTF-8 校验（打分/去重仍走原 Kotlin emit） |
 | `engine/ElfOverviewBuilder.kt` `entropyHead` / `entropyBuckets` | `nativeEntropy` / `nativeEntropyBuckets` | 打开 SO 的 overview：整份 64 段直方图（Kotlin 逐字节 `cnt[b]++`） |
+| `core/XorDexScanner.kt` `scan` | `nativeXorDexCandidates` | 加密/随机 XOR DEX 扫描：旧实现对每个偏移分配 112B 并逐字节 xor 后才看 magic |
 
 ## 实测收益（`cargo run --release --example bench`，x86_64 主机）
 
@@ -42,6 +44,7 @@ CI 在 `build-apk.yml`（arm64）与 `build-multiabi.yml` prep job（4 ABI）里
 | 掩码字节搜索 10 MiB（3 字节模式） | **4.41 ms (2266 MiB/s)** | 原 Kotlin 内循环逐字节；首字节预筛后大多数位置只看 1 字节 |
 | UTF-8 C 串扫描 10 MiB | **6.11 ms (1637 MiB/s, 43.7 万个候选)** | 原 Kotlin：逐字节 while + 每候选 `copyOfRange` + 严格解码（大量短命对象） |
 | 熵 10 MiB × 64 段 | **3.09 ms (3238 MiB/s)** | 原 Kotlin `calcEntropyBuckets` 逐字节直方图 + 64×256 `ln/lg` |
+| XOR-DEX 候选扫描 10 MiB（三模式全开） | **61.6 ms (162 MiB/s)** | 无分配头部校验；旧 Kotlin 每偏移一次 `ByteArray(112)` + 112 次 xor |
 | 工具名纠错 2000 次 | **167 ms（~0.08 ms/次）** | 200 候选 × 每次 Levenshtein |
 | 占位符插值 1024 次 | 0.17 ms | 小字符串，JNI 往返成本与收益基本抵消（列入观察） |
 

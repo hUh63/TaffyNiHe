@@ -48,6 +48,44 @@ object XorDexScanner {
         if (data.size < HEADER_SIZE) return emptyList()
         val out = ArrayList<Found>()
         val seen = HashSet<String>()
+        // Rust 路径：逐偏移的廉价头部校验下沉（不再每个偏移分配 112 字节数组 + 逐字节 xor），
+        // adler32/sha1 双校验仍走 evaluate；库不可用回退下面的原循环。
+        val rustCand = RustCore.xorDexCandidates(
+            data, modes.contains("plain"), modes.contains("xor1"), modes.contains("xorn"), maxHits,
+        )
+        if (rustCand != null) {
+            var k = 0
+            while (k + 7 <= rustCand.size) {
+                val off = rustCand[k]
+                val modeCode = rustCand[k + 1]
+                val keyLen = rustCand[k + 2]
+                val kb0 = rustCand[k + 3]
+                val kb1 = rustCand[k + 4]
+                val kb2 = rustCand[k + 5]
+                val kb3 = rustCand[k + 6]
+                k += 7
+                val mode = when (modeCode) {
+                    0 -> "plain"
+                    1 -> "xor1"
+                    else -> "xorN"
+                }
+                val keyBytes = intArrayOf(kb0, kb1, kb2, kb3)
+                val keyHex = if (modeCode == 0) "" else {
+                    val sb = StringBuilder(keyLen * 2)
+                    for (j in 0 until keyLen) {
+                        val v = keyBytes[j] and 0xFF
+                        sb.append(HEX_DIGITS[(v ushr 4) and 0xF]).append(HEX_DIGITS[v and 0xF])
+                    }
+                    sb.toString()
+                }
+                val f = evaluate(data, off, mode, keyHex)
+                if (f != null && seen.add("$mode|$off")) {
+                    out.add(f)
+                    if (out.size >= maxHits) break
+                }
+            }
+            return out.sortedWith(compareByDescending<Found> { it.strongValid }.thenBy { it.offset })
+        }
         if (modes.contains("plain")) {
             var i = 0
             while (i <= data.size - 4) {

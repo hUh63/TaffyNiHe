@@ -85,6 +85,17 @@ fn main() {
         sum
     );
 
+    // --- XOR-DEX 候选扫描（10 MiB，plain+xor1+xorn 全开）
+    let t = Instant::now();
+    let cands = taffy_core::xordex::scan_candidates(&data, true, true, true, 32);
+    let secs = t.elapsed().as_secs_f64();
+    println!(
+        "xordex  10 MiB: {:.2} ms  ({:.0} MiB/s)  candidates={}",
+        secs * 1000.0,
+        mbps(data.len(), secs),
+        cands.len()
+    );
+
     // --- 工具名纠错（200 个候选 × 2000 次查询）
     let known: Vec<String> = (0..200).map(|i| format!("taffy_so_tool_{:03}", i)).collect();
     let t = Instant::now();

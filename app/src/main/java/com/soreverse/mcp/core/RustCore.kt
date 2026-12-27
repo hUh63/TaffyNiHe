@@ -52,6 +52,14 @@ internal object RustCore {
         minLen: Int,
     ): IntArray?
 
+    private external fun nativeXorDexCandidates(
+        data: ByteArray,
+        plain: Boolean,
+        xor1: Boolean,
+        xorn: Boolean,
+        maxHits: Int,
+    ): IntArray?
+
     private external fun nativeEntropy(data: ByteArray, offset: Int, length: Int): Double
     private external fun nativeEntropyBuckets(data: ByteArray, bucketCount: Int): DoubleArray?
 
@@ -145,6 +153,22 @@ internal object RustCore {
         if (!loaded || data.isEmpty() || bucketCount <= 0) return null
         val arr = runCatching { nativeEntropyBuckets(data, bucketCount) }.getOrNull() ?: return null
         return arr.toList()
+    }
+
+    /**
+     * XOR-DEX 候选扫描：返回扁平 `[off, mode(0 plain / 1 xor1 / 2 xorN), keyLen, k0, k1, k2, k3]`。
+     * 只做无分配的廉价头部校验（magic → 版本 → header_size → endian → file_size），
+     * adler32/sha1 双校验仍在 Kotlin `XorDexScanner.evaluate`；`null` = 走 Kotlin 实现。
+     */
+    fun xorDexCandidates(
+        data: ByteArray,
+        plain: Boolean,
+        xor1: Boolean,
+        xorn: Boolean,
+        maxHits: Int,
+    ): IntArray? {
+        if (!loaded || maxHits <= 0 || (!plain && !xor1 && !xorn)) return null
+        return runCatching { nativeXorDexCandidates(data, plain, xor1, xorn, maxHits) }.getOrNull()
     }
 
     /**

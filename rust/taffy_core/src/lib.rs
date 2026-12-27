@@ -19,6 +19,7 @@ pub mod entropy;
 pub mod strscan;
 pub mod toolname;
 pub mod vscript;
+pub mod xordex;
 
 mod jni_min;
 
@@ -377,6 +378,61 @@ pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeEntropy
             }
         };
         let arr = new_double_array(env, &vals);
+        if arr.is_null() { None } else { Some(arr) }
+    }));
+    match r {
+        Ok(Some(a)) => a,
+        _ => std::ptr::null_mut(),
+    }
+}
+
+/// XOR-DEX 候选扫描：返回扁平 int[]，每个候选 7 个槽
+/// `[offset, mode(0 plain / 1 xor1 / 2 xorn), keyLen, k0, k1, k2, k3]`；null = 走 Kotlin fallback。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeXorDexCandidates(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    data: *mut c_void,
+    plain: u8,
+    xor1: u8,
+    xorn: u8,
+    max_hits: i32,
+) -> *mut c_void {
+    if env.is_null() || data.is_null() || max_hits <= 0 {
+        return std::ptr::null_mut();
+    }
+    let r = catch_unwind(AssertUnwindSafe(|| -> Option<*mut c_void> {
+        let len = array_length(env, data);
+        if len < 0 {
+            return None;
+        }
+        let len = len as usize;
+        let cands = match pin_byte_array(env, data) {
+            Some((ptr, plen)) => {
+                let slice = std::slice::from_raw_parts(ptr, plen as usize);
+                let v = xordex::scan_candidates(slice, plain != 0, xor1 != 0, xorn != 0, max_hits as usize);
+                unpin_byte_array(env, data, ptr);
+                v
+            }
+            None => {
+                if len == 0 {
+                    return None;
+                }
+                let buf = read_byte_array_range(env, data, 0, len)?;
+                xordex::scan_candidates(&buf, plain != 0, xor1 != 0, xorn != 0, max_hits as usize)
+            }
+        };
+        let mut flat: Vec<i32> = Vec::with_capacity(cands.len() * 7);
+        for c in cands.iter() {
+            flat.push(c.offset as i32);
+            flat.push(c.mode as i32);
+            flat.push(c.key_len as i32);
+            flat.push(c.key[0] as i32);
+            flat.push(c.key[1] as i32);
+            flat.push(c.key[2] as i32);
+            flat.push(c.key[3] as i32);
+        }
+        let arr = new_int_array(env, &flat);
         if arr.is_null() { None } else { Some(arr) }
     }));
     match r {

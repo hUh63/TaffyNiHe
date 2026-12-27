@@ -1,3 +1,11 @@
+## 塔菲逆核 v1.8.67 —— Rust 第四批（XOR-DEX 候选扫描）/ 消除每字节 112B 临时分配
+
+### Rust 重构第四批：加密 DEX 扫描下沉 Rust（去掉每字节一次 112 字节分配）
+- 新增 `rust/taffy_core/src/xordex.rs`（+ JNI `nativeXorDexCandidates`）：按 `XorDexScanner.scan` 的语义在 `data` 上扫 plain / xor1（单字节 key，跳过 key=0）/ xorn（2..4 字节 key，全同跳过、首个命中的 n 即 break），逐偏移只做**无分配**的廉价头部校验（`dex\n` → `03x` → header_size=0x70 → endian_tag → file_size 范围）。
+- 接入 `core/XorDexScanner.scan`：Rust 返回候选 `[off, mode, keyLen, k0..k3]`，**adler32/sha1 双校验与 `Found` 构造仍走原 `evaluate`**（结果与旧实现逐条一致）；`RustCore.xorDexCandidates` 返回 null 时回退原循环。
+- 性能：旧 Kotlin 对 data 的**每个偏移**都调 `evaluate()`——先 `ByteArray(112)` 再逐字节 xor 满 112 字节后才检查 magic/版本；10 MiB 数据 = 约千万次分配 + 十亿次字节运算。Rust 10 MiB 三模式全开 **61.6 ms（162 MiB/s）**（`cargo run --release --example bench`）。
+- 测试：`cargo test` 增至 **26 项**（xordex 4 项：plain/xor1/xorN(2字节 key) 命中、坏版本/坏 endian/file_size 超限/短数据/maxHits=0 拒绝）；Kotlin `RustCoreTest` 补 `xorDexCandidates` fallback 契约。
+
 ## 塔菲逆核 v1.8.66 —— Rust 第三批（ELF 熵统计）/ 性能收益实测
 
 ### Rust 重构第三批：ELF 总览熵统计下沉 Rust

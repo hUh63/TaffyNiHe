@@ -11,8 +11,6 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -754,10 +752,10 @@ object FullBackup {
     }.getOrDefault("unknown")
 
     private fun stamp(): String =
-        SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        TimeFmt.formatNow("yyyyMMdd-HHmmss", Locale.US)
 
     private fun isoTime(millis: Long): String =
-        SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssZ", Locale.US).format(Date(millis))
+        TimeFmt.format("yyyy-MM-dd'T'HH:mm:ssZ", millis, Locale.US)
 
     private fun formatBytes(bytes: Long): String = when {
         bytes >= 1024L * 1024 * 1024 -> String.format(Locale.US, "%.1f GB", bytes / (1024.0 * 1024 * 1024))

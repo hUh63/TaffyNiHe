@@ -22,4 +22,24 @@ class HexCodecTest {
         assertNull(HexCodec.bytes("zz"))
         assertNull(HexCodec.long("0xnope"))
     }
+
+    @Test
+    fun rejectsBlankPrefixedAndOddLength() {
+        // Rust 路径里「空数组 = 无效」与这几条同语义（HexCodec.bytes 里做了映射）
+        assertNull(HexCodec.bytes(""))
+        assertNull(HexCodec.bytes("   \n\t"))
+        assertNull(HexCodec.bytes("0x01"))
+        assertNull(HexCodec.bytes("01 2"))
+        assertEquals("", HexCodec.hex(ByteArray(0)))
+    }
+
+    @Test
+    fun hexBytesRoundTrip() {
+        val data = ByteArray(256) { it.toByte() }
+        val s = HexCodec.hex(data)
+        assertEquals(512, s.size)
+        assertEquals('0', s[0])
+        assertArrayEquals(data, HexCodec.bytes(s))
+        assertArrayEquals(byteArrayOf(0, 15, 16, -1), HexCodec.bytes("00 0F 10,ff\n"))
+    }
 }

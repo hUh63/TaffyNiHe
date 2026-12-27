@@ -30,13 +30,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.soreverse.mcp.mcp.EditSnapshotService
+import com.soreverse.mcp.core.TimeFmt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import com.soreverse.mcp.core.safeLaunch
 import com.soreverse.mcp.core.runCatchingCancellable
 
@@ -52,7 +50,6 @@ internal fun SettingsSnapshotsPage(t: UiText, onBack: () -> Unit) {
     val zh = t.zh
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
-    val fmt = remember { SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()) }
 
     var loading by remember { mutableStateOf(false) }
     var snaps by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
@@ -144,7 +141,7 @@ internal fun SettingsSnapshotsPage(t: UiText, onBack: () -> Unit) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                     Text("$tool  ·  $id", style = MaterialTheme.typography.labelMedium)
                     Text(path, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = AppText.label), maxLines = 2)
-                    if (at > 0) Text(fmt.format(Date(at)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (at > 0) Text(TimeFmt.format("MM-dd HH:mm:ss", at), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(onClick = { showDiff(tool, id) }) { Text(if (zh) "差异" else "Diff", fontSize = AppText.label) }
                         TextButton(onClick = { pendingRollback = tool to id }) { Text(if (zh) "回滚" else "Rollback", fontSize = AppText.label) }

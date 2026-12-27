@@ -3,8 +3,6 @@ package com.soreverse.mcp.core
 import android.content.Context
 import org.json.JSONObject
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 /**
@@ -107,13 +105,9 @@ internal object VirtualDisplayReport {
         f
     }.getOrNull()
 
-    /** 线程本地格式化器：`nowText` 每个脚本步骤都会调，`fmt` 每次写报告都调 —— 原来每次 new 一个。 */
-    private val fmtLocal: ThreadLocal<SimpleDateFormat> =
-        ThreadLocal.withInitial { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
-
     /** 脚本变量 `{{date}}` 用（本地时区）。 */
     fun nowText(): String = runCatching {
-        fmtLocal.get().format(Date())
+        TimeFmt.formatNow("yyyy-MM-dd HH:mm:ss", Locale.getDefault())
     }.getOrDefault(System.currentTimeMillis().toString())
 
     /**
@@ -189,7 +183,7 @@ internal object VirtualDisplayReport {
     private fun fmt(ms: Long): String {
         if (ms <= 0L) return "-"
         return runCatching {
-            fmtLocal.get().format(Date(ms))
+            TimeFmt.format("yyyy-MM-dd HH:mm:ss", ms, Locale.getDefault())
         }.getOrDefault(ms.toString())
     }
 }

@@ -14,18 +14,22 @@ Kotlin 调用点 ──► com.soreverse.mcp.core.RustCore（JNI 桥 + 同语义
                    ├─ bytesearch  掩码匹配 + 首字节预筛 + 精确子串查找
                    ├─ bytesops    首个不同字节（first_diff）/ key 循环 XOR
                    ├─ entropy     Shannon 熵 / 分段熵（直方图统计）
+                   ├─ hex         十六进制编解码（小写编码 + 容错清洗解码）
                    ├─ xordex      XOR-DEX 候选扫描（无分配头部校验）
                    ├─ strscan     NUL 分段 UTF-8 串 / UTF-16LE 可打印串 候选扫描
                    ├─ toolname    归一化 + Levenshtein + 前缀/包含
                    └─ vscript     {{var}} 插值 / 日志命中 / 周期走向
 ```
 
+`rust/build-android.sh <abi> --test` 除了 `cargo test`，还会跑一遍 `cargo run --release --example bench`
+把收益基线打进 CI 日志（只打印，失败不阻断），便于每轮对比是否退化。
+
 CI 在 `build-apk.yml`（arm64）与 `build-multiabi.yml` prep job（4 ABI）里跑 `rust/build-android.sh`，
 把 `libtaffy_core.so` 放进 `app/src/main/jniLibs/<abi>/`，再由 Gradle 打包。
 
 **库没打进包也没关系**：`RustCore.loaded == false` 时每个函数返回 `null`，调用方走原 Kotlin 实现。
 
-## 已接入的 11 个热路径
+## 已接入的 12 个热路径
 
 | Kotlin 调用点 | Rust 函数 | 说明 |
 |---|---|---|
@@ -40,6 +44,7 @@ CI 在 `build-apk.yml`（arm64）与 `build-multiabi.yml` prep job（4 ABI）里
 | `engine/CryptoFingerprint.kt` `indexOf` | `nativeFindBytes` | 加密常量指纹扫描的朴素 O(n*m) 子串查找 → 首字节预筛 |
 | `engine/SoDiff.kt` `firstDiffOffset` | `nativeFirstDiff` | 两个函数字节区间的首个不同字节（每个同名函数都跑） |
 | `engine/StringCensus.kt` `utf16LeStrings` | `nativeScanUtf16LeRuns` | alloc 节区的 UTF-16LE 可打印串扫描（i+=2/i+=1 错位） |
+| `core/HexCodec.kt` `hex` / `bytes` | `nativeHexEncode` / `nativeHexDecode` | 补丁/快照的 hex 串编解码（`bytes` 旧实现 `filterNot` 先造中间串 + 逐对 `Character.digit`）；含非 ASCII 时回落 Kotlin 保留 `Character.digit` 的 Unicode 数字语义 |
 
 ## 实测收益（`cargo run --release --example bench`，x86_64 主机）
 
@@ -55,6 +60,8 @@ CI 在 `build-apk.yml`（arm64）与 `build-multiabi.yml` prep job（4 ABI）里
 | UTF-16LE 串扫描 10 MiB | **9.02 ms (1109 MiB/s, 34.9 万条)** | `StringCensus.utf16LeStrings` 的错位扫描 |
 | 工具名纠错 2000 次 | **167 ms（~0.08 ms/次）** | 200 候选 × 每次 Levenshtein |
 | 占位符插值 1024 次 | 0.17 ms | 小字符串，JNI 往返成本与收益基本抵消（列入观察） |
+| hex 编码 1 MiB | **1.52 ms (1318 MiB/s 输出)** | 输出 2 MiB 字符串；旧 Kotlin `CharArray` 逐字节查表（现在同算法但省掉 String 二次拷贝） |
+| hex 解码 2 MiB（= 1 MiB 字节） | **10.39 ms (193 MiB/s 输入)** | 旧 Kotlin `filterNot` 造中间 `String` 再 `ByteArray(n) { init }` 逐对解析 |
 
 > 说明：单次 JNI 往返成本 ~1µs。字节级大数组（CRC / 搜索）收益明确；小字符串类收益有限，
 > 保留是因为**统一入口**方便后续把更多逻辑并入同一个库（且数据量变大会自然受益）。

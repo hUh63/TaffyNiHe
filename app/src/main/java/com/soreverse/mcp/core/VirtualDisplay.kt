@@ -863,7 +863,11 @@ internal object VirtualDisplay {
             val del = if (deleteAfter && off + want >= total) " && rm -f $path" else ""
             val r = exec("dd if=$path bs=1024 skip=${off / 1024} count=$count 2>/dev/null | base64" + del, 45)
             if (!r.success) return null
-            val part = runCatching { Base64.decode(b64Compact(r.stdout), Base64.DEFAULT) }.getOrNull() ?: return null
+            // 快路径：`Base64.DEFAULT` 的解码器本身跳过换行/空白，直接解原串可省掉 b64Compact 的整串拷贝
+            // （每块 384KB = 512KB base64 字符串，实时帧每帧都要来一次）。解码器若不接受空白再回落过滤路径。
+            val part = runCatching { Base64.decode(r.stdout, Base64.DEFAULT) }.getOrNull()
+                ?: runCatching { Base64.decode(b64Compact(r.stdout), Base64.DEFAULT) }.getOrNull()
+                ?: return null
             if (part.size < want) return null
             System.arraycopy(part, 0, out, off, want)
             off += want

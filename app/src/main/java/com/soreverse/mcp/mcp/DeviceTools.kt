@@ -28,8 +28,6 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import java.util.zip.GZIPInputStream
 
@@ -81,7 +79,7 @@ object DeviceTools {
         put("board", Build.BOARD)
         put("fingerprint", Build.FINGERPRINT)
         put("buildId", Build.ID)
-        put("buildTime", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(Build.TIME)))
+        put("buildTime", com.soreverse.mcp.core.TimeFmt.format("yyyy-MM-dd HH:mm:ss", Build.TIME, Locale.getDefault()))
         put("serial", try { Build.getSerial() } catch (_: Exception) { "unknown" })
         put("abi", Build.SUPPORTED_ABIS.joinToString(","))
         put("bootloader", Build.BOOTLOADER)

@@ -31,6 +31,9 @@ echo "rustc: $(rustc --version)"
 if [ "$DO_TEST" = "1" ]; then
   echo "== cargo test --release（宿主机纯逻辑门禁）"
   cargo test --manifest-path rust/Cargo.toml --release --locked
+  # 收益基线：把各算法的实测吞吐打进 CI 日志，便于每轮对比是否退化（失败不影响构建）
+  echo "== cargo run --release --example bench（收益基线）"
+  cargo run --manifest-path rust/Cargo.toml --release --locked --example bench || true
 fi
 
 find_ndk() {

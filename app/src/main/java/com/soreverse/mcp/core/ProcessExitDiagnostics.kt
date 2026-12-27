@@ -4,8 +4,6 @@ import android.app.ActivityManager
 import android.app.ActivityManager.RunningAppProcessInfo
 import android.content.Context
 import android.os.Build
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 /**
@@ -127,14 +125,13 @@ object ProcessExitDiagnostics {
         if (!snapshot.supported) return "当前系统版本低于 Android 11，不支持进程退出原因历史查询。"
         if (!snapshot.available) return "进程退出原因查询不可用。"
         if (snapshot.records.isEmpty()) return "暂无最近进程退出记录。"
-        val formatter = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         return buildString {
             appendLine("最近进程退出历史（共 ${snapshot.records.size} 条，仅保留系统退出码与内存水位）：")
             snapshot.records.forEachIndexed { index, r ->
                 val pssMb = "%.1f".format(Locale.US, r.pssKb / 1024.0)
                 val rssMb = "%.1f".format(Locale.US, r.rssKb / 1024.0)
                 appendLine(
-                    "${index + 1}. [${formatter.format(Date(r.timestampMs))}] ${r.reasonLabel} " +
+                    "${index + 1}. [${TimeFmt.format("yyyy-MM-dd HH:mm:ss", r.timestampMs, Locale.US)}] ${r.reasonLabel} " +
                         "(code=${r.reasonCode}, status=${r.status}, importance=${r.importanceLabel}, " +
                         "PSS=${pssMb}MB, RSS=${rssMb}MB)",
                 )

@@ -1,3 +1,22 @@
+## 塔菲逆核 v1.8.70 —— Rust 第七批（hex 编解码）+ 日期格式化收口（10 文件）+ 虚拟屏取帧快路径
+
+### Rust 重构第七批：`HexCodec` 编解码下沉 Rust
+- 新增 `hex::encode_hex` / `hex::decode_hex`（+5 项 cargo test，共 **35** 项）+ JNI `nativeHexEncode` / `nativeHexDecode`（RustCore 共 **17** 个 native 符号，库版本 `VERSION = 2`）。
+- 接入 `core/HexCodec.hex` / `hex`→`bytes`：脏输入（空格/换行/制表/逗号）清洗与逐对解析在 Rust 侧一遍完成，pin 输入零拷贝；**必须保留 fallback**：`nativeHexDecode` 返回 `null` = 本层不处理（空串 / 含非 ASCII —— Kotlin 的 `Character.digit` 会把 Unicode 数字也算 0..15），返回空数组 = 无效 hex（对应 `HexCodec.bytes` 的 `null`）。补丁/快照/hexdump 等所有 hex 往返都走这里。
+- 实测（x86_64 主机 bench）：hex 编码 1 MiB **1.52 ms（1318 MiB/s 输出）**；hex 解码 2 MiB **10.39 ms（193 MiB/s 输入）**；旧 Kotlin 需先 `filterNot` 造一份中间 `String` 再 `ByteArray(n) { init }` 逐对 `Character.digit`。
+- `rust/build-android.sh <abi> --test` 在 `cargo test` 之后追加跑 `cargo run --release --example bench`（只打印、失败不阻断），**每轮 CI 日志都留一份算法收益基线**，退化一眼可见。
+- `HexCodecTest` 补 2 条（空白/0x 前缀/奇数长度拒绝、hex↔bytes 往返），`RustCoreTest` fallback 契约补 `hexEncode`/`hexDecode`。
+
+### 同类错误收口：`SimpleDateFormat` 全面清零（10 处 → `TimeFmt`）
+- 继上一轮 10 文件之后，剩余全部 `SimpleDateFormat` 调用点收口到 `core/TimeFmt`（不可变 `DateTimeFormatter` 按 `pattern|locale` 缓存，线程安全零分配）：
+  - `SettingsSnapshotsPage`（原来是 `remember { SimpleDateFormat }`，Compose 列表逐行渲染时每次重组都会新建 `Calendar` 并为每个时间戳分配 `Date`）；
+  - `core/VirtualDisplayReport`（脚本每步 `{{date}}` 都要格式化 + 每次写报告每个时间戳都格式化，原来是 `ThreadLocal<SimpleDateFormat>`）、`core/CloudflareTunnelManager`（隧道事件日志）、`core/CrashReporter`（每次写崩溃报告）、`core/FullBackup`（导出文件名与 ISO 时间）、`core/IntegrityGuard`、`core/ProcessExitDiagnostics`（逐条记录格式化）、`mcp/CaptureTools`、`mcp/DeviceTools`、`mcp/agent/AgentOrchestrator`（runId 时间戳）。
+- 顺带删掉 6 个文件里已成死引用的 `import java.text.SimpleDateFormat`。全仓 `SimpleDateFormat` 只剩 `TimeFmt` 自述注释。
+
+### 虚拟屏：取帧快路径 + 排查
+- `VirtualDisplay.readRemote` 每块（384KB = 512KB base64）原先把输出整串扫一遍再拷一份去空白（`b64Compact`）才交给 `Base64.decode`；改为**先直接解码原串**（`Base64.DEFAULT` 解码器本身跳过换行/空白），只有解码失败才回落 `b64Compact` 过滤路径 —— 实时帧路径每帧少一次 512KB 字符串分配与拷贝，行为不变。
+- 复核：`VirtualDisplayWatch`（`SoReverseApplication.onCreate` 已拉起 + 开关门控）、`joblog` 增量/`waitact`/`pixel` 断言、`readRemote` 块不满即失败、`VirtualDisplayReport` 时间格式化（本轮换 `TimeFmt`）均正常，无新 bug。
+
 ## 塔菲逆核 v1.8.69 —— Rust 第六批（UTF-16LE 串扫描）+ 同类错误收口（吞取消 2 处）
 
 ### Rust 重构第六批：`StringCensus.utf16LeStrings` 下沉 Rust

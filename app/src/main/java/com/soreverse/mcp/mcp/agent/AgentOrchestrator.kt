@@ -4,7 +4,6 @@ import com.soreverse.mcp.core.AppLog
 import com.soreverse.mcp.mcp.ToolCatalog
 import com.soreverse.mcp.mcp.ToolContext
 import java.io.File
-import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
@@ -214,7 +213,7 @@ internal object AgentOrchestrator {
     }
 
     private fun newRunId(): String =
-        SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date()) + "-" + UUID.randomUUID().toString().take(4)
+        com.soreverse.mcp.core.TimeFmt.formatNow("yyyyMMdd-HHmmss", Locale.US) + "-" + UUID.randomUUID().toString().take(4)
 
     private fun newBudget(maxSubAgents: Int, maxToolCalls: Int, wallClockMs: Long): AgentBudget = AgentBudget(
         maxSubAgents = maxSubAgents.coerceIn(1, 8),

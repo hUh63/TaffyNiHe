@@ -85,7 +85,7 @@ class CloudflareTunnelManager(private val context: Context, private val settings
     fun clearEventLog() { _eventLog.clear() }
     private fun addEvent(msg: String) {
         val clean = msg.replace("\r", " ").replace("\n", " ").replace("\u001B", "")
-        _eventLog.add(java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date()) + " $clean")
+        _eventLog.add(TimeFmt.formatNow("HH:mm:ss", java.util.Locale.getDefault()) + " $clean")
         while (_eventLog.size > maxEventLog) _eventLog.removeAt(0)
     }
 

@@ -7,8 +7,6 @@ import android.os.Process
 import com.soreverse.mcp.BuildConfig
 import com.soreverse.mcp.CrashReportActivity
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
@@ -129,7 +127,7 @@ object CrashReporter {
 
     private fun buildReport(thread: Thread, throwable: Throwable): String = buildString {
         appendLine("SOMCP crash report")
-        appendLine("Time: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS Z", Locale.US).format(Date())}")
+        appendLine("Time: ${TimeFmt.formatNow("yyyy-MM-dd HH:mm:ss.SSS Z", Locale.US)}")
         appendLine("Version: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
         appendLine("Process: ${currentProcessName()} (${Process.myPid()})")
         appendLine("Thread: ${thread.name}")

@@ -136,7 +136,7 @@ object CaptureTools {
                     ok(JSONObject().put("action", action)
                         .put("running", sniffProcess != null)
                         .put("pcapPath", sniffPcapPath)
-                        .put("startedAt", if (sniffStartedAt > 0) java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(sniffStartedAt)) else "")
+                        .put("startedAt", if (sniffStartedAt > 0) com.soreverse.mcp.core.TimeFmt.format("yyyy-MM-dd HH:mm:ss", sniffStartedAt, java.util.Locale.US) else "")
                         .put("privileged", hasPriv()))
                 }
                 "sniff_pull" -> {

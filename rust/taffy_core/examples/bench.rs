@@ -4,7 +4,7 @@
 //! 在 Android 上以「同样算法、同样数据」横向对比，量级一致）。
 
 use std::time::Instant;
-use taffy_core::{bytesearch, crc32, toolname, vscript};
+use taffy_core::{bytesearch, crc32, hex, toolname, vscript};
 
 fn main() {
     // 10 MiB pseudo-random 数据（模拟一份 libxxx.so）
@@ -171,5 +171,33 @@ fn main() {
         "interpolate 1024 strings: {:.2} ms  ({} bytes)",
         secs * 1000.0,
         len
+    );
+
+    // --- 十六进制编解码（1 MiB → 2 MiB 字符串）
+    let one_mb = &data[..1024 * 1024];
+    let t = Instant::now();
+    let mut enc_len = 0usize;
+    for _ in 0..5 {
+        enc_len = hex::encode_hex(one_mb).len();
+    }
+    let secs = t.elapsed().as_secs_f64() / 5.0;
+    println!(
+        "hex encode 1 MiB: {:.2} ms  ({:.0} MiB/s out)  len={}",
+        secs * 1000.0,
+        mbps(enc_len, secs),
+        enc_len
+    );
+    let encoded = hex::encode_hex(one_mb);
+    let t = Instant::now();
+    let mut dec_len = 0usize;
+    for _ in 0..5 {
+        dec_len = hex::decode_hex(encoded.as_bytes()).map(|v| v.len()).unwrap_or(0);
+    }
+    let secs = t.elapsed().as_secs_f64() / 5.0;
+    println!(
+        "hex decode 2 MiB: {:.2} ms  ({:.0} MiB/s in)  len={}",
+        secs * 1000.0,
+        mbps(encoded.len(), secs),
+        dec_len
     );
 }

@@ -218,7 +218,7 @@ object IntegrityGuard {
         if (signature == lastFailureSignature) return
         lastFailureSignature = signature
         runCatching {
-            val stamp = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())
+            val stamp = TimeFmt.formatNow("MM-dd HH:mm:ss", java.util.Locale.US)
             // 对齐 SOMCP v1.0.22：签名一致（expected 命中 actual）时，不再把「期望/实际」指纹行
             // 拼进给用户看的文案；只有二者“不一致”时才展示差异，避免“签名正常却弹出两行相同指纹”。
             val fingerprintsDiffer = result.expected.isNotBlank() &&

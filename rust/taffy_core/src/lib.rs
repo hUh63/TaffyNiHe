@@ -17,6 +17,7 @@ pub mod bytesearch;
 pub mod bytesops;
 pub mod crc32;
 pub mod entropy;
+pub mod hex;
 pub mod strscan;
 pub mod toolname;
 pub mod vscript;
@@ -30,7 +31,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use jni_min::*;
 
 /// 库版本（Kotlin 侧可读来做自检 / 埋点）。
-pub const VERSION: i32 = 1;
+pub const VERSION: i32 = 2;
 
 const SEP: char = '\u{1}';
 
@@ -645,6 +646,80 @@ pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeScanUtf
     }));
     match r {
         Ok(Some(a)) => a,
+        _ => std::ptr::null_mut(),
+    }
+}
+
+/// 字节 → 小写十六进制串；返回 null 表示「本层不处理，走 Kotlin」（库异常 / 空指针）。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeHexEncode(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    data: *mut c_void,
+) -> *mut c_void {
+    if env.is_null() || data.is_null() {
+        return std::ptr::null_mut();
+    }
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let len = array_length(env, data);
+        if len < 0 {
+            return None;
+        }
+        let s = match pin_byte_array(env, data) {
+            Some((ptr, n)) => {
+                let slice = std::slice::from_raw_parts(ptr, n.max(0) as usize);
+                let out = hex::encode_hex(slice);
+                unpin_byte_array(env, data, ptr);
+                out
+            }
+            None => {
+                let buf = read_byte_array_range(env, data, 0, len as usize)?;
+                hex::encode_hex(&buf)
+            }
+        };
+        let js = new_string(env, &s);
+        if js.is_null() {
+            None
+        } else {
+            Some(js)
+        }
+    }));
+    match r {
+        Ok(Some(p)) => p,
+        _ => std::ptr::null_mut(),
+    }
+}
+
+/// hex 串 → 字节数组。
+/// 返回 `null` = 本层不处理（输入含非 ASCII / 库异常）→ 走 Kotlin 实现；
+/// 返回空数组 = 输入无效（对应 Kotlin `bytes()` 的 null）；非空数组 = 解码结果。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeHexDecode(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    text: *mut c_void,
+) -> *mut c_void {
+    if env.is_null() || text.is_null() {
+        return std::ptr::null_mut();
+    }
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let s = get_string(env, text)?;
+        let bytes = s.as_bytes();
+        if !hex::is_ascii(bytes) {
+            return None;
+        }
+        let arr = match hex::decode_hex(bytes) {
+            Some(v) => new_byte_array(env, &v),
+            None => new_byte_array(env, &[]),
+        };
+        if arr.is_null() {
+            None
+        } else {
+            Some(arr)
+        }
+    }));
+    match r {
+        Ok(Some(p)) => p,
         _ => std::ptr::null_mut(),
     }
 }

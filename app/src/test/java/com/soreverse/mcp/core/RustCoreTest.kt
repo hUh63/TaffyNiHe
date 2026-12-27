@@ -64,6 +64,8 @@ class RustCoreTest {
         assertNull(RustCore.interpolate("{{a}}", mapOf("a" to "b")))
         assertNull(RustCore.pickHitIndex(listOf("E/x: boom"), "boom"))
         assertNull(RustCore.nextRound(true, 1, 3, false))
+        assertNull(RustCore.hexEncode(byteArrayOf(1, 2)))
+        assertNull(RustCore.hexDecode("0102"))
     }
 
     @Test

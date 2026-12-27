@@ -46,7 +46,6 @@ import com.soreverse.mcp.core.BoreTunnelService
 import com.soreverse.mcp.core.SettingsStore
 import com.soreverse.mcp.core.runCatchingCancellable
 import com.soreverse.mcp.core.safeLaunch
-import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers

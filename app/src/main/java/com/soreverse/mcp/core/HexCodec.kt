@@ -9,6 +9,7 @@ object HexCodec {
      */
     fun hex(bytes: ByteArray): String {
         if (bytes.isEmpty()) return ""
+        RustCore.hexEncode(bytes)?.let { return it }
         val out = CharArray(bytes.size * 2)
         var j = 0
         for (b in bytes) {
@@ -26,6 +27,8 @@ object HexCodec {
         ?.toLongOrNull(16)
 
     fun bytes(value: String): ByteArray? {
+        // Rust 路径：空数组 = 无效 hex（有效 hex 至少解出 1 字节），null = 走下面的 Kotlin 实现
+        RustCore.hexDecode(value)?.let { return if (it.isEmpty()) null else it }
         val clean = value.filterNot { it == ' ' || it == '\n' || it == '\r' || it == '\t' || it == ',' }
         if (clean.isBlank() || clean.length % 2 != 0) return null
         return ByteArray(clean.length / 2) { index ->

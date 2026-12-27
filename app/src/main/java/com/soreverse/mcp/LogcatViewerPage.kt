@@ -1,5 +1,7 @@
 package com.soreverse.mcp
 
+import com.soreverse.mcp.core.TimeFmt
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
@@ -387,7 +389,7 @@ internal fun LogcatViewerPage(t: UiText) {
         // 日志量大时会卡住界面；分享动作必须回主线程。
         scope.safeLaunch(Dispatchers.IO) {
             val built = runCatchingCancellable {
-                val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+                val stamp = TimeFmt.formatNow("yyyyMMdd_HHmmss", java.util.Locale.US)
                 val zip = File(context.filesDir, "logcat_export_$stamp.zip")
                 ZipOutputStream(zip.outputStream()).use { zos ->
                     // 设备信息（设置项「导出设备信息」控制）
@@ -677,7 +679,7 @@ internal fun LogcatViewerPage(t: UiText) {
     /** 开始录制到文件（与实时流同步写入）。 */
     fun startRecord() {
         if (recording) return
-        val name = recordName.trim().ifBlank { "logcat_${java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())}" }
+        val name = recordName.trim().ifBlank { "logcat_${TimeFmt.formatNow("yyyyMMdd_HHmmss", java.util.Locale.US)}" }
         val f = File(context.filesDir, "logcat_record_${name.replace(RECORD_NAME_BAD, "_")}.log")
         recordFile = f
         recordWriter = runCatching { FileWriter(f, false) }.getOrNull()
@@ -751,7 +753,7 @@ internal fun LogcatViewerPage(t: UiText) {
         // 日志动辄几万行：先拼串、脱敏、落盘全放 IO 线程，主线程只弹 Toast。
         scope.safeLaunch(Dispatchers.IO) {
             val result = runCatching {
-                val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+                val stamp = TimeFmt.formatNow("yyyyMMdd_HHmmss", java.util.Locale.US)
                 val f = File(context.filesDir, "logcat_saved_$stamp.log")
                 val text = if (appLogMode) appLogLines.joinToString("\n") else synchronized(logs) { logs.joinToString("\n") { it.raw } }
                 // 落盘前过一遍脱敏：日志里常带 MCP access token / AI key / 带凭据的 URL
@@ -1323,7 +1325,7 @@ internal fun LogcatViewerPage(t: UiText) {
                     )
                 } else {
                     files.forEach { f ->
-                        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(f.lastModified()))
+                        val stamp = TimeFmt.format("yyyy-MM-dd HH:mm:ss", f.lastModified(), java.util.Locale.US)
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 color = MaterialTheme.colorScheme.surface.copy(alpha = 0.6f),

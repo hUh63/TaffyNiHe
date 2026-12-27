@@ -7,6 +7,7 @@
 // needle sets so the two tools answer different questions.
 package com.soreverse.mcp.engine
 
+import com.soreverse.mcp.core.RustCore
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -80,6 +81,8 @@ internal object CryptoFingerprint {
 
     private fun indexOf(haystack: ByteArray, needle: ByteArray, from: Int): Int {
         if (needle.isEmpty() || haystack.size < needle.size) return -1
+        // Rust 路径：首字节预筛子串查找；库不可用回退原朴素循环
+        RustCore.findBytes(haystack, needle, from)?.let { return it }
         var i = from
         while (i <= haystack.size - needle.size) {
             var j = 0

@@ -11,7 +11,8 @@ Kotlin 调用点 ──► com.soreverse.mcp.core.RustCore（JNI 桥 + 同语义
                      ▼
                libtaffy_core.so（rust/taffy_core，零外部依赖）
                    ├─ crc32       slicing-by-8
-                   ├─ bytesearch  掩码匹配 + 首字节预筛
+                   ├─ bytesearch  掩码匹配 + 首字节预筛 + 精确子串查找
+                   ├─ bytesops    首个不同字节（first_diff）/ key 循环 XOR
                    ├─ entropy     Shannon 熵 / 分段熵（直方图统计）
                    ├─ xordex      XOR-DEX 候选扫描（无分配头部校验）
                    ├─ strscan     NUL 分段 + 严格 UTF-8 校验的字符串候选扫描
@@ -24,7 +25,7 @@ CI 在 `build-apk.yml`（arm64）与 `build-multiabi.yml` prep job（4 ABI）里
 
 **库没打进包也没关系**：`RustCore.loaded == false` 时每个函数返回 `null`，调用方走原 Kotlin 实现。
 
-## 已接入的 7 个热路径
+## 已接入的 10 个热路径
 
 | Kotlin 调用点 | Rust 函数 | 说明 |
 |---|---|---|
@@ -35,6 +36,9 @@ CI 在 `build-apk.yml`（arm64）与 `build-multiabi.yml` prep job（4 ABI）里
 | `engine/LiefEngine.kt` `extractUtf8Strings` + `engine/ElfParser.kt` `extractStrings` | `nativeScanUtf8Strings` | `.rodata` 字符串抽取的 NUL 分段 + 严格 UTF-8 校验（打分/去重仍走原 Kotlin emit） |
 | `engine/ElfOverviewBuilder.kt` `entropyHead` / `entropyBuckets` | `nativeEntropy` / `nativeEntropyBuckets` | 打开 SO 的 overview：整份 64 段直方图（Kotlin 逐字节 `cnt[b]++`） |
 | `core/XorDexScanner.kt` `scan` | `nativeXorDexCandidates` | 加密/随机 XOR DEX 扫描：旧实现对每个偏移分配 112B 并逐字节 xor 后才看 magic |
+| `core/XorDexScanner.kt` `extract` | `nativeXorApply` | 按 key 循环 XOR 还原整份 dex（几十 MB 逐字节） |
+| `engine/CryptoFingerprint.kt` `indexOf` | `nativeFindBytes` | 加密常量指纹扫描的朴素 O(n*m) 子串查找 → 首字节预筛 |
+| `engine/SoDiff.kt` `firstDiffOffset` | `nativeFirstDiff` | 两个函数字节区间的首个不同字节（每个同名函数都跑） |
 
 ## 实测收益（`cargo run --release --example bench`，x86_64 主机）
 
@@ -45,6 +49,8 @@ CI 在 `build-apk.yml`（arm64）与 `build-multiabi.yml` prep job（4 ABI）里
 | UTF-8 C 串扫描 10 MiB | **6.11 ms (1637 MiB/s, 43.7 万个候选)** | 原 Kotlin：逐字节 while + 每候选 `copyOfRange` + 严格解码（大量短命对象） |
 | 熵 10 MiB × 64 段 | **3.09 ms (3238 MiB/s)** | 原 Kotlin `calcEntropyBuckets` 逐字节直方图 + 64×256 `ln/lg` |
 | XOR-DEX 候选扫描 10 MiB（三模式全开） | **61.6 ms (162 MiB/s)** | 无分配头部校验；旧 Kotlin 每偏移一次 `ByteArray(112)` + 112 次 xor |
+| 精确子串查找 10 MiB（6 字节 needle） | **3.17 ms (3159 MiB/s)** | 首字节预筛；旧 Kotlin 朴素双重循环 |
+| key 循环 XOR 10 MiB | **8.55 ms (1170 MiB/s)** | `XorDexScanner.extract` 逐字节解密 |
 | 工具名纠错 2000 次 | **167 ms（~0.08 ms/次）** | 200 候选 × 每次 Levenshtein |
 | 占位符插值 1024 次 | 0.17 ms | 小字符串，JNI 往返成本与收益基本抵消（列入观察） |
 

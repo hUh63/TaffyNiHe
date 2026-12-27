@@ -703,7 +703,5 @@ private fun taskSizeText(n: Long): String = when {
     else -> "$n B"
 }
 
-private fun formatTaskTime(millis: Long): String {
-    val fmt = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
-    return fmt.format(java.util.Date(millis))
-}
+private fun formatTaskTime(millis: Long): String =
+    com.soreverse.mcp.core.TimeFmt.format("MM-dd HH:mm", millis, java.util.Locale.getDefault())

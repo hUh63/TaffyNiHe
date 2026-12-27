@@ -96,6 +96,30 @@ fn main() {
         cands.len()
     );
 
+    // --- 精确子串查找（10 MiB，6 字节 needle）
+    let needle = [0xDEu8, 0xAD, 0xBE, 0xEF, 0x01, 0x02];
+    let t = Instant::now();
+    let idx = taffy_core::bytesearch::find_bytes(&data, &needle, 0);
+    let secs = t.elapsed().as_secs_f64();
+    println!(
+        "findbytes 10 MiB: {:.2} ms  ({:.0} MiB/s)  idx={:?}",
+        secs * 1000.0,
+        mbps(data.len(), secs),
+        idx
+    );
+
+    // --- key 循环 XOR（10 MiB）
+    let key = [0x11u8, 0x22, 0x33];
+    let t = Instant::now();
+    let x = taffy_core::bytesops::xor_key(&data, 0, data.len(), &key);
+    let secs = t.elapsed().as_secs_f64();
+    println!(
+        "xorkey  10 MiB: {:.2} ms  ({:.0} MiB/s)  first={:02x}",
+        secs * 1000.0,
+        mbps(data.len(), secs),
+        x[0]
+    );
+
     // --- 工具名纠错（200 个候选 × 2000 次查询）
     let known: Vec<String> = (0..200).map(|i| format!("taffy_so_tool_{:03}", i)).collect();
     let t = Instant::now();

@@ -122,7 +122,7 @@ class BoreClient(
         listener?.onConnectionEvent(event)
     }
 
-    private fun now(): String = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+    private fun now(): String = TimeFmt.formatNow("HH:mm:ss", Locale.getDefault())
 
     @Synchronized
     fun start() {

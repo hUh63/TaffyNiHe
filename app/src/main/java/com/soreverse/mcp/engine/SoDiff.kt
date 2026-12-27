@@ -1,5 +1,6 @@
 package com.soreverse.mcp.engine
 
+import com.soreverse.mcp.core.RustCore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -312,6 +313,8 @@ internal object SoDiff {
     /** 首个不同字节的相对偏移；完全一致返回 null。越界也返回 null（不猜）。 */
     private fun firstDiffOffset(a: ByteArray, ao: Long, b: ByteArray, bo: Long, size: Long): Long? {
         if (ao < 0L || bo < 0L || size <= 0L) return null
+        // Rust 路径：两个区间逐字节比较（带越界检查，-1 表示相同/越界）；库不可用回退原循环
+        RustCore.firstDiff(a, ao, b, bo, size)?.let { return if (it < 0L) null else it }
         if (ao + size > a.size || bo + size > b.size) return null
         var i = 0L
         while (i < size) {

@@ -56,6 +56,25 @@ pub fn search(
     out
 }
 
+/// 精确字节子串查找（对应 `CryptoFingerprint.indexOf` / `XorDexScanner` 之类的手写 indexOf）。
+/// 首字节预筛；返回绝对下标或 None。
+pub fn find_bytes(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    let n = needle.len();
+    if n == 0 || haystack.len() < n || from > haystack.len() - n {
+        return None;
+    }
+    let first = needle[0];
+    let mut i = from;
+    let last = haystack.len() - n;
+    while i <= last {
+        if haystack[i] == first && &haystack[i..i + n] == needle {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::search;
@@ -100,5 +119,18 @@ mod tests {
         assert!(search(b"abc", b"ab", &[0xFF, 0xFF], 2, 2, 10).is_empty());
         assert!(search(b"abc", b"a", &[0xFF], 5, 99, 10).is_empty());
         assert!(search(b"abc", b"a", &[0xFF], 0, 99, 0).is_empty());
+    }
+
+    #[test]
+    fn find_bytes_basic_and_bounds() {
+        let h = b"xxABABABzz";
+        assert_eq!(super::find_bytes(h, b"ABAB", 0), Some(2));
+        assert_eq!(super::find_bytes(h, b"ABAB", 3), Some(4));
+        assert_eq!(super::find_bytes(h, b"ABAB", 5), None); // 6 起是 "ABzz"，不匹配
+        assert_eq!(super::find_bytes(h, b"ABAB", 7), None);
+        assert_eq!(super::find_bytes(h, b"", 0), None);
+        assert_eq!(super::find_bytes(b"ab", b"abc", 0), None);
+        assert_eq!(super::find_bytes(b"abc", b"abc", 9), None);
+        assert_eq!(super::find_bytes(b"abc", b"c", 0), Some(2));
     }
 }

@@ -14,6 +14,7 @@
 //! 导出符号与 Kotlin 的 `com.soreverse.mcp.core.RustCore` 一一对应。
 
 pub mod bytesearch;
+pub mod bytesops;
 pub mod crc32;
 pub mod entropy;
 pub mod strscan;
@@ -433,6 +434,166 @@ pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeXorDexC
             flat.push(c.key[3] as i32);
         }
         let arr = new_int_array(env, &flat);
+        if arr.is_null() { None } else { Some(arr) }
+    }));
+    match r {
+        Ok(Some(a)) => a,
+        _ => std::ptr::null_mut(),
+    }
+}
+
+/// 精确子串查找：返回下标 / -1 未找到 / -2 需要 Kotlin fallback。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeFindBytes(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    haystack: *mut c_void,
+    needle: *mut c_void,
+    from: i32,
+) -> i32 {
+    if env.is_null() || haystack.is_null() || needle.is_null() || from < 0 {
+        return -2;
+    }
+    let r = catch_unwind(AssertUnwindSafe(|| -> i32 {
+        let hn = array_length(env, haystack);
+        let nn = array_length(env, needle);
+        if hn <= 0 || nn <= 0 || nn > hn {
+            return -1;
+        }
+        let needle_bytes = match read_byte_array_range(env, needle, 0, nn as usize) {
+            Some(v) => v,
+            None => return -2,
+        };
+        match pin_byte_array(env, haystack) {
+            Some((ptr, plen)) => {
+                let slice = std::slice::from_raw_parts(ptr, plen as usize);
+                let r = match bytesearch::find_bytes(slice, &needle_bytes, from as usize) {
+                    Some(i) => i as i32,
+                    None => -1,
+                };
+                unpin_byte_array(env, haystack, ptr);
+                r
+            }
+            None => match read_byte_array_range(env, haystack, 0, hn as usize) {
+                Some(buf) => match bytesearch::find_bytes(&buf, &needle_bytes, from as usize) {
+                    Some(i) => i as i32,
+                    None => -1,
+                },
+                None => -2,
+            },
+        }
+    }));
+    r.unwrap_or(-2)
+}
+
+/// 首个不同字节偏移：>=0 偏移 / -1 相同或非法（Kotlin 一律当 null）/ -2 需要 fallback。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeFirstDiff(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    a: *mut c_void,
+    b: *mut c_void,
+    ao: i64,
+    bo: i64,
+    size: i64,
+) -> i64 {
+    if env.is_null() || a.is_null() || b.is_null() || ao < 0 || bo < 0 || size <= 0 {
+        return -1;
+    }
+    let r = catch_unwind(AssertUnwindSafe(|| -> i64 {
+        let al = array_length(env, a);
+        let bl = array_length(env, b);
+        if al < 0 || bl < 0 {
+            return -2;
+        }
+        let al = al as u64;
+        let bl = bl as u64;
+        let ao_u = ao as u64;
+        let bo_u = bo as u64;
+        let size_u = size as u64;
+        if ao_u.checked_add(size_u).map_or(true, |e| e > al) || bo_u.checked_add(size_u).map_or(true, |e| e > bl) {
+            return -1;
+        }
+        let pinned_a = pin_byte_array(env, a);
+        let pinned_b = pin_byte_array(env, b);
+        match (pinned_a, pinned_b) {
+            (Some((pa, la)), Some((pb, lb))) => {
+                let sa = std::slice::from_raw_parts(pa, la as usize);
+                let sb = std::slice::from_raw_parts(pb, lb as usize);
+                let r = bytesops::first_diff(sa, ao_u as usize, sb, bo_u as usize, size_u as usize);
+                unpin_byte_array(env, b, pb);
+                unpin_byte_array(env, a, pa);
+                r
+            }
+            _ => {
+                if !pinned_a.is_none() {
+                    let (pa, _) = pinned_a.unwrap();
+                    unpin_byte_array(env, a, pa);
+                }
+                if !pinned_b.is_none() {
+                    let (pb, _) = pinned_b.unwrap();
+                    unpin_byte_array(env, b, pb);
+                }
+                let va = read_byte_array_range(env, a, 0, al as usize);
+                let vb = read_byte_array_range(env, b, 0, bl as usize);
+                match (va, vb) {
+                    (Some(va), Some(vb)) => bytesops::first_diff(&va, ao_u as usize, &vb, bo_u as usize, size_u as usize),
+                    _ => -2,
+                }
+            }
+        }
+    }));
+    r.unwrap_or(-2)
+}
+
+/// 逐字节 XOR 还原（key 为空即拷贝）；返回新 byte[]，null 表示 fallback。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeXorApply(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    data: *mut c_void,
+    offset: i32,
+    size: i32,
+    key: *mut c_void,
+) -> *mut c_void {
+    if env.is_null() || data.is_null() || offset < 0 || size <= 0 {
+        return std::ptr::null_mut();
+    }
+    let r = catch_unwind(AssertUnwindSafe(|| -> Option<*mut c_void> {
+        let dl = array_length(env, data);
+        if dl <= 0 {
+            return None;
+        }
+        let dl = dl as u64;
+        if (offset as u64).checked_add(size as u64).map_or(true, |e| e > dl) {
+            return None;
+        }
+        let key_bytes: Vec<u8> = if key.is_null() {
+            Vec::new()
+        } else {
+            let kl = array_length(env, key);
+            if kl < 0 {
+                return None;
+            }
+            if kl == 0 {
+                Vec::new()
+            } else {
+                read_byte_array_range(env, key, 0, kl as usize)?
+            }
+        };
+        let out: Vec<u8> = match pin_byte_array(env, data) {
+            Some((ptr, plen)) => {
+                let slice = std::slice::from_raw_parts(ptr, plen as usize);
+                let v = bytesops::xor_key(slice, offset as usize, size as usize, &key_bytes);
+                unpin_byte_array(env, data, ptr);
+                v
+            }
+            None => {
+                let buf = read_byte_array_range(env, data, 0, dl as usize)?;
+                bytesops::xor_key(&buf, offset as usize, size as usize, &key_bytes)
+            }
+        };
+        let arr = new_byte_array(env, &out);
         if arr.is_null() { None } else { Some(arr) }
     }));
     match r {

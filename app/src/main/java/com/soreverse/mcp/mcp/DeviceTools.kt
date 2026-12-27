@@ -1,5 +1,7 @@
 package com.soreverse.mcp.mcp
 
+import com.soreverse.mcp.core.TimeFmt
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -687,8 +689,8 @@ object DeviceTools {
             return ok(JSONObject().apply {
                 put("epochSeconds", now / 1000)
                 put("epochMillis", now)
-                put("iso8601", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", Locale.US).format(Date(now)))
-                put("local", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(now)))
+                put("iso8601", TimeFmt.format("yyyy-MM-dd'T'HH:mm:ssXXX", now, Locale.US))
+                put("local", TimeFmt.format("yyyy-MM-dd HH:mm:ss", now, Locale.getDefault()))
                 put("timezone", java.util.TimeZone.getDefault().id)
             })
         }
@@ -841,7 +843,7 @@ object DeviceTools {
                 put("isDir", file.isDirectory)
                 put("size", file.length())
                 put("lastModified", file.lastModified())
-                put("lastModifiedHuman", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(file.lastModified())))
+                put("lastModifiedHuman", TimeFmt.format("yyyy-MM-dd HH:mm:ss", file.lastModified(), Locale.getDefault()))
                 put("isReadable", file.canRead())
                 put("isWritable", file.canWrite())
                 put("isHidden", file.isHidden)

@@ -1,5 +1,7 @@
 package com.soreverse.mcp
 
+import com.soreverse.mcp.core.TimeFmt
+
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -266,7 +268,7 @@ internal fun ToolStatsSection(t: UiText, settings: SettingsStore) {
             title = { Text(if (c.ok) "✓ ${c.name}" else "✗ ${c.name}", style = MaterialTheme.typography.titleSmall) },
             text = {
                 Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
-                    StatDetailRow(if (t.zh) "时间" else "Time", SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(Date(c.at)))
+                    StatDetailRow(if (t.zh) "时间" else "Time", TimeFmt.format("MM-dd HH:mm:ss", c.at, Locale.US))
                     StatDetailRow(if (t.zh) "耗时" else "Elapsed", "${c.micros / 1000} ms")
                     StatDetailRow(if (t.zh) "结果" else "Result", if (c.ok) (if (t.zh) "成功" else "ok") else (if (t.zh) "失败" else "failed"))
                     StatDetailRow(if (t.zh) "参数" else "Args", c.args.ifBlank { if (t.zh) "（无参数）" else "(none)" }, mono = true)
@@ -281,7 +283,7 @@ internal fun ToolStatsSection(t: UiText, settings: SettingsStore) {
                     // 复制成一段可直接贴进 issue/聊天窗的文本（排障时最常用）
                     val txt = buildString {
                         append(c.name).append('\n')
-                        append("at=").append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(c.at))).append('\n')
+                        append("at=").append(TimeFmt.format("yyyy-MM-dd HH:mm:ss", c.at, Locale.US)).append('\n')
                         append("elapsed_ms=").append(c.micros / 1000).append('\n')
                         append("ok=").append(c.ok).append('\n')
                         if (c.args.isNotBlank()) append("args=").append(c.args).append('\n')
@@ -303,7 +305,7 @@ internal fun ToolStatsSection(t: UiText, settings: SettingsStore) {
             Toast.makeText(context, if (t.zh) "统计已重置" else "Reset", Toast.LENGTH_SHORT).show()
         }, Modifier.weight(1f))
         SecondaryActionButton(if (t.zh) "导出" else "Export", {
-            val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val ts = TimeFmt.formatNow("yyyyMMdd_HHmmss", Locale.US)
             toolStatsExportLauncher.launch("tool_stats_$ts.json")
         }, Modifier.weight(1f))
     }
@@ -436,7 +438,7 @@ internal fun TunnelStatsSection(t: UiText) {
             }, Modifier.weight(1f))
         }
         SecondaryActionButton(if (t.zh) "导出" else "Export", {
-            val ts = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+            val ts = TimeFmt.formatNow("yyyyMMdd_HHmmss", java.util.Locale.US)
             tunnelStatsExportLauncher.launch("tunnel_stats_$ts.json")
         }, Modifier.weight(1f))
     }

@@ -1,3 +1,19 @@
+## 塔菲逆核 v1.8.68 —— Rust 第五批（子串查找 / 首异字节 / key XOR）+ 日期格式化缓存
+
+### Rust 重构第五批（3 个字节算子）
+- 新增 `bytesearch::find_bytes`（首字节预筛精确子串查找）与 `rust/taffy_core/src/bytesops.rs`（`first_diff` 首异字节、`xor_key` key 循环 XOR）；JNI 新增 `nativeFindBytes` / `nativeFirstDiff` / `nativeXorApply`（共 **14** 个 RustCore native 符号）。
+- 接入 3 处：
+  - `engine/CryptoFingerprint.indexOf` → `nativeFindBytes`（原朴素 O(n*m) 双重循环）；
+  - `engine/SoDiff.firstDiffOffset` → `nativeFirstDiff`（每个同名函数区间逐字节比对）；
+  - `core/XorDexScanner.extract` → `nativeXorApply`（按 key 循环 XOR 还原整份 dex，几十 MB 逐字节）。
+- 三处均保留原 Kotlin fallback（`RustCore.*` 返回 null 时走原循环），结果逐条一致。
+- 实测（`cargo run --release --example bench`，x86 主机）：精确子串查找 10 MiB **3.17 ms（3159 MiB/s）**；key 循环 XOR 10 MiB **8.55 ms（1170 MiB/s）**。
+- 测试：`cargo test` 增至 **29 项**（find_bytes 边界、first_diff 区间/越界/相同、xor_key 往返与空 key）；Kotlin `RustCoreTest` 补 3 个 fallback 契约断言。
+
+### 显示/渲染响应：日期格式化缓存
+- 新增 `core/TimeFmt`（`DateTimeFormatter` 按 `pattern|locale` 缓存，线程安全、不可变；`java.time` 在 minSdk 29 原生可用）。
+- 替换 10 个文件里每次调用都 `new SimpleDateFormat(...)` 的热点：`ChatPage`、`LogcatViewerPage`(4)、`LogsTab`、`SettingsStatsPages`(4)、`VirtualDisplayAutomation`、`TasksPage`、`DeviceTools`(3)、`LogcatTools`、`BoreClient`（Compose 重组/列表逐行渲染不再反复分配 `SimpleDateFormat` + `Calendar`）。
+
 ## 塔菲逆核 v1.8.67 —— Rust 第四批（XOR-DEX 候选扫描）/ 消除每字节 112B 临时分配
 
 ### Rust 重构第四批：加密 DEX 扫描下沉 Rust（去掉每字节一次 112 字节分配）

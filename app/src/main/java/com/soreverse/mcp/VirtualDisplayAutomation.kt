@@ -1,5 +1,7 @@
 package com.soreverse.mcp
 
+import com.soreverse.mcp.core.TimeFmt
+
 import com.soreverse.mcp.core.runCatchingCancellable
 
 import android.graphics.Bitmap
@@ -991,7 +993,7 @@ internal fun AutomationCard(
                     val arr = JSONArray()
                     for (st in recSteps) arr.put(st)
                     val name = nameDraft.ifBlank {
-                        (if (zh) "录制 " else "Recorded ") + java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+                        (if (zh) "录制 " else "Recorded ") + TimeFmt.formatNow("MM-dd HH:mm", java.util.Locale.getDefault())
                     }
                     bg.safeLaunch {
                         val r = call(

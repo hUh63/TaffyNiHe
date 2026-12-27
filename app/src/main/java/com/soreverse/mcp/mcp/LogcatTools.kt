@@ -1,5 +1,7 @@
 package com.soreverse.mcp.mcp
 
+import com.soreverse.mcp.core.TimeFmt
+
 import com.soreverse.mcp.core.PermissionManager
 import com.soreverse.mcp.core.err
 import com.soreverse.mcp.core.ok
@@ -292,7 +294,7 @@ object LogcatTools {
                         val tagList = (tagsArg.split(',').map { it.trim() }.filter { it.isNotBlank() } +
                             listOfNotNull(captureTag.ifBlank { null })).distinct()
                         // 会话文件带时间戳命名（LogFox 式多会话管理）
-                        val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())
+                        val stamp = TimeFmt.formatNow("yyyyMMdd_HHmmss", java.util.Locale.US)
                         captureFile = java.io.File(ctx.context.filesDir, "taffy_capture_$stamp.log")
                         captureFile?.delete()
                         // 清掉更早的录制文件：旧实现只在显式 clear 时删当前文件，

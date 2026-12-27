@@ -1,5 +1,7 @@
 package com.soreverse.mcp
 
+import com.soreverse.mcp.core.TimeFmt
+
 import com.soreverse.mcp.core.runCatchingCancellable
 
 import android.os.SystemClock
@@ -667,4 +669,4 @@ private fun chatSuggestions(zh: Boolean): List<String> = if (zh) listOf(
 )
 
 private fun formatChatTime(ms: Long): String =
-    runCatching { SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(ms)) }.getOrDefault("")
+    TimeFmt.format("MM-dd HH:mm", ms, Locale.getDefault())

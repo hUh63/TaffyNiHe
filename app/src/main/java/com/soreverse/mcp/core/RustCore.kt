@@ -60,6 +60,10 @@ internal object RustCore {
         maxHits: Int,
     ): IntArray?
 
+    private external fun nativeFindBytes(haystack: ByteArray, needle: ByteArray, from: Int): Int
+    private external fun nativeFirstDiff(a: ByteArray, b: ByteArray, ao: Long, bo: Long, size: Long): Long
+    private external fun nativeXorApply(data: ByteArray, offset: Int, size: Int, key: ByteArray): ByteArray?
+
     private external fun nativeEntropy(data: ByteArray, offset: Int, length: Int): Double
     private external fun nativeEntropyBuckets(data: ByteArray, bucketCount: Int): DoubleArray?
 
@@ -169,6 +173,32 @@ internal object RustCore {
     ): IntArray? {
         if (!loaded || maxHits <= 0 || (!plain && !xor1 && !xorn)) return null
         return runCatching { nativeXorDexCandidates(data, plain, xor1, xorn, maxHits) }.getOrNull()
+    }
+
+    /**
+     * 精确子串查找：返回下标 / -1 未找到；`null` = 走 Kotlin 实现（库不可用 / 非法入参）。
+     * 原 Kotlin `CryptoFingerprint.indexOf` 是朴素 O(n*m) 逐字节比较，Rust 版首字节预筛。
+     */
+    fun findBytes(haystack: ByteArray, needle: ByteArray, from: Int): Int? {
+        if (!loaded || needle.isEmpty() || from < 0 || from > haystack.size) return null
+        val v = runCatching { nativeFindBytes(haystack, needle, from) }.getOrNull() ?: return null
+        return if (v == -2) null else v
+    }
+
+    /**
+     * 首个不同字节的相对偏移：`-1` = 完全相同或越界（调用方当 null）；`null` = 走 Kotlin 实现。
+     */
+    fun firstDiff(a: ByteArray, ao: Long, b: ByteArray, bo: Long, size: Long): Long? {
+        if (!loaded || ao < 0L || bo < 0L || size <= 0L) return null
+        val v = runCatching { nativeFirstDiff(a, b, ao, bo, size) }.getOrNull() ?: return null
+        return if (v == -2L) null else v
+    }
+
+    /** 逐字节 XOR 还原（key 为空即拷贝）；`null` = 走 Kotlin 实现。 */
+    fun xorApply(data: ByteArray, offset: Int, size: Int, key: ByteArray): ByteArray? {
+        if (!loaded || size <= 0 || offset < 0) return null
+        if (offset.toLong() + size > data.size) return null
+        return runCatching { nativeXorApply(data, offset, size, key) }.getOrNull()
     }
 
     /**

@@ -1,5 +1,7 @@
 package com.soreverse.mcp
 
+import com.soreverse.mcp.core.TimeFmt
+
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -208,7 +210,7 @@ internal fun LogsTab(t: UiText, settings: SettingsStore, onBack: (() -> Unit)? =
                 LogActionButton(if (t.zh) "清空" else "Clear", Icons.Default.Delete, Modifier.weight(1f)) { AppLog.clear(); logs.clear() }
                 LogActionButton(if (t.zh) "复制" else "Copy", Icons.Default.ContentCopy, Modifier.weight(1f)) { copy(context, latestFiltered().joinToString("\n") { localizeLogLine(it, t.zh) }, t.copied) }
                 LogActionButton(if (t.zh) "导出" else "Export", Icons.Default.FileDownload, Modifier.weight(1f)) {
-                    val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                    val timestamp = TimeFmt.formatNow("yyyyMMdd_HHmmss", Locale.US)
                     exportLauncher.launch("niehe_logs_$timestamp.txt")
                 }
             }

@@ -154,6 +154,8 @@ object XorDexScanner {
         val key = hexToBytes(hit.keyHex)
         val size = hit.size
         if (size <= 0 || hit.offset + size > data.size) return null
+        // Rust 路径：整段逐字节 XOR（空 key 即拷贝）；库不可用回退原循环
+        RustCore.xorApply(data, hit.offset, size, key)?.let { return it }
         val out = ByteArray(size)
         if (key.isEmpty()) {
             System.arraycopy(data, hit.offset, out, 0, size)

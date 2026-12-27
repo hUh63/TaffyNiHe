@@ -1,3 +1,16 @@
+## 塔菲逆核 v1.8.69 —— Rust 第六批（UTF-16LE 串扫描）+ 同类错误收口（吞取消 2 处）
+
+### Rust 重构第六批：`StringCensus.utf16LeStrings` 下沉 Rust
+- 新增 `strscan::scan_utf16le_runs(data, from, to, min_len)` + JNI `nativeScanUtf16LeRuns`（共 **15** 个 RustCore native 符号）：在 alloc 非 exec 节区里扫描「UTF-16LE 可打印 ASCII + 高字节 0」的连续 run，**命中 i+=2 / 未命中 i+=1** 与旧实现逐字节一致，返回扁平 `[off, len, ...]`。
+- 接入 `engine/StringCensus.utf16LeStrings`：Rust 返回候选区间，Kotlin 只做 `String(data, rs, rl, UTF_16LE)` + `Triple` 构造（并沿用 `limit` 提前结束）；`RustCore.scanUtf16LeRuns` 返回 null 时回退原循环。
+- 实测（`cargo run --release --example bench`，x86 主机）：UTF-16LE 串扫描 10 MiB **9.02 ms（1109 MiB/s，34.9 万条）**。
+- 测试：`cargo test` 增至 **30 项**（新增 utf16le 3 项：对齐 run / 未对齐错位 / 截断尾字节）；Kotlin `RustCoreTest` 补 `scanUtf16LeRuns` fallback 契约。
+
+### 同类错误收口：又 2 处 `runCatching` 吞取消
+- `AnalysisWorkspace.kt` 函数签名批量还原（`withContext(IO) { targets.forEachIndexed { runCatching { callMcpTool(...) } } }`，`callMcpTool` 是 suspend）。
+- `core/McpAiBridge.buildToolsInner`（`withContext(IO) { runCatching { buildForEndpoint(ep) } }`，`buildForEndpoint` 是 suspend）。
+- 两处改 `runCatchingCancellable`，页面销毁/切走时 IO 能真正取消。
+
 ## 塔菲逆核 v1.8.68 —— Rust 第五批（子串查找 / 首异字节 / key XOR）+ 日期格式化缓存
 
 ### Rust 重构第五批（3 个字节算子）

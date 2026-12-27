@@ -59,6 +59,7 @@ class RustCoreTest {
         assertNull(RustCore.findBytes(byteArrayOf(1, 2, 3), byteArrayOf(2), 0))
         assertNull(RustCore.firstDiff(byteArrayOf(1), 0L, byteArrayOf(2), 0L, 1L))
         assertNull(RustCore.xorApply(byteArrayOf(1, 2), 0, 2, byteArrayOf(1)))
+        assertNull(RustCore.scanUtf16LeRuns(byteArrayOf(1, 2, 3), 0, 3, 2))
         assertNull(RustCore.suggestNames("so_open", listOf("taffy_so_open"), 3))
         assertNull(RustCore.interpolate("{{a}}", mapOf("a" to "b")))
         assertNull(RustCore.pickHitIndex(listOf("E/x: boom"), "boom"))

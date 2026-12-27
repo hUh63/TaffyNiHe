@@ -15,7 +15,7 @@ Kotlin 调用点 ──► com.soreverse.mcp.core.RustCore（JNI 桥 + 同语义
                    ├─ bytesops    首个不同字节（first_diff）/ key 循环 XOR
                    ├─ entropy     Shannon 熵 / 分段熵（直方图统计）
                    ├─ xordex      XOR-DEX 候选扫描（无分配头部校验）
-                   ├─ strscan     NUL 分段 + 严格 UTF-8 校验的字符串候选扫描
+                   ├─ strscan     NUL 分段 UTF-8 串 / UTF-16LE 可打印串 候选扫描
                    ├─ toolname    归一化 + Levenshtein + 前缀/包含
                    └─ vscript     {{var}} 插值 / 日志命中 / 周期走向
 ```
@@ -25,7 +25,7 @@ CI 在 `build-apk.yml`（arm64）与 `build-multiabi.yml` prep job（4 ABI）里
 
 **库没打进包也没关系**：`RustCore.loaded == false` 时每个函数返回 `null`，调用方走原 Kotlin 实现。
 
-## 已接入的 10 个热路径
+## 已接入的 11 个热路径
 
 | Kotlin 调用点 | Rust 函数 | 说明 |
 |---|---|---|
@@ -39,6 +39,7 @@ CI 在 `build-apk.yml`（arm64）与 `build-multiabi.yml` prep job（4 ABI）里
 | `core/XorDexScanner.kt` `extract` | `nativeXorApply` | 按 key 循环 XOR 还原整份 dex（几十 MB 逐字节） |
 | `engine/CryptoFingerprint.kt` `indexOf` | `nativeFindBytes` | 加密常量指纹扫描的朴素 O(n*m) 子串查找 → 首字节预筛 |
 | `engine/SoDiff.kt` `firstDiffOffset` | `nativeFirstDiff` | 两个函数字节区间的首个不同字节（每个同名函数都跑） |
+| `engine/StringCensus.kt` `utf16LeStrings` | `nativeScanUtf16LeRuns` | alloc 节区的 UTF-16LE 可打印串扫描（i+=2/i+=1 错位） |
 
 ## 实测收益（`cargo run --release --example bench`，x86_64 主机）
 
@@ -51,6 +52,7 @@ CI 在 `build-apk.yml`（arm64）与 `build-multiabi.yml` prep job（4 ABI）里
 | XOR-DEX 候选扫描 10 MiB（三模式全开） | **61.6 ms (162 MiB/s)** | 无分配头部校验；旧 Kotlin 每偏移一次 `ByteArray(112)` + 112 次 xor |
 | 精确子串查找 10 MiB（6 字节 needle） | **3.17 ms (3159 MiB/s)** | 首字节预筛；旧 Kotlin 朴素双重循环 |
 | key 循环 XOR 10 MiB | **8.55 ms (1170 MiB/s)** | `XorDexScanner.extract` 逐字节解密 |
+| UTF-16LE 串扫描 10 MiB | **9.02 ms (1109 MiB/s, 34.9 万条)** | `StringCensus.utf16LeStrings` 的错位扫描 |
 | 工具名纠错 2000 次 | **167 ms（~0.08 ms/次）** | 200 候选 × 每次 Levenshtein |
 | 占位符插值 1024 次 | 0.17 ms | 小字符串，JNI 往返成本与收益基本抵消（列入观察） |
 

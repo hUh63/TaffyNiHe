@@ -60,6 +60,13 @@ internal object RustCore {
         maxHits: Int,
     ): IntArray?
 
+    private external fun nativeScanUtf16LeRuns(
+        data: ByteArray,
+        from: Int,
+        to: Int,
+        minLen: Int,
+    ): IntArray?
+
     private external fun nativeFindBytes(haystack: ByteArray, needle: ByteArray, from: Int): Int
     private external fun nativeFirstDiff(a: ByteArray, b: ByteArray, ao: Long, bo: Long, size: Long): Long
     private external fun nativeXorApply(data: ByteArray, offset: Int, size: Int, key: ByteArray): ByteArray?
@@ -140,6 +147,15 @@ internal object RustCore {
     fun scanUtf8Strings(data: ByteArray, from: Int, to: Int, minLen: Int = 4): IntArray? {
         if (!loaded || minLen < 0 || from < 0 || to < from || to > data.size) return null
         return runCatching { nativeScanUtf8Strings(data, from, to, minLen) }.getOrNull()
+    }
+
+    /**
+     * UTF-16LE 可打印 ASCII 串候选扫描（`StringCensus.utf16LeStrings`）：返回扁平 `[off, len, ...]`
+     * （命中 i+=2 / 未命中 i+=1，与旧实现一致）；`null` = 走 Kotlin 实现。
+     */
+    fun scanUtf16LeRuns(data: ByteArray, from: Int, to: Int, minLen: Int = 8): IntArray? {
+        if (!loaded || minLen < 0 || from < 0 || to < from || to > data.size) return null
+        return runCatching { nativeScanUtf16LeRuns(data, from, to, minLen) }.getOrNull()
     }
 
     /**

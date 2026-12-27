@@ -3185,7 +3185,7 @@ private fun FunctionsView(
         try {
         withContext(Dispatchers.IO) {
             targets.forEachIndexed { i, r ->
-                val res = runCatching {
+                val res = runCatchingCancellable {
                     callMcpTool(
                         context, "taffy_so_func_sig",
                         JSONObject().put("workspaceId", ws).put("locator", r.addr.ifBlank { r.name }),

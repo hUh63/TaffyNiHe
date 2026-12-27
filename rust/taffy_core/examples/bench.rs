@@ -120,6 +120,28 @@ fn main() {
         x[0]
     );
 
+    // --- UTF-16LE 串扫描（10 MiB，可打印 ASCII + 00 的 UTF-16LE 串）
+    let mut w16 = Vec::with_capacity(data.len());
+    while w16.len() < data.len() {
+        let n = 10 + (w16.len() % 20);
+        for _ in 0..n {
+            w16.push(b'A' + (w16.len() % 26) as u8);
+            w16.push(0);
+        }
+        w16.push(0);
+        w16.push(0);
+    }
+    w16.truncate(data.len());
+    let t = Instant::now();
+    let runs = taffy_core::strscan::scan_utf16le_runs(&w16, 0, w16.len(), 8);
+    let secs = t.elapsed().as_secs_f64();
+    println!(
+        "utf16le 10 MiB: {:.2} ms  ({:.0} MiB/s)  runs={}",
+        secs * 1000.0,
+        mbps(w16.len(), secs),
+        runs.len() / 2
+    );
+
     // --- 工具名纠错（200 个候选 × 2000 次查询）
     let known: Vec<String> = (0..200).map(|i| format!("taffy_so_tool_{:03}", i)).collect();
     let t = Instant::now();

@@ -6,6 +6,7 @@
 // the raw bytes for the UTF-16LE sweep the parser does not perform.
 package com.soreverse.mcp.engine
 
+import com.soreverse.mcp.core.RustCore
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -55,6 +56,19 @@ internal object StringCensus {
             if (section.type == 8L || section.size <= 0 || section.flags and 0x4L != 0L || section.flags and 0x2L == 0L) continue
             val start = section.offset.toInt().coerceIn(0, data.size)
             val end = minOf(data.size, start + section.size.toInt())
+            // Rust 路径：UTF-16LE 可打印串扫描（命中 i+=2 / 未命中 i+=1）；库不可用回退原循环
+            val rustRuns = RustCore.scanUtf16LeRuns(data, start, end, 8)
+            if (rustRuns != null) {
+                var k = 0
+                while (k + 1 < rustRuns.size && out.size < limit) {
+                    val rs = rustRuns[k]
+                    val rl = rustRuns[k + 1]
+                    k += 2
+                    out += Triple(section.offset + (rs - start), String(data, rs, rl, Charsets.UTF_16LE), section.name)
+                }
+                if (out.size >= limit) break
+                continue
+            }
             var i = start
             var runStart = -1
             while (i + 1 < end) {

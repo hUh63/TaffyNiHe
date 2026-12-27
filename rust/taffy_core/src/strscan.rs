@@ -32,6 +32,46 @@ pub fn scan_utf8_cstrings(data: &[u8], from: usize, to: usize, min_len: usize) -
     out
 }
 
+/// UTF-16LE 可打印 ASCII 串（`lo in 0x20..=0x7e && hi == 0`）的候选区间 —— 对应
+/// `StringCensus.utf16LeStrings` 的扫描循环：**命中后 i += 2，未命中 i += 1**（字节错位扫描，
+/// 与旧实现完全一致）。返回扁平 `[offset, len, ...]`，`len` 是字节数（偶数）。
+pub fn scan_utf16le_runs(data: &[u8], from: usize, to: usize, min_len: usize) -> Vec<u32> {
+    let mut out: Vec<u32> = Vec::new();
+    let end = to.min(data.len());
+    if from + 1 >= end {
+        return out;
+    }
+    let mut i = from;
+    let mut run_start: Option<usize> = None;
+    while i + 1 < end {
+        let lo = data[i];
+        let hi = data[i + 1];
+        let printable = (0x20..=0x7e).contains(&lo) && hi == 0;
+        if printable {
+            if run_start.is_none() {
+                run_start = Some(i);
+            }
+            i += 2;
+        } else {
+            if let Some(rs) = run_start {
+                if i - rs >= min_len {
+                    out.push(rs as u32);
+                    out.push((i - rs) as u32);
+                }
+            }
+            run_start = None;
+            i += 1;
+        }
+    }
+    if let Some(rs) = run_start {
+        if end - rs >= min_len {
+            out.push(rs as u32);
+            out.push((end - rs) as u32);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::scan_utf8_cstrings;
@@ -67,5 +107,23 @@ mod tests {
         let data = "中文abc\0".as_bytes();
         let got = scan_utf8_cstrings(data, 0, data.len(), 4);
         assert_eq!(got, vec![0, data.len() as u32 - 1]);
+    }
+
+    #[test]
+    fn utf16le_runs_detect_and_align() {
+        // "AB" + NUL padding: 0x41 0x00 0x42 0x00 ；再接 0x00 0x00 结束
+        let mut d = vec![0x41u8, 0x00, 0x42, 0x00, 0x43, 0x00];
+        d.push(0x00);
+        d.push(0x00); // 0x00 0x00 终止
+        let got = super::scan_utf16le_runs(&d, 0, d.len(), 4);
+        assert_eq!(got, vec![0, 6]);
+        // 要求至少 8 字节 → 6 字节的 run 被过滤
+        assert!(super::scan_utf16le_runs(&d, 0, d.len(), 8).is_empty());
+        // 奇数字节起始（未对齐）也能扫到（i += 1 错位）
+        let mut d2 = vec![0xFFu8, 0x41, 0x00, 0x42, 0x00, 0x43, 0x00, 0x44, 0x00, 0x45, 0x00, 0x00, 0x00];
+        let got2 = super::scan_utf16le_runs(&d2, 0, d2.len(), 8);
+        assert_eq!(got2, vec![1, 10]);
+        // 截断（末尾不足 u16）不影响
+        assert!(super::scan_utf16le_runs(&[0x41, 0x00, 0x42, 0x00, 0x43], 0, 5, 8).is_empty());
     }
 }

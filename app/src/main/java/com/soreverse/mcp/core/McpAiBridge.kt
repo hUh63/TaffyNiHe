@@ -64,7 +64,7 @@ internal object McpAiBridge {
             val tools = if (cached != null && System.currentTimeMillis() - cached.builtAt < CACHE_TTL_MS) {
                 cached.tools
             } else {
-                val built = runCatching { buildForEndpoint(ep) }.getOrElse { e ->
+                val built = runCatchingCancellable { buildForEndpoint(ep) }.getOrElse { e ->
                     AppLog.w("McpAiBridge", "端点 ${ep.name} 工具列表拉取失败: ${e.message}")
                     emptyList()
                 }

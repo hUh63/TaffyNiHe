@@ -601,3 +601,50 @@ pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeXorAppl
         _ => std::ptr::null_mut(),
     }
 }
+
+/// UTF-16LE 可打印串候选扫描（`StringCensus.utf16LeStrings`）：返回扁平 `[off, len, ...]`；null = fallback。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeScanUtf16LeRuns(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    data: *mut c_void,
+    from: i32,
+    to: i32,
+    min_len: i32,
+) -> *mut c_void {
+    if env.is_null() || data.is_null() || from < 0 || to < from || min_len < 0 {
+        return std::ptr::null_mut();
+    }
+    let r = catch_unwind(AssertUnwindSafe(|| -> Option<*mut c_void> {
+        let len = array_length(env, data);
+        if len < 0 {
+            return None;
+        }
+        let len = len as usize;
+        let from_u = (from as usize).min(len);
+        let to_u = (to as usize).min(len);
+        let hits: Vec<i32>;
+        match pin_byte_array(env, data) {
+            Some((ptr, plen)) => {
+                let slice = std::slice::from_raw_parts(ptr, plen as usize);
+                let v = strscan::scan_utf16le_runs(slice, from_u, to_u, min_len as usize);
+                unpin_byte_array(env, data, ptr);
+                hits = v.into_iter().map(|x| x as i32).collect();
+            }
+            None => {
+                if len == 0 {
+                    return None;
+                }
+                let buf = read_byte_array_range(env, data, 0, len)?;
+                let v = strscan::scan_utf16le_runs(&buf, from_u, to_u, min_len as usize);
+                hits = v.into_iter().map(|x| x as i32).collect();
+            }
+        }
+        let arr = new_int_array(env, &hits);
+        if arr.is_null() { None } else { Some(arr) }
+    }));
+    match r {
+        Ok(Some(a)) => a,
+        _ => std::ptr::null_mut(),
+    }
+}

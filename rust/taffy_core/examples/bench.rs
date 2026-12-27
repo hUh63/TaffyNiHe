@@ -73,6 +73,18 @@ fn main() {
         pairs.len() / 2
     );
 
+    // --- 熵：整份 64 段（打开 SO 时 overview 的最大单点 CPU）
+    let t = Instant::now();
+    let buckets = taffy_core::entropy::entropy_buckets(&data, 64);
+    let secs = t.elapsed().as_secs_f64();
+    let sum: f64 = buckets.iter().sum();
+    println!(
+        "entropy 10 MiB x 64 buckets: {:.2} ms  ({:.0} MiB/s)  sum={:.2}",
+        secs * 1000.0,
+        mbps(data.len(), secs),
+        sum
+    );
+
     // --- 工具名纠错（200 个候选 × 2000 次查询）
     let known: Vec<String> = (0..200).map(|i| format!("taffy_so_tool_{:03}", i)).collect();
     let t = Instant::now();

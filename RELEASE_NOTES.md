@@ -1,3 +1,12 @@
+## 塔菲逆核 v1.8.66 —— Rust 第三批（ELF 熵统计）/ 性能收益实测
+
+### Rust 重构第三批：ELF 总览熵统计下沉 Rust
+- 新增 `rust/taffy_core/src/entropy.rs`（+ JNI `nativeEntropy` / `nativeEntropyBuckets`）：Shannon 熵（bits/byte）与 64 段分段熵，公式与 Kotlin 完全一致（`p * ln(p) * (1/ln2)`，不用 `log2`，避免末尾浮点差）。
+- 接入 `engine/ElfOverviewBuilder`：`entropyHead`（前 64KB）与 `entropyBuckets`（整份 64 段）优先走 Rust；库不可用 / 非法区间（返回 NaN / null）自动回退原 `calcEntropy` / `calcEntropyBuckets`。
+- 实测（`cargo run --release --example bench`，x86 主机）：**熵 10 MiB × 64 段 3.09 ms（3238 MiB/s）**；UTF-8 C 串扫描 6.11 ms（1637 MiB/s）；CRC32 5.10 ms；掩码搜索 4.37 ms。
+- `cargo test` 增至 **22 项**（新增 entropy 4 项：空前缀/常量串为 0、均匀二元 1 bit、全字节 8 bit、分段覆盖与尾段 0）；Kotlin `RustCoreTest` 补 entropy/entropyBuckets 的 fallback 契约。
+- JNI 新增 `NewDoubleArray`(182) / `SetDoubleArrayRegion`(214) 手写绑定（jni_min.rs，索引已用 gcc 对 jni.h 实测核对）。
+
 ## 塔菲逆核 v1.8.65 —— Rust 第二批（.rodata 字符串扫描）/ 虚拟屏监听共享 logcat / 字符串扫描提速
 
 ### Rust 重构第二批：`.rodata` 字符串抽取下沉 Rust

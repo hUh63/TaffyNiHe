@@ -24,9 +24,11 @@ const IDX_RELEASE_STRING_UTF_CHARS: usize = 170;
 const IDX_GET_ARRAY_LENGTH: usize = 171;
 const IDX_NEW_BYTE_ARRAY: usize = 176;
 const IDX_NEW_INT_ARRAY: usize = 179;
+const IDX_NEW_DOUBLE_ARRAY: usize = 182;
 const IDX_GET_BYTE_ARRAY_REGION: usize = 200;
 const IDX_SET_BYTE_ARRAY_REGION: usize = 208;
 const IDX_SET_INT_ARRAY_REGION: usize = 211;
+const IDX_SET_DOUBLE_ARRAY_REGION: usize = 214;
 const IDX_GET_PRIMITIVE_ARRAY_CRITICAL: usize = 222;
 const IDX_RELEASE_PRIMITIVE_ARRAY_CRITICAL: usize = 223;
 const IDX_EXCEPTION_CHECK: usize = 228;
@@ -192,6 +194,29 @@ pub unsafe fn new_int_array(env: *mut JniEnvRaw, data: &[i32]) -> *mut c_void {
     if !data.is_empty() {
         let set: unsafe extern "system" fn(*mut JniEnvRaw, *mut c_void, i32, i32, *const i32) =
             from_ptr(fptr(env, IDX_SET_INT_ARRAY_REGION));
+        set(env, arr, 0, data.len() as i32, data.as_ptr());
+        if exception_check(env) {
+            exception_clear(env);
+            return std::ptr::null_mut();
+        }
+    }
+    arr
+}
+
+pub unsafe fn new_double_array(env: *mut JniEnvRaw, data: &[f64]) -> *mut c_void {
+    if env.is_null() {
+        return std::ptr::null_mut();
+    }
+    let f: unsafe extern "system" fn(*mut JniEnvRaw, i32) -> *mut c_void =
+        from_ptr(fptr(env, IDX_NEW_DOUBLE_ARRAY));
+    let arr = f(env, data.len() as i32);
+    if arr.is_null() || exception_check(env) {
+        exception_clear(env);
+        return std::ptr::null_mut();
+    }
+    if !data.is_empty() {
+        let set: unsafe extern "system" fn(*mut JniEnvRaw, *mut c_void, i32, i32, *const f64) =
+            from_ptr(fptr(env, IDX_SET_DOUBLE_ARRAY_REGION));
         set(env, arr, 0, data.len() as i32, data.as_ptr());
         if exception_check(env) {
             exception_clear(env);

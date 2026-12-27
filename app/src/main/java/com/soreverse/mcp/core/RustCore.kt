@@ -52,6 +52,9 @@ internal object RustCore {
         minLen: Int,
     ): IntArray?
 
+    private external fun nativeEntropy(data: ByteArray, offset: Int, length: Int): Double
+    private external fun nativeEntropyBuckets(data: ByteArray, bucketCount: Int): DoubleArray?
+
     private external fun nativeSuggestNames(query: String, candidates: String, max: Int): String?
     private external fun nativeInterpolate(raw: String, keys: String, values: String): String?
     private external fun nativePickHit(lines: String, keyword: String): Int
@@ -125,6 +128,23 @@ internal object RustCore {
     fun scanUtf8Strings(data: ByteArray, from: Int, to: Int, minLen: Int = 4): IntArray? {
         if (!loaded || minLen < 0 || from < 0 || to < from || to > data.size) return null
         return runCatching { nativeScanUtf8Strings(data, from, to, minLen) }.getOrNull()
+    }
+
+    /**
+     * Shannon 熵（bits/byte）与 `ElfOverviewBuilder.calcEntropy` 同式。
+     * 返回 `null` 表示走 Kotlin 实现（库不可用 / 非法区间 / 库返回 NaN）。
+     */
+    fun entropy(data: ByteArray, offset: Int, length: Int): Double? {
+        if (!loaded || length <= 0 || offset < 0 || offset >= data.size) return null
+        val v = runCatching { nativeEntropy(data, offset, length) }.getOrNull() ?: return null
+        return if (v.isNaN()) null else v
+    }
+
+    /** 整份数据按 [bucketCount] 等分的熵数组；`null` 走 Kotlin 实现。 */
+    fun entropyBuckets(data: ByteArray, bucketCount: Int): List<Double>? {
+        if (!loaded || data.isEmpty() || bucketCount <= 0) return null
+        val arr = runCatching { nativeEntropyBuckets(data, bucketCount) }.getOrNull() ?: return null
+        return arr.toList()
     }
 
     /**

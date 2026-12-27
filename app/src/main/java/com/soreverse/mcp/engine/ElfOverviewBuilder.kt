@@ -1,5 +1,6 @@
 package com.soreverse.mcp.engine
 
+import com.soreverse.mcp.core.RustCore
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.ln
@@ -128,9 +129,10 @@ object ElfOverviewBuilder {
         val hasDynLoad = allSymbols.any { it.name in setOf("dlopen", "dlsym", "dlclose", "android_dlopen_ext") }
         val hasDynRegister = allSymbols.any { it.name == "JNI_OnLoad" } || exported.any { it.name == "JNI_OnLoad" }
         val hasStrEncrypt = strings.count { it.length > 10 && it.matches(RE_B64_LIKE) } > 10
-        val entropyHead = calcEntropy(bytes, 0, min(bytes.size, 65536))
+        // Rust 路径：直方图统计下沉（64 段全文件扫描是 overview 最大单点 CPU）；库不可用回退原 Kotlin 实现
+        val entropyHead = RustCore.entropy(bytes, 0, min(bytes.size, 65536)) ?: calcEntropy(bytes, 0, min(bytes.size, 65536))
         val entropyGlobal = calcGlobalSampleEntropy(bytes)
-        val entropyBuckets = calcEntropyBuckets(bytes, 64)
+        val entropyBuckets = RustCore.entropyBuckets(bytes, 64) ?: calcEntropyBuckets(bytes, 64)
         val hasOllvm = namedFunctions.count { nameMatches(it.name, RE_OLLVM) } > 5 || entropyGlobal > 7.2
         val hasInitArray = elf.sections.any { it.name == ".init_array" }
         val isStripped = elf.symbols.isEmpty() || elf.sections.none { it.name == ".symtab" }

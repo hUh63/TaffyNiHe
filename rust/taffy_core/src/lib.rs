@@ -15,6 +15,7 @@
 
 pub mod bytesearch;
 pub mod crc32;
+pub mod entropy;
 pub mod strscan;
 pub mod toolname;
 pub mod vscript;
@@ -303,6 +304,82 @@ pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeScanUtf
         }
     }));
     match res {
+        Ok(Some(a)) => a,
+        _ => std::ptr::null_mut(),
+    }
+}
+
+/// Shannon 熵（bits/byte）：`data[offset .. offset+length)`；非法区间返回 NaN 让 Kotlin 走 fallback。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeEntropy(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    data: *mut c_void,
+    offset: i32,
+    length: i32,
+) -> f64 {
+    if env.is_null() || data.is_null() || offset < 0 || length <= 0 {
+        return f64::NAN;
+    }
+    let r = catch_unwind(AssertUnwindSafe(|| -> f64 {
+        let len = array_length(env, data);
+        if len <= 0 {
+            return f64::NAN;
+        }
+        let len = len as usize;
+        let off = offset as usize;
+        if off >= len {
+            return f64::NAN;
+        }
+        match pin_byte_array(env, data) {
+            Some((ptr, plen)) => {
+                let slice = std::slice::from_raw_parts(ptr, plen as usize);
+                let v = entropy::entropy(slice, off, length as usize);
+                unpin_byte_array(env, data, ptr);
+                v
+            }
+            None => match read_byte_array_range(env, data, 0, len) {
+                Some(buf) => entropy::entropy(&buf, off, length as usize),
+                None => f64::NAN,
+            },
+        }
+    }));
+    r.unwrap_or(f64::NAN)
+}
+
+/// 整份数据按 `bucketCount` 等分的熵数组；失败返回 null（Kotlin 走 fallback）。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeEntropyBuckets(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    data: *mut c_void,
+    bucket_count: i32,
+) -> *mut c_void {
+    if env.is_null() || data.is_null() || bucket_count <= 0 {
+        return std::ptr::null_mut();
+    }
+    let r = catch_unwind(AssertUnwindSafe(|| -> Option<*mut c_void> {
+        let len = array_length(env, data);
+        if len <= 0 {
+            return None;
+        }
+        let len = len as usize;
+        let vals: Vec<f64> = match pin_byte_array(env, data) {
+            Some((ptr, plen)) => {
+                let slice = std::slice::from_raw_parts(ptr, plen as usize);
+                let v = entropy::entropy_buckets(slice, bucket_count as usize);
+                unpin_byte_array(env, data, ptr);
+                v
+            }
+            None => {
+                let buf = read_byte_array_range(env, data, 0, len)?;
+                entropy::entropy_buckets(&buf, bucket_count as usize)
+            }
+        };
+        let arr = new_double_array(env, &vals);
+        if arr.is_null() { None } else { Some(arr) }
+    }));
+    match r {
         Ok(Some(a)) => a,
         _ => std::ptr::null_mut(),
     }

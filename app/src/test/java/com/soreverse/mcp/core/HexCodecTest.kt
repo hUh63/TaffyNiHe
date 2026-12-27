@@ -37,8 +37,8 @@ class HexCodecTest {
     fun hexBytesRoundTrip() {
         val data = ByteArray(256) { it.toByte() }
         val s = HexCodec.hex(data)
-        assertEquals(512, s.size)
-        assertEquals('0', s[0])
+        assertEquals(512, s.length)
+        assertEquals("0", s.substring(0, 1))
         assertArrayEquals(data, HexCodec.bytes(s))
         assertArrayEquals(byteArrayOf(0, 15, 16, -1), HexCodec.bytes("00 0F 10,ff\n"))
     }

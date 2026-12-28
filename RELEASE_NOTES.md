@@ -1,3 +1,36 @@
+## 塔菲逆核 v1.8.73 —— Rust 第十批（JSON 校验+美化）+ 虚拟屏第三轮审计 8 处修复
+
+### Rust 重构第十批：`EditorTextOps.formatJson` 的 JSON 校验 + 美化下沉 Rust
+- 新增 `jsonfmt::pretty(input)`（+7 项 cargo test，共 **56** 项）+ JNI `nativeFormatJson`（RustCore 共 **22** 个 native 符号，库版本 `VERSION = 5`）：
+  递归下降校验 + 2 空格缩进美化，深度上限 128、`{}`/`[]` 空容器保持单行、字符串原样拷贝（转义不解码）、数字只认 ASCII（严格 JSON）。
+- 实测：0.52 MiB 压缩 JSON → 0.94 MiB（**0.98 ms，535 MiB/s 输入**）。旧 Kotlin `JsonPretty` 每层 `"  ".repeat(depth)` + 逐字符 `StringBuilder.append`。
+- `RustCore.formatJson(text)`：库不可用 / 异常 / 含代理对（非 BMP）或 NUL / 非法 JSON → 返回 null 回落原 Kotlin `JsonPretty`
+  （非法 JSON 两边都是 null，语义一致）。
+
+### 虚拟屏第三轮审计：8 处修复
+1. **`action=tasks` 把失败粉饰成成功（中）**：屏没起来 / 特权通道没授权时 `call()` 的 `ERROR=no_display` / `no_privileged_channel` 被 `tasksFrom` 丢掉，
+   tool 层又用 `ok(...)` 强包 → 返回 `ok=true, count=0`（脚本的 expect 通过、模型得出「虚拟屏上没有任务」）。
+   新增 `VirtualDisplay.tasksResult(ctx)` 保留 ERROR（`ok=false + error=<code>`），tool 改走 `reply(...)`。
+2. **`rounds` 传负数 = 无限轮（中）**：`rounds=-1` 被 `coerceAtLeast(0)` + `rounds <= 0 → Int.MAX_VALUE` 解释成「每 intervalSec 轮一次直到 maxSec 超时」（默认 600s ≈ 120 轮连点）。
+   tool 层 `rounds < 0` 直接 `INVALID_ARGUMENT`；`VirtualDisplayJob.start` 兜底把负数按 1 处理（0 才是显式不限轮）。
+3. **`autoStop=true` 与周期运行打架（中）**：旧实现把 `{"action":"stop"}` 追加到 steps 末尾 —— 每一轮都从第 1 步重跑，
+   第 1 轮末就把虚拟屏销毁，第 2 轮第一步 `no_display`（即使 launch 自愈，也会反复改用户系统设置）。
+   改为 `Run.autoStop` + `execute` 的 `finally` 在所有轮次结束后统一补一步 stop。
+4. **报告表格 action 列没转义（中）**：`jobsave` 不校验 action 取值，带 `|` / 换行会让报告该行多一列、后面整张表错列。action 与 msg 同样转义。
+5. **进程重启后 `jobstatus(runId)` 周期信息丢失（低）**：`.meta.json` 只写 8 个字段，缺 `index/round/rounds/intervalSec`
+   → 历史周期运行被显示成「单次、进度 0/N」。`writeMeta` 补全。
+6. **占位符插值二次展开（低）**：`interpolate`（Kotlin fallback 与 Rust 版都按 key 顺序逐个 replace）在变量值含 `{{x}}` 时会被再展开一次，
+   结果依赖 map 迭代顺序（`{{last}}` 带上一步 UI 文案最容易撞）。两处都改成**单遍扫描**（替换结果不再参与匹配，未定义原样保留）。
+7. **截图失败残留临时 PNG（低）**：`shot` / `wait` / `waitstable` 失败分支漏 `rm`，`/data/local/tmp/.vs` 堆积半截 png。三处补齐。
+8. **触控尺寸仍在读「停流即清零」的静态量（中）**：`VirtualDisplayStream.start` 的 `onFrame` 仍是 `(Bitmap) -> Unit`，
+   页面/悬浮小窗在回调里现读 `deviceWidth/Height` —— 流被 stop 时 `cleanup()` 已把它们清零 → 换算退回位图尺寸 → 点击偏到左上。
+   `onFrame` 改为 `(Bitmap, Int, Int) -> Unit`，握手尺寸作为局部快照**随帧带上**（0 = 未知），页面与悬浮小窗只用入参。
+
+### 测试
+- Rust：`jsonfmt` 7 项（基础/非法/转义与 Unicode/深度 128 边界/非 ASCII 数字拒绝）+ `vscript` 单遍插值 1 项 → cargo test **56** 项。
+- Kotlin：`EditorTextOpsTest` 深度 128/129 与代理对回落；`RustCoreTest` formatJson 回落契约 + 库在时拦截代理对/NUL；
+  `VirtualDisplayScriptTest.interpolateIsSinglePass`；`VirtualDisplayReportTest.markdownEscapesPipeAndNewlineInAction`。
+
 ## 塔菲逆核 v1.8.72 —— Rust 第九批（多关键字计数）+ ELF 解析零分配 + 虚拟屏第二轮审计 8 处修复
 
 ### Rust 重构第九批：`GuardSignatures.scanBytes` 的多关键字计数下沉 Rust

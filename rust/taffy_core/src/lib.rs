@@ -18,6 +18,7 @@ pub mod bytesops;
 pub mod crc32;
 pub mod entropy;
 pub mod hex;
+pub mod jsonfmt;
 pub mod needles;
 pub mod strdecrypt;
 pub mod strscan;
@@ -33,7 +34,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use jni_min::*;
 
 /// 库版本（Kotlin 侧可读来做自检 / 埋点）。
-pub const VERSION: i32 = 4;
+pub const VERSION: i32 = 5;
 
 const SEP: char = '\u{1}';
 
@@ -876,5 +877,27 @@ pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeCountNe
     match r {
         Ok(Some(p)) => p,
         _ => std::ptr::null_mut(),
+    }
+}
+
+/// JSON 校验 + 美化（`EditorTextOps.formatJson` 里的 JsonPretty）。非法 JSON 返回 null
+/// （Kotlin 侧再走原实现，结果同为 null）；非 BMP / 含 NUL 的输入由 Kotlin 侧拦截后走 fallback。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeFormatJson(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    text: *mut c_void,
+) -> *mut c_void {
+    if env.is_null() || text.is_null() {
+        return std::ptr::null_mut();
+    }
+    let out = catch_unwind(AssertUnwindSafe(|| {
+        let t = get_string(env, text)?;
+        jsonfmt::pretty(&t)
+    }))
+    .unwrap_or(None);
+    match out {
+        Some(s) => new_string(env, &s),
+        None => std::ptr::null_mut(),
     }
 }

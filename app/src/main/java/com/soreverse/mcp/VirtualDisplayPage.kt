@@ -514,9 +514,9 @@ internal fun VirtualDisplayPage(
                         quality = prof.quality,
                         maxWidth = prof.width,
                         owner = streamOwner,
-                        onFrame = { b ->
-                            // 记下这一帧的设备尺寸：流停了 deviceWidth 会被清零，但旧帧还挂在界面上
-                            putFrame(b, VirtualDisplayStream.deviceWidth, VirtualDisplayStream.deviceHeight)
+                        onFrame = { b, dw, dh ->
+                            // 尺寸随帧带上：流停了 deviceWidth 会被清零，但旧帧还挂在界面上
+                            putFrame(b, dw, dh)
                             val now = System.currentTimeMillis()
                             if (now - lastLumaAt >= 800L) {
                                 lastLumaAt = now

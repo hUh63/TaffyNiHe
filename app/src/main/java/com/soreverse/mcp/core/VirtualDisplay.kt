@@ -649,6 +649,32 @@ internal object VirtualDisplay {
     /** 虚拟屏上的任务（可见的排前面）。 */
     fun tasks(ctx: Context): List<TaskRow> = tasksFrom(call(ctx, "tasks", 20))
 
+    /**
+     * 任务列表 + 设备侧错误（tool 层 action=tasks 用）。
+     *
+     * 原来 tool 直接 `ok(tasksJson)`：屏没起来 / 特权通道没授权时 `call()` 里的
+     * `ERROR=no_display` 被 `tasksFrom` 丢掉，返回 `ok=true, count=0` —— 脚本的 expect 会通过，
+     * 模型会得出「虚拟屏上没有任务」的错误结论。这里把 ERROR 一并带出（`ok=false + error=<code>`）。
+     */
+    fun tasksResult(ctx: Context): JSONObject {
+        val m = call(ctx, "tasks", 20)
+        val rows = tasksFrom(m)
+        val arr = JSONArray()
+        for (r in rows) {
+            arr.put(JSONObject().put("taskId", r.taskId).put("package", r.pkg).put("visible", r.visible))
+        }
+        val o = JSONObject()
+        o.put("count", rows.size)
+        o.put("tasks", arr)
+        val e = m["ERROR"]
+        if (e != null) {
+            o.put("ok", false)
+            o.put("error", e)
+            m["RAW"]?.let { o.put("raw", it) }
+        }
+        return o
+    }
+
     private fun tasksFrom(m: Map<String, String>): List<TaskRow> {
         val out = ArrayList<TaskRow>()
         for ((k, v) in m) {

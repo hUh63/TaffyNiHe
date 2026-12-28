@@ -77,6 +77,7 @@ internal object RustCore {
     private external fun nativeStrDecryptRank(data: ByteArray): IntArray?
     private external fun nativeDiffRanges(a: ByteArray, b: ByteArray): IntArray?
     private external fun nativeCountNeedles(data: ByteArray, blob: ByteArray, count: Int): IntArray?
+    private external fun nativeFormatJson(text: String): String?
 
     private external fun nativeEntropy(data: ByteArray, offset: Int, length: Int): Double
     private external fun nativeEntropyBuckets(data: ByteArray, bucketCount: Int): DoubleArray?
@@ -371,5 +372,17 @@ internal object RustCore {
             p++ // 0x00 分隔
         }
         return runCatching { nativeCountNeedles(data, blob, needles.size) }.getOrNull()
+    }
+
+    /**
+     * JSON 校验 + 美化（`EditorTextOps.formatJson` 里的 JsonPretty）。
+     *
+     * `null` = 走 Kotlin 实现（库不可用 / 异常 / 非 BMP 或含 NUL 的输入 / 非法 JSON）。
+     * 非法 JSON 在 Kotlin 实现里同样返回 null，所以统一回落没有语义差异；含 Unicode 数字的
+     * 畸形输入 Rust 路径按严格 JSON 拒绝（回落后的原实现会放过，结果仍只是多一次原解析）。
+     */
+    fun formatJson(text: String): String? {
+        if (!loaded || text.isEmpty() || hasSurrogate(text) || text.indexOf('\u0000') >= 0) return null
+        return runCatching { nativeFormatJson(text) }.getOrNull()
     }
 }

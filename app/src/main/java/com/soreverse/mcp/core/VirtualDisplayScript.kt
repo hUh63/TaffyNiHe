@@ -81,10 +81,30 @@ internal object VirtualDisplayScript {
     /** `{{name}}` 替换（未定义的占位符原样保留，便于在日志里一眼看出漏了哪个）。 */
     fun interpolate(raw: String, vars: Map<String, String>): String {
         RustCore.interpolate(raw, vars)?.let { return it }
-        if (!raw.contains("{{")) return raw
-        var out = raw
-        for ((k, v) in vars) out = out.replace("{{$k}}", v)
-        return out
+        if (!raw.contains("{{") || vars.isEmpty()) return raw
+        // 单遍扫描（与 Rust 版同语义）：替换结果不再参与后续匹配。旧实现按 key 顺序逐个
+        // replace，变量值里含 {{x}}（如 {{last}} 带上一步的 UI 文案）会被再展开一次，
+        // 结果依赖 map 迭代顺序。未定义的占位符原样保留。
+        val sb = StringBuilder(raw.length + 16)
+        var i = 0
+        while (i < raw.length) {
+            val open = raw.indexOf("{{", i)
+            if (open < 0) {
+                sb.append(raw, i, raw.length)
+                break
+            }
+            val close = raw.indexOf("}}", open + 2)
+            if (close < 0) {
+                sb.append(raw, i, raw.length)
+                break
+            }
+            sb.append(raw, i, open)
+            val key = raw.substring(open + 2, close)
+            val v = if (key.isNotEmpty()) vars[key] else null
+            if (v != null) sb.append(v) else sb.append(raw, open, close + 2)
+            i = close + 2
+        }
+        return sb.toString()
     }
 
     /** 深拷贝一份步骤并把所有字符串值做占位符替换（嵌套的 args 对象也替换）。 */

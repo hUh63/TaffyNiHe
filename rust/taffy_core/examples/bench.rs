@@ -4,7 +4,7 @@
 //! 在 Android 上以「同样算法、同样数据」横向对比，量级一致）。
 
 use std::time::Instant;
-use taffy_core::{bytesearch, crc32, hex, needles, strdecrypt, toolname, vscript};
+use taffy_core::{bytesearch, crc32, hex, jsonfmt, needles, strdecrypt, toolname, vscript};
 
 fn main() {
     // 10 MiB pseudo-random 数据（模拟一份 libxxx.so）
@@ -263,5 +263,36 @@ fn main() {
         secs * 1000.0,
         mbps(big.len(), secs),
         total
+    );
+
+    // --- JSON 校验 + 美化（~1 MiB 压缩 JSON，编辑器「格式化」同款）
+    let mut js = String::from("[");
+    for i in 0..8000 {
+        if i > 0 {
+            js.push(',');
+        }
+        js.push_str(&format!(
+            "{{\"id\":{},\"name\":\"item-{}\",\"tags\":[\"a\",\"b\"],\"ok\":true,\"v\":{}.5}}",
+            i, i, i
+        ));
+    }
+    js.push(']');
+    let jbytes = js.len();
+    let mut jlen = 0usize;
+    for _ in 0..2 {
+        jlen = jsonfmt::pretty(&js).map(|s| s.len()).unwrap_or(0);
+    }
+    let t = Instant::now();
+    for _ in 0..5 {
+        jlen = jsonfmt::pretty(&js).map(|s| s.len()).unwrap_or(0);
+    }
+    let secs = t.elapsed().as_secs_f64() / 5.0;
+    println!(
+        "jsonfmt  {:.2} MiB -> {:.2} MiB: {:.2} ms  ({:.0} MiB/s in)  out_len={}",
+        jbytes as f64 / 1_048_576.0,
+        jlen as f64 / 1_048_576.0,
+        secs * 1000.0,
+        mbps(jbytes, secs),
+        jlen
     );
 }

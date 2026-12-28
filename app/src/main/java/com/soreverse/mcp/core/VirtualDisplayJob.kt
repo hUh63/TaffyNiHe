@@ -78,6 +78,8 @@ internal object VirtualDisplayJob {
         val intervalSec: Int = 0,
         /** 备注（来源说明，如「日志触发」；写进任务历史摘要）。 */
         val note: String = "",
+        /** 所有轮次结束后收尾关屏（由 [VirtualDisplayJob.execute] 的 finally 统一补一步 stop）。 */
+        val autoStop: Boolean = false,
     ) {
         val startedAt: Long = System.currentTimeMillis()
         @Volatile var index: Int = 0
@@ -258,6 +260,7 @@ internal object VirtualDisplayJob {
         rounds: Int = 1,
         keepGoing: Boolean = false,
         note: String = "",
+        autoStop: Boolean = false,
         runner: StepRunner,
     ): JSONObject {
         val arr = runCatching { JSONArray(job.steps) }.getOrNull()
@@ -286,9 +289,11 @@ internal object VirtualDisplayJob {
                 jobId = job.id,
                 name = job.name,
                 total = expanded.length(),
-                rounds = rounds.coerceAtLeast(0),
+                // 负数不能当「不限轮」：0 才是显式不限，负数是传错了（旧实现会连跑 maxSec 秒）
+                rounds = if (rounds < 0) 1 else rounds,
                 intervalSec = intervalSec.coerceIn(0, 3600),
                 note = note.trim().take(120),
+                autoStop = autoStop,
             ).also { current = it }
         }
         val planText = when {
@@ -387,6 +392,14 @@ internal object VirtualDisplayJob {
             run.status = "failed"
             logAt(run, run.index, "exception", false, 0, e.message ?: "执行异常")
         } finally {
+            // autoStop：所有轮次都结束后统一补一步 stop（不是塞进 steps —— 塞进去周期运行
+            // 每一轮末都会关屏，下一轮直接 no_display）。stop 失败（屏已被关/通道断开）忽略。
+            if (run.autoStop) {
+                runCatching {
+                    logAt(run, run.index, "stop", true, 0, "autoStop：收尾关闭虚拟屏")
+                    runner(JSONObject().put("action", "stop"))
+                }
+            }
             run.nextRoundAt = 0L
             run.endedAt = System.currentTimeMillis()
             writeRun(ctx, job, run, steps)

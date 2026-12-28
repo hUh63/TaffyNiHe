@@ -335,10 +335,8 @@ class VirtualDisplayFloatService : Service() {
                         quality = prof.quality,
                         maxWidth = minOf(prof.width, 540),
                         owner = streamOwner,
-                        onFrame = { bmp ->
-                            if (!paused.get()) {
-                                updateFrame(bmp, VirtualDisplayStream.deviceWidth, VirtualDisplayStream.deviceHeight)
-                            }
+                        onFrame = { bmp, dw, dh ->
+                            if (!paused.get()) updateFrame(bmp, dw, dh)
                         },
                     )
                     if (streamed) {

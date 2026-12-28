@@ -6,19 +6,33 @@
 
 /// 占位符替换。`keys` / `values` 一一对应（顺序与 Kotlin `LinkedHashMap` 插入顺序一致）。
 pub fn interpolate(raw: &str, keys: &[&str], values: &[&str]) -> String {
+    // 单遍扫描：替换结果不再参与后续匹配（旧实现按 key 顺序逐个 `replace`，
+    // 变量值里若含 `{{x}}` 会被再展开一次，结果依赖 map 迭代顺序）。
     if !raw.contains("{{") {
         return raw.to_string();
     }
-    let mut out = raw.to_string();
-    for (k, v) in keys.iter().zip(values.iter()) {
-        if k.is_empty() {
-            continue;
-        }
-        let needle = format!("{{{{{}}}}}", k);
-        if out.contains(&needle) {
-            out = out.replace(&needle, v);
+    let mut out = String::with_capacity(raw.len() + 16);
+    let mut i = 0usize;
+    while let Some(rel) = raw[i..].find("{{") {
+        let open = i + rel;
+        out.push_str(&raw[i..open]);
+        match raw[open + 2..].find("}}") {
+            None => {
+                out.push_str(&raw[open..]);
+                return out;
+            }
+            Some(rel2) => {
+                let close = open + 2 + rel2;
+                let key = &raw[open + 2..close];
+                match keys.iter().position(|k| !k.is_empty() && *k == key) {
+                    Some(pos) => out.push_str(values[pos]),
+                    None => out.push_str(&raw[open..close + 2]),
+                }
+                i = close + 2;
+            }
         }
     }
+    out.push_str(&raw[i..]);
     out
 }
 
@@ -54,6 +68,16 @@ pub fn next_round(round_ok: bool, round: i32, max_rounds: i32, keep_going: bool)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interpolate_is_single_pass() {
+        // 变量值里的 {{...}} 不再被二次展开（旧实现按顺序逐个 replace 会展开）
+        assert_eq!(interpolate("{{a}}", &["a", "b"], &["{{b}}", "BOOM"]), "{{b}}");
+        // 未闭合的占位符原样保留
+        assert_eq!(interpolate("x{{a", &["a"], &["1"]), "x{{a");
+        // 多个占位符同一遍替换
+        assert_eq!(interpolate("{{a}}-{{b}}-{{a}}", &["a", "b"], &["1", "2"]), "1-2-1");
+    }
 
     #[test]
     fn interpolate_basic() {

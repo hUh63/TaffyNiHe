@@ -146,6 +146,13 @@ class EditorTextOpsTest {
         val obj = EditorTextOps.formatJson("{\"k\":\"a:{b}\"}")
         assertNotNull(obj)
         assertTrue(obj!!.contains("\"a:{b}\""))
+        // 深度上限：128 层可格式化，129 层按非法 JSON 返回 null（防 StackOverflowError）
+        assertNotNull(EditorTextOps.formatJson("[".repeat(128) + "1" + "]".repeat(128)))
+        assertNull(EditorTextOps.formatJson("[".repeat(129) + "1" + "]".repeat(129)))
+        // 非 BMP 字符（代理对）走 Kotlin 回落路径也要保持原样
+        val emoji = EditorTextOps.formatJson("{\"e\":\"\uD83D\uDE00\"}")
+        assertNotNull(emoji)
+        assertTrue(emoji!!.contains("\uD83D\uDE00"))
     }
 
     @Test

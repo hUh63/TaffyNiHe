@@ -40,6 +40,20 @@ class VirtualDisplayReportTest {
     }
 
     @Test
+    fun markdownEscapesPipeAndNewlineInAction() {
+        val run = JSONObject().put("runId", "r2").put("name", "demo").put("status", "done").put("total", 1)
+        val md = VirtualDisplayReport.markdown(
+            run,
+            listOf(
+                JSONObject().put("i", 0).put("action", "a|b\nc").put("ok", false).put("msg", "x|y"),
+                JSONObject().put("i", 1).put("action", "tap").put("ok", true).put("msg", "ok"),
+            ),
+        )
+        // action 里的竖线/换行也必须转义，否则该行多一列、后面整张表错列
+        assertTrue(md.lines().any { it == "| 1 | a\\|b c | **失败** | 0ms | x\\|y |" }, md)
+    }
+
+    @Test
     fun markdownListsShotsAtBottom() {
         val run = JSONObject().put("runId", "r1").put("name", "demo").put("status", "done").put("total", 1)
         val md = VirtualDisplayReport.markdown(

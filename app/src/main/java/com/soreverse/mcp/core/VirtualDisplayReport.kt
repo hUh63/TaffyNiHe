@@ -38,7 +38,8 @@ internal object VirtualDisplayReport {
         var i = 0
         for (e in lines) {
             if (i >= MAX_ROWS) break
-            val action = e.optString("action")
+            // action 来自脚本原文（jobsave 不校验取值）：竖线/换行同样会把整张表挤错列
+            val action = e.optString("action").replace("|", "\\|").replace('\r', ' ').replace('\n', ' ')
             if (action == "run" || action == "stop-request") continue
             val ok = e.optBoolean("ok", true)
             // 错误文案常带换行：不压成空格会把 markdown 表格行截断、后面整张表错列
@@ -161,6 +162,12 @@ internal object VirtualDisplayReport {
                     .put("startedAt", run.optLong("startedAt"))
                     .put("endedAt", run.optLong("endedAt"))
                     .put("total", run.optInt("total"))
+                    // 进度/周期字段：进程被杀后 jobstatus(runId) 只读 meta，缺了这些字段
+                    // 周期运行在页面上会被显示成「单次运行、进度 0/N」
+                    .put("index", run.optInt("index"))
+                    .put("round", run.optInt("round", 1))
+                    .put("rounds", run.optInt("rounds", 1))
+                    .put("intervalSec", run.optInt("intervalSec", 0))
                     .put("failedAt", run.optInt("failedAt", -1))
                     .toString(),
             )

@@ -624,6 +624,7 @@ shot)
   [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
   rm -f "$P"
   if ! shot_disp "$D" "$P"; then
+    rm -f "$P"
     echo "OK=false"; echo "ERROR=shot_failed"; echo "DISPLAY=$D"; exit 1
   fi
   SZ=$(stat -c %s "$P" 2>/dev/null || echo 0)
@@ -651,7 +652,7 @@ wait)
   [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
   A=$SHOT_DIR/w-$D-$$-a.png
   B=$SHOT_DIR/w-$D-$$-b.png
-  if ! shot_disp "$D" "$A"; then echo "OK=false"; echo "ERROR=shot_failed"; exit 1; fi
+  if ! shot_disp "$D" "$A"; then rm -f "$A"; echo "OK=false"; echo "ERROR=shot_failed"; exit 1; fi
   H1=$(md5sum "$A" 2>/dev/null | cut -d' ' -f1)
   T0=$(date +%s)
   EL=0
@@ -724,7 +725,7 @@ waitstable)
   [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
   A=$SHOT_DIR/s-$D-$$-a.png
   B=$SHOT_DIR/s-$D-$$-b.png
-  if ! shot_disp "$D" "$A"; then echo "OK=false"; echo "ERROR=shot_failed"; exit 1; fi
+  if ! shot_disp "$D" "$A"; then rm -f "$A"; echo "OK=false"; echo "ERROR=shot_failed"; exit 1; fi
   H1=$(md5sum "$A" 2>/dev/null | cut -d' ' -f1)
   T0=$(date +%s)
   LAST=$(date +%s)

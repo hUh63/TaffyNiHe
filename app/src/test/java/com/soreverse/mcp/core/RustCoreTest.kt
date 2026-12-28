@@ -70,6 +70,17 @@ class RustCoreTest {
         assertNull(RustCore.strDecryptRank("hello world!".toByteArray()))
         assertNull(RustCore.diffRanges(byteArrayOf(1, 2), byteArrayOf(1, 3)))
         assertNull(RustCore.countNeedles("frida TracerPid".toByteArray(), listOf("frida", "TracerPid")))
+        assertNull(RustCore.formatJson("{\"a\":1}"))
+    }
+
+    @Test
+    fun formatJsonRejectsSurrogateAndNulWhenLibraryPresent() {
+        // 库在时：合法 JSON 走 Rust；代理对 / NUL 由 Kotlin 侧拦截返回 null（交给原实现）
+        if (!RustCore.available) return
+        assertEquals("{\n  \"a\": 1\n}", RustCore.formatJson("{\"a\":1}"))
+        assertNull(RustCore.formatJson("{\"e\":\"\uD83D\uDE00\"}"))
+        assertNull(RustCore.formatJson("{\"a\":\"\u0000\"}"))
+        assertNull(RustCore.formatJson("{oops}"))
     }
 
     @Test

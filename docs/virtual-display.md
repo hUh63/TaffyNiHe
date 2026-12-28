@@ -564,3 +564,17 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 - **`VirtualDisplay.swipe`**：缺坐标回 `invalid_coordinates`。
 - **`VirtualDisplayStream.cleanup`**：复位 `deviceWidth/Height/mode/note/lastFrameAt`。
 - **`VirtualDisplayScript.expandChecked`**：深层 repeat / 缺 steps 报 overflow；`jobrun` 回 `JOB_TOO_LONG`。
+
+## v1.8.73 虚拟屏第三轮审计修复
+
+- **`action=tasks` 不再把失败当空列表**：新增 `VirtualDisplay.tasksResult(ctx)` 保留 `ERROR`（`ok=false + error=<code>`），
+  tool 改走 `reply(...)`（原来 `ok(tasksJson)` 强包 → 屏没起来也回 `ok=true, count=0`）。
+- **`jobrun rounds` 负数**：tool 层直接 `INVALID_ARGUMENT`；`VirtualDisplayJob.start` 兜底把负数按 1 处理（旧实现 `coerceAtLeast(0)` → 无限轮跑到 maxSec）。
+- **`autoStop` 与周期运行**：改为 `Run.autoStop`，由 `execute` 的 `finally` 在所有轮次结束后统一补一步 stop
+  （旧实现追加到 steps 末尾 → 每轮末都关屏，第 2 轮第一步 `no_display`）。
+- **报告表格**：`action` 列与 `msg` 一样转义 `|` 与换行（`jobsave` 不校验 action 取值，带竖线会让整张表错列）。
+- **`.meta.json` 补 `index/round/rounds/intervalSec`**：进程重启后 `jobstatus(runId)` 不再把周期运行显示成单次、进度 0/N。
+- **`VirtualDisplayScript.interpolate` 单遍扫描**（Kotlin fallback 与 Rust `vscript` 两处）：变量值里的 `{{x}}` 不再被二次展开（旧实现结果依赖 map 顺序）。
+- **设备侧 `shot` / `wait` / `waitstable` 失败分支 `rm -f` 临时 png**（`/data/local/tmp/.vs` 不再堆积半截文件）。
+- **帧尺寸随帧回调**：`VirtualDisplayStream.start(onFrame: (Bitmap, Int, Int) -> Unit)`，
+  握手尺寸作为局部快照随帧带上；页面 / 悬浮小窗不再在回调里现读停流即清零的 `deviceWidth/Height`。

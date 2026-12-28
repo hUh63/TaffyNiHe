@@ -61,6 +61,15 @@ class VirtualDisplayScriptTest {
     }
 
     @Test
+    fun interpolateIsSinglePass() {
+        // 变量值里的 {{...}} 不再被二次展开（旧实现按 key 顺序逐个 replace，结果依赖 map 顺序）
+        assertEquals("{{b}}", VirtualDisplayScript.interpolate("{{a}}", linkedMapOf("a" to "{{b}}", "b" to "BOOM")))
+        assertEquals("1-2-1", VirtualDisplayScript.interpolate("{{a}}-{{b}}-{{a}}", linkedMapOf("a" to "1", "b" to "2")))
+        // 未闭合的占位符原样保留
+        assertEquals("x{{a", VirtualDisplayScript.interpolate("x{{a", mapOf("a" to "1")))
+    }
+
+    @Test
     fun substituteReachesNestedArgs() {
         val step = JSONObject()
             .put("action", "tool")

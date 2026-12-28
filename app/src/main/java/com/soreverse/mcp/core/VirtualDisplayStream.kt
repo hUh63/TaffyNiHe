@@ -36,7 +36,8 @@ internal object VirtualDisplayStream {
     @Volatile private var server: ServerSocket? = null
     @Volatile private var client: Socket? = null
     @Volatile private var reader: Thread? = null
-    @Volatile private var frameSink: ((Bitmap) -> Unit)? = null
+    /** 帧回调：Bitmap + 该帧对应的虚拟屏真实尺寸（握手时的 WxH，0 = 未知）。 */
+    @Volatile private var frameSink: ((Bitmap, Int, Int) -> Unit)? = null
     @Volatile private var stopSink: (() -> Unit)? = null
     /** 当前流归属（页面 / 悬浮小窗各持一个 token）；只有 owner 能停流，避免一方退出把另一方的流停掉。 */
     @Volatile private var ownerToken: Any? = null
@@ -102,7 +103,10 @@ internal object VirtualDisplayStream {
     /**
      * 启动帧流（阻塞等待助手连回，最多约 3.5s，**必须在 IO 线程调用**）。
      *
-     * @param onFrame 在主线程回调；每帧一个已解码 Bitmap（调用方不要长期持有旧帧以外的引用）
+     * @param onFrame 在主线程回调；每帧一个已解码 Bitmap + 该帧的虚拟屏真实尺寸（dw, dh；0 = 未知）。
+     *   尺寸**随帧带上**：流停时 cleanup 会把 deviceWidth/Height 清零，回调方若在读回调里
+     *   再去读那两个静态量，可能拿到 0 → 坐标换算退回位图尺寸 → 点击整体偏位。
+     *   （调用方不要长期持有旧帧以外的引用）
      * @param onStop 流意外结束时在主线程回调（主动 [stop] 不会触发）
      */
     fun start(
@@ -111,7 +115,7 @@ internal object VirtualDisplayStream {
         quality: Int = 75,
         maxWidth: Int = 540,
         owner: Any? = null,
-        onFrame: (Bitmap) -> Unit,
+        onFrame: (Bitmap, Int, Int) -> Unit,
         onStop: () -> Unit = {},
     ): Boolean {
         stop()
@@ -221,6 +225,9 @@ internal object VirtualDisplayStream {
         try {
             sock.tcpNoDelay = true
             val din = DataInputStream(BufferedInputStream(sock.getInputStream(), 1 shl 16))
+            // 本帧流的设备尺寸快照（局部变量：cleanup 清零静态量不影响已入队的帧）
+            var frameDw = 0
+            var frameDh = 0
             val hsLen = din.readInt()
             if (hsLen in 1..256) {
                 val hb = ByteArray(hsLen)
@@ -233,6 +240,8 @@ internal object VirtualDisplayStream {
                 parseFrameSize(parts.getOrNull(2))?.let { (w, h) ->
                     deviceWidth = w
                     deviceHeight = h
+                    frameDw = w
+                    frameDh = h
                 }
             } else {
                 throw IOException("bad handshake")
@@ -262,7 +271,7 @@ internal object VirtualDisplayStream {
                 }
                 val b = latest.getAndSet(null) ?: return@Runnable
                 val cb = frameSink
-                if (cb != null) runCatching { cb(b) }
+                if (cb != null) runCatching { cb(b, frameDw, frameDh) }
             }
             var skipped = 0
             // `client === sock`：stop() 后立刻 start() 时 runFlag 会被新流重新置 true，

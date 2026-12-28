@@ -1,5 +1,7 @@
 package com.soreverse.mcp
 
+import com.soreverse.mcp.core.RustCore
+
 /**
  * 编辑器纯文本操作集（零 Android 依赖，可在 JVM 上单测）。
  *
@@ -368,7 +370,7 @@ internal object EditorTextOps {
      * 且宽松模式对 `{oops}` 这类畸形输入仍会"成功"。这里自带一个严格的小解析器，
      * 顺便让格式化结果稳定可控。
      */
-    fun formatJson(text: String): String? = JsonPretty(text).pretty()
+    fun formatJson(text: String): String? = RustCore.formatJson(text) ?: JsonPretty(text).pretty()
 
     /** 清理行尾空白。 */
     /** 清理行尾空白：单遍扫描，不 split 全篇（大文件下省两份行数组）。 */

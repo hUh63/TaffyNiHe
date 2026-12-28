@@ -130,10 +130,10 @@ object VirtualDisplayTool {
                 "sinceSeq" int "joblog: 只取该序号之后的新日志（增量拉取，默认 0=全部）"
                 "waitSec" int "jobrun: 同步等待秒数（默认 0=立即返回 runId，异步后台跑）"
                 "template" str "jobrun: 直接用内置模板跑（probe | triage | cold-start），需同时给 pkg"
-                "autoStop" bool "jobrun: 脚本结束后自动 stop 虚拟屏（释放屏与保持亮屏，默认 false）"
+                "autoStop" bool "jobrun: 所有轮次结束后自动 stop 虚拟屏（释放屏与保持亮屏，默认 false）"
                 "retry" int "jobrun: 整段失败后重试次数（0~3，默认 0）。失败常常是冷启动慢"
                 "intervalSec" int "jobrun: 周期运行间隔秒（0=单次，默认 0）。配合 rounds 做定时巡检：每轮从第一步重新跑；watchadd: 取 logcat 检查间隔秒（默认 5）"
-                "rounds" int "jobrun: 周期运行总轮数（默认 1；0=不限直到 jobstop 或 maxSec）"
+                "rounds" int "jobrun: 周期运行总轮数（默认 1；0=不限直到 jobstop 或 maxSec；负数报 INVALID_ARGUMENT）"
                 "keepGoing" bool "jobrun: 某一轮失败后是否继续下一轮（默认 false=失败即停）"
                 "keyword" str "watchadd: 监听 logcat 关键字（不区分大小写；命中新行即触发脚本）"
                 "cooldownSec" int "watchadd: 触发后的冷却秒数（默认 30，期间不重复触发）"
@@ -259,7 +259,7 @@ object VirtualDisplayTool {
                 }
                 "shot" -> shot(ctx, args, pkg)
                 "wait" -> wait(ctx, args, pkg)
-                "tasks" -> ok(tasksJson(ctx))
+                "tasks" -> reply(VirtualDisplay.tasksResult(ctx.context))
                 "parktask" -> reply(VirtualDisplay.parkTask(ctx.context, args.optInt("taskId", -1)))
                 "longpress" -> reply(VirtualDisplay.longPress(ctx.context, args.optInt("x", -1), args.optInt("y", -1), pkg))
                 "doubletap" -> reply(VirtualDisplay.doubleTap(ctx.context, args.optInt("x", -1), args.optInt("y", -1), pkg))
@@ -602,14 +602,14 @@ object VirtualDisplayTool {
                 }
                 VirtualDisplayJob.list(ctx.context).firstOrNull { it.name == name }
             } ?: return err("JOB_NOT_FOUND", "找不到脚本（先用 jobs 看看有哪些）", "jobId", id)
-            val effJob = if (args.optBoolean("autoStop", false)) {
-                val arr = runCatching { JSONArray(job.steps) }.getOrDefault(JSONArray())
-                val lastAction = arr.optJSONObject(arr.length() - 1)?.optString("action")
-                if (lastAction != "stop") arr.put(JSONObject().put("action", "stop"))
-                job.copy(steps = arr.toString())
-            } else {
-                job
+            val roundsArg = args.optInt("rounds", 1)
+            if (roundsArg < 0) {
+                return err("INVALID_ARGUMENT", "rounds 不能为负（1 = 单次，0 = 不限轮）", "rounds", roundsArg)
             }
+            // autoStop 由执行器在「所有轮次结束后」统一补一步 stop。
+            // 旧实现往 steps 末尾追加 stop：周期运行（rounds != 1）每轮末都会把虚拟屏销毁，
+            // 第 2 轮第一步就 no_display；即使用 launch 自愈，也会把用户系统设置反复改一遍。
+            val autoStop = args.optBoolean("autoStop", false)
             val overrides = LinkedHashMap<String, String>()
             val varsObj = args.optJSONObject("vars")
             if (varsObj != null) {
@@ -623,14 +623,15 @@ object VirtualDisplayTool {
             args.optString("pkg").takeIf { it.isNotBlank() }?.let { overrides.putIfAbsent("pkg", it) }
             val r = VirtualDisplayJob.start(
                 ctx.context,
-                effJob,
+                job,
                 args.optInt("maxSec", 600).coerceIn(30, 3600) * 1000L,
                 args.optInt("retry", 0),
                 overrides,
                 args.optInt("intervalSec", 0),
-                args.optInt("rounds", 1),
+                roundsArg,
                 args.optBoolean("keepGoing", false),
                 args.optString("note", "").take(120),
+                autoStop,
             ) { step -> runStep(ctx, step) }
             if (!r.optBoolean("ok", false)) return r
             val runId = r.optString("runId")
@@ -719,22 +720,6 @@ object VirtualDisplayTool {
                 o.put("hint", "超时内画面没有变化（可能是静态页，或操作没生效）")
             }
             return ok(o)
-        }
-
-        private fun tasksJson(ctx: ToolContext): JSONObject {
-            val rows = VirtualDisplay.tasks(ctx.context)
-            val arr = JSONArray()
-            for (r in rows) {
-                val o = JSONObject()
-                o.put("taskId", r.taskId)
-                o.put("package", r.pkg)
-                o.put("visible", r.visible)
-                arr.put(o)
-            }
-            val o = JSONObject()
-            o.put("count", rows.size)
-            o.put("tasks", arr)
-            return o
         }
 
         private fun record(ctx: ToolContext, args: JSONObject): JSONObject {

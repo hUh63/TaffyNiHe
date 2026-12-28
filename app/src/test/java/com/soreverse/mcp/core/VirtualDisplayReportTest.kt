@@ -50,7 +50,7 @@ class VirtualDisplayReportTest {
             ),
         )
         // action 里的竖线/换行也必须转义，否则该行多一列、后面整张表错列
-        assertTrue(md.lines().any { it == "| 1 | a\\|b c | **失败** | 0ms | x\\|y |" }, md)
+        assertTrue(md, md.lines().any { it == "| 1 | a\\|b c | **失败** | 0ms | x\\|y |" })
     }
 
     @Test

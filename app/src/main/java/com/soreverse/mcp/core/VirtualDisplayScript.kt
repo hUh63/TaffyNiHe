@@ -44,10 +44,21 @@ internal object VirtualDisplayScript {
                 return false
             }
             val action = src.optString("action")
-            if (action == "repeat" && depth < 2) {
+            if (action == "repeat") {
+                if (depth >= 2) {
+                    // 第 3 层 repeat 若原样留在步骤里，运行期会落到 UNKNOWN_ACTION（跑到一半才失败）；
+                    // 与「超上限截断」同属静默半跑，这里直接按展开失败上报（overflow=true）。
+                    overflow = true
+                    return false
+                }
                 // count=0 = 展开为空（不做 0→1 的静默改写）；上限仍 50
                 val n = src.optInt("count", 1).coerceIn(0, 50)
-                val inner = src.optJSONArray("steps") ?: return true
+                val inner = src.optJSONArray("steps")
+                if (inner == null) {
+                    // 缺 steps 的 repeat 原来 return true 什么都不 emit → 整段循环无声消失
+                    overflow = true
+                    return false
+                }
                 for (r in 0 until n) {
                     for (j in 0 until inner.length()) {
                         val it = inner.optJSONObject(j) ?: continue

@@ -9,6 +9,7 @@
 //!    这点行为差异必须由 fallback 保留。
 
 const HEX_LOWER: &[u8; 16] = b"0123456789abcdef";
+const HEX_UPPER: &[u8; 16] = b"0123456789ABCDEF";
 
 /// 字节 → 小写十六进制串。
 pub fn encode_hex(bytes: &[u8]) -> String {
@@ -18,6 +19,27 @@ pub fn encode_hex(bytes: &[u8]) -> String {
         out.push(HEX_LOWER[(b & 0x0f) as usize]);
     }
     // SAFETY: 输出全部来自 HEX_LOWER，必然是合法 ASCII。
+    unsafe { String::from_utf8_unchecked(out) }
+}
+
+/// 字节 → 大写十六进制、空格分隔（对应 Kotlin `PatchByteUtils.hexBytes`：
+/// `bytes.joinToString(" ") { "%02X".format(it) }`）。空数组 → 空串。
+///
+/// 原 Kotlin 每个字节一次 `String.format`（Formatter 解析格式串 + 装箱），
+/// 补丁/差异报告在长区间上是可见开销；这里查表直写，一次分配。
+pub fn encode_hex_upper_spaced(bytes: &[u8]) -> String {
+    if bytes.is_empty() {
+        return String::new();
+    }
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len() * 3 - 1);
+    for (i, &b) in bytes.iter().enumerate() {
+        if i > 0 {
+            out.push(b' ');
+        }
+        out.push(HEX_UPPER[(b >> 4) as usize]);
+        out.push(HEX_UPPER[(b & 0x0f) as usize]);
+    }
+    // SAFETY: 输出全部来自 HEX_UPPER 与空格，必然是合法 ASCII。
     unsafe { String::from_utf8_unchecked(out) }
 }
 
@@ -103,6 +125,20 @@ mod tests {
         assert_eq!(s.len(), data.len() * 2);
         assert!(is_ascii(s.as_bytes()));
         assert_eq!(decode_hex(s.as_bytes()).unwrap(), data);
+    }
+
+    #[test]
+    fn upper_spaced_matches_join_format() {
+        assert_eq!(encode_hex_upper_spaced(&[]), "");
+        assert_eq!(encode_hex_upper_spaced(&[0x00]), "00");
+        assert_eq!(encode_hex_upper_spaced(&[0x01, 0xab, 0xff]), "01 AB FF");
+        // Kotlin "%02X".format(byte) 对负数按无符号 8 位展开（0x80 -> "80"），与查表一致。
+        assert_eq!(encode_hex_upper_spaced(&[0x80u8, 0x7f]), "80 7F");
+        let all: Vec<u8> = (0..=255u8).collect();
+        let s = encode_hex_upper_spaced(&all);
+        assert_eq!(s.len(), 256 * 3 - 1);
+        assert!(s.starts_with("00 01 02"));
+        assert!(s.ends_with("FD FE FF"));
     }
 
     #[test]

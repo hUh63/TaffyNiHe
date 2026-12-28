@@ -1,3 +1,26 @@
+## 塔菲逆核 v1.8.71 —— Rust 第八批（字符串解密候选排序 / 大写空格 hex / 差异区间）+ 虚拟屏 5 处 bug + 暴力输入回归
+
+### Rust 重构第八批：`StringDecryptor.recover` 候选排序 / `PatchByteUtils.hexBytes` / `byteDiffRanges` 下沉
+- 新增 `strdecrypt::rank_single_byte`（+6 项 cargo test，共 **43** 项）、`hex::encode_hex_upper_spaced`、`bytesops::diff_ranges`；
+  JNI 新增 `nativeStrDecryptRank` / `nativeHexBytes` / `nativeDiffRanges`（RustCore 共 **20** 个 native 符号，库版本 `VERSION = 3`）。
+- `engine/StringDecryptor.recover`：1280 个单字节候选（256 key × xor/add/sub/rol/ror）的评分、闸门（`textualRatio ≥ 0.70 && printableRatio ≥ 0.75`）与稳定排序一次在 Rust 侧算完，只把通过闸门的 `(algo, key)` 交回 Kotlin 构造 JSONObject —— 旧实现 1280 个候选**每个**都建一个 JSONObject（`asText`/`escaped` 字符串 + 两次 entropy 遍历）。
+  五种变换各一个专用循环 + 256 项查表（4 KiB 样本 14.5 ms → **2.47 ms**）；排序用稳定排序、插入顺序与 Kotlin sweep 完全一致（逐字等价，含 tie 的顺序）；`nativeStrDecryptRank` 返回 `null`（库不可用 / 异常）时回落原全量 Kotlin 扫描。
+- `engine/PatchByteUtils.hexBytes` 改走 Rust（大写、空格分隔；旧实现逐字节 `"%02X".format` 每次一个 Formatter）；`byteDiffRanges` 的区间扫描走 `nativeDiffRanges`（切片与 JSON 组装留在 Kotlin，fallback 原逻辑保留）。
+  1 MiB 1.75 ms（1717 MiB/s 输出）；补丁记录 / 差异报告 / 字符串解密候选的 keyHex 等所有调用点受益。
+- `RustCoreTest` fallback 契约补 3 条；`examples/bench.rs` 增 hexbytes 与 strdecrypt 两项基线（CI 每轮日志留档）。
+
+### 虚拟屏：审计出的 5 处 bug（全部修）
+1. `taffy-vd.sh` 的 `wait` 分支漏了 `mkdir -p "$SHOT_DIR"`（shot / waitstable / taptext / waittext / waitgone / uilist / ui / record 都有）：新装或清过 `/data/local/tmp` 之后，第一条命令若是 `wait` / `until=change` 必然 `shot_failed`，工具层把它报成「等待失败：显示器未运行或截图不可用」——显示器其实好好的，且后续不换动作不会自愈。
+2. `VirtualDisplayWatch` 取 logcat 从 `-v brief` 改为 `-v threadtime`：`brief` 没有时间戳，同一 pid 反复打印一字不差的日志行时 `hit == lastLine` 永远成立 → 新事件再也不会触发（`cooldownSec` 形同虚设，崩溃循环 / 心跳类周期性日志的监听完全失效）。
+3. `VirtualDisplay.swipe` 缺坐标校验：漏传坐标时把 `-1 -1 -1 -1` 交给 `input swipe`（它照单全收并退出 0）→ 一步什么都没滑的操作被报成 `ok=true`；与 `tap` 一致改为 `invalid_coordinates`。
+4. `VirtualDisplayStream.cleanup` 补复位 `deviceWidth/deviceHeight/mode/note/lastFrameAt`：残留上一次帧流握手的尺寸会让 `toDevice` 的 `rx = dw/bw ≠ 1`（停流后帧源回到全尺寸截图），点击/滑动整体缩放偏位；`action=stream` 在流停止后也不再回旧的「镜像运行中」读数。
+5. `VirtualDisplayScript.expandChecked`：3 层嵌套 `repeat` 原来原样留在步骤里（运行期才 `UNKNOWN_ACTION` 跑到一半失败）、缺 `steps` 的 `repeat` 只 `return true` 什么都不 emit（整段循环无声消失）—— 两者都改为 `overflow = true`，`jobrun` 明确报 `JOB_TOO_LONG` 拒绝执行（与「超上限截断」同一条错误路径）。
+
+### 同类错误收口（暴力 / 反常输入）
+- `EditorTextOps.formatJson` 的 `JsonPretty` 递归下降没有深度上限：`"[".repeat(100000)` 直接 StackOverflowError（编辑器点「格式化」闪退），且 `indent(depth)` 每层 `"  ".repeat(depth)` 是 O(depth) → 总代价 O(depth²)。加 `MAX_DEPTH = 128`（超深按「不是合法 JSON」返回 null，三个调用点本来就有 null 处理）。
+- `VirtualDisplayAutomation`「新建脚本」的模板原来是字符串插值把包名拼进 JSON（包名含 `"` 或 `\` 直接生成非法 JSON → 用户只看到「不是合法的 JSON 数组」），改为 `JSONArray`/`JSONObject` 结构化拼装。
+- 新增 `core/AbuseInputTest`（9 条）：空 / 全空白 / 超长（120 万字符）/ 非法 hex / 全角数字 / 溢出 / 负值 / 10 万层嵌套 JSON / 负 count / 缺 steps / 超深 repeat / 越界光标 / 空 query 查找 / 容差越界 等异常输入回归。
+
 ## 塔菲逆核 v1.8.70 —— Rust 第七批（hex 编解码）+ 日期格式化收口（10 文件）+ 虚拟屏取帧快路径
 
 ### Rust 重构第七批：`HexCodec` 编解码下沉 Rust

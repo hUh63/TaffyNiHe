@@ -323,6 +323,14 @@ internal object VirtualDisplayStream {
         running = false
         fps = 0
         throttled = false
+        // 会话级读数必须一起清零：deviceWidth/Height 是进程级静态字段（只在 start() 里清），
+        // 流停掉后帧源回到全尺寸截图，残留的旧握手尺寸会让 toDevice 的 rx=dw/bw ≠ 1 → 点击整体缩放偏位；
+        // mode/note/lastFrameAt 残留则让 action=stream 在流已停止时仍报「镜像运行中」。
+        deviceWidth = 0
+        deviceHeight = 0
+        mode = ""
+        note = ""
+        lastFrameAt = 0L
         runCatching { client?.close() }
         runCatching { server?.close() }
         client = null

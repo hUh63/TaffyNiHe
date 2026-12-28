@@ -270,7 +270,7 @@ internal object VirtualDisplayJob {
         if (overflow) {
             return err(
                 "JOB_TOO_LONG",
-                "repeat 展开后超过 $MAX_STEPS 步上限（会被截断，拒绝执行）；请减小 repeat count，或用 intervalSec/rounds 做周期轮询",
+                "脚本无法展开：repeat 嵌套超过 2 层、缺少 steps，或展开后超过 $MAX_STEPS 步上限（拒绝执行）；请检查脚本或减小 repeat count，或用 intervalSec/rounds 做周期轮询",
                 "jobId", job.id,
             )
         }

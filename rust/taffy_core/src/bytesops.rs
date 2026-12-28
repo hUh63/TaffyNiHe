@@ -33,9 +33,46 @@ pub fn xor_key(data: &[u8], offset: usize, size: usize, key: &[u8]) -> Vec<u8> {
     out
 }
 
+/// 差异区间列表（半开区间 `[start, end)`），对应 Kotlin `PatchByteUtils.byteDiffRanges`
+/// 的两层 while 扫描：相同字节跳过，不同的一段整体作为一个区间；长度不等时尾部
+/// `max(len_a, len_b)` 之后视为差异。`a`/`b` 都空返回空。
+pub fn diff_ranges(a: &[u8], b: &[u8]) -> Vec<(usize, usize)> {
+    let max_len = a.len().max(b.len());
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0usize;
+    while i < max_len {
+        if i < a.len() && i < b.len() && a[i] == b[i] {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        while i < max_len && !(i < a.len() && i < b.len() && a[i] == b[i]) {
+            i += 1;
+        }
+        out.push((start, i));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diff_ranges_basics() {
+        assert!(diff_ranges(&[], &[]).is_empty());
+        assert!(diff_ranges(&[1, 2, 3], &[1, 2, 3]).is_empty());
+        assert_eq!(diff_ranges(&[1, 2, 3], &[1, 9, 3]), vec![(1, 2)]);
+        assert_eq!(diff_ranges(&[0, 1, 2, 3, 0], &[0, 9, 9, 3, 0]), vec![(1, 3)]);
+        // 长度不等：尾部整段视为差异
+        assert_eq!(diff_ranges(&[1, 2], &[1, 2, 3, 4]), vec![(2, 4)]);
+        assert_eq!(diff_ranges(&[1, 2, 3, 4], &[1, 2]), vec![(2, 4)]);
+        // 完全不重叠的两段
+        assert_eq!(
+            diff_ranges(&[1, 1, 2, 2, 3], &[9, 1, 2, 8, 3]),
+            vec![(0, 1), (3, 4)]
+        );
+    }
 
     #[test]
     fn first_diff_basics() {

@@ -267,7 +267,7 @@ dump 不可用回 `dump_failed` —— 这两种情况在自动化里必须分�
 {"action":"watchadd","jobId":"xxx","keyword":"FATAL EXCEPTION","intervalSec":5,"cooldownSec":30}
 ```
 
-- 每 `intervalSec` 秒用特权通道取最近 150 行 logcat（`logcat -d -t 150 -v brief`）匹配关键字（不区分大小写）；
+- 每 `intervalSec` 秒用特权通道取最近 150 行 logcat（`logcat -d -t 150 -v threadtime`，带时间戳才能识别「同一行内容再次出现」）匹配关键字（不区分大小写）；
 - 命中**新**行（≠ 上次命中行）、不在冷却期、虚拟屏没脚本在跑 → 自动 `jobrun` 该脚本；
 - 新增监听时先把当前最后一条命中行记为基线，不会因尾部历史日志立刻触发；
 - 触发状态（次数/时间/上次命中行）存在 `files/vd-jobs/watches.json`；

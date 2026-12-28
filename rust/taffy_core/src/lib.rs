@@ -18,6 +18,7 @@ pub mod bytesops;
 pub mod crc32;
 pub mod entropy;
 pub mod hex;
+pub mod strdecrypt;
 pub mod strscan;
 pub mod toolname;
 pub mod vscript;
@@ -31,7 +32,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use jni_min::*;
 
 /// 库版本（Kotlin 侧可读来做自检 / 埋点）。
-pub const VERSION: i32 = 2;
+pub const VERSION: i32 = 3;
 
 const SEP: char = '\u{1}';
 
@@ -712,6 +713,114 @@ pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeHexDeco
             Some(v) => new_byte_array(env, &v),
             None => new_byte_array(env, &[]),
         };
+        if arr.is_null() {
+            None
+        } else {
+            Some(arr)
+        }
+    }));
+    match r {
+        Ok(Some(p)) => p,
+        _ => std::ptr::null_mut(),
+    }
+}
+
+/// 字符串解密单字节候选排序（`StringDecryptor.recover` 的 1280 候选筛选）。
+/// 返回扁平 `[algo, key, ...]`（algo: 0 xor / 1 add / 2 sub / 3 rol / 4 ror），
+/// 已过滤闸门并按 (textual, printable) 降序稳定排序；`null` = 库异常/参数无效 → 走 Kotlin 实现。
+/// 返回空数组 = 没有候选通过闸门（不是错误）。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeStrDecryptRank(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    data: *mut c_void,
+) -> *mut c_void {
+    if env.is_null() || data.is_null() {
+        return std::ptr::null_mut();
+    }
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let len = array_length(env, data);
+        if len <= 0 {
+            return None;
+        }
+        let buf = read_byte_array_range(env, data, 0, len as usize)?;
+        let hits = strdecrypt::rank_single_byte(&buf);
+        let mut flat: Vec<i32> = Vec::with_capacity(hits.len() * 2);
+        for (algo, key) in hits {
+            flat.push(algo as i32);
+            flat.push(key as i32);
+        }
+        let arr = new_int_array(env, &flat);
+        if arr.is_null() {
+            None
+        } else {
+            Some(arr)
+        }
+    }));
+    match r {
+        Ok(Some(p)) => p,
+        _ => std::ptr::null_mut(),
+    }
+}
+
+/// 字节 → 大写、空格分隔的十六进制串（`PatchByteUtils.hexBytes`）。
+/// `null` = 库异常 → 走 Kotlin 实现；空数组返回空串。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeHexBytes(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    data: *mut c_void,
+) -> *mut c_void {
+    if env.is_null() || data.is_null() {
+        return std::ptr::null_mut();
+    }
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let len = array_length(env, data);
+        if len < 0 {
+            return None;
+        }
+        let buf = read_byte_array_range(env, data, 0, len as usize)?;
+        let s = hex::encode_hex_upper_spaced(&buf);
+        let j = new_string(env, &s);
+        if j.is_null() {
+            None
+        } else {
+            Some(j)
+        }
+    }));
+    match r {
+        Ok(Some(p)) => p,
+        _ => std::ptr::null_mut(),
+    }
+}
+
+/// 差异区间（`PatchByteUtils.byteDiffRanges`）：返回扁平 `[start, end, ...]`（半开区间）。
+/// `null` = 库异常 → 走 Kotlin 实现。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeDiffRanges(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    a: *mut c_void,
+    b: *mut c_void,
+) -> *mut c_void {
+    if env.is_null() || a.is_null() || b.is_null() {
+        return std::ptr::null_mut();
+    }
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let la = array_length(env, a);
+        let lb = array_length(env, b);
+        if la < 0 || lb < 0 {
+            return None;
+        }
+        let ba = read_byte_array_range(env, a, 0, la as usize)?;
+        let bb = read_byte_array_range(env, b, 0, lb as usize)?;
+        let ranges = bytesops::diff_ranges(&ba, &bb);
+        let mut flat: Vec<i32> = Vec::with_capacity(ranges.len() * 2);
+        for (s, e) in ranges {
+            flat.push(s as i32);
+            flat.push(e as i32);
+        }
+        let arr = new_int_array(env, &flat);
         if arr.is_null() {
             None
         } else {

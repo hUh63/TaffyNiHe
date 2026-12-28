@@ -431,12 +431,14 @@ internal fun AutomationCard(
                         editRow = null
                         editNew = true
                         editErr = ""
-                        editText = """[
-                          { "action": "start" },
-                          { "action": "launch", "pkg": "$pkg" },
-                          { "action": "until", "until": "stable" },
-                          { "action": "shot", "force": true }
-                        ]"""
+                        // 用 JSON 对象拼模板而不是字符串插值：包名来自输入框，含 " 或 \ 时
+                        // 插值会把模板拼成非法 JSON（用户只会看到「不是合法的 JSON 数组」）。
+                        editText = JSONArray()
+                            .put(JSONObject().put("action", "start"))
+                            .put(JSONObject().put("action", "launch").put("pkg", pkg))
+                            .put(JSONObject().put("action", "until").put("until", "stable"))
+                            .put(JSONObject().put("action", "shot").put("force", true))
+                            .toString(2)
                     }) {
                         Text(if (zh) "新建" else "New", style = MaterialTheme.typography.labelMedium)
                     }

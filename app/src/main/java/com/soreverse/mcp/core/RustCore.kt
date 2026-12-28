@@ -73,6 +73,9 @@ internal object RustCore {
 
     private external fun nativeHexEncode(bytes: ByteArray): String?
     private external fun nativeHexDecode(text: String): ByteArray?
+    private external fun nativeHexBytes(bytes: ByteArray): String?
+    private external fun nativeStrDecryptRank(data: ByteArray): IntArray?
+    private external fun nativeDiffRanges(a: ByteArray, b: ByteArray): IntArray?
 
     private external fun nativeEntropy(data: ByteArray, offset: Int, length: Int): Double
     private external fun nativeEntropyBuckets(data: ByteArray, bucketCount: Int): DoubleArray?
@@ -306,5 +309,37 @@ internal object RustCore {
     fun hexDecode(text: String): ByteArray? {
         if (!loaded || text.isEmpty()) return null
         return runCatching { nativeHexDecode(text) }.getOrNull()
+    }
+
+    /**
+     * 字节 → 大写、空格分隔十六进制串（`PatchByteUtils.hexBytes`：`"%02X"` 空格拼接）。
+     * `null` = 走 Kotlin 实现（库不可用 / 异常）；空数组返回空串。
+     * 1 MiB 输入约 1.75 ms（1.7 GiB/s 输出），原来是每字节一次 `String.format`。
+     */
+    fun hexBytesSpaced(bytes: ByteArray): String? {
+        if (!loaded) return null
+        return runCatching { nativeHexBytes(bytes) }.getOrNull()
+    }
+
+    /**
+     * 字符串解密单字节候选排序（`StringDecryptor.recover` 的 1280 个候选）。
+     * 返回扁平 `[algo, key, ...]`（algo: 0 xor / 1 add / 2 sub / 3 rol / 4 ror），
+     * 已过滤 `textualRatio >= 0.70 && printableRatio >= 0.75` 并按 (textual, printable)
+     * 降序稳定排序 —— 与 Kotlin 的 `compareByDescending{textual}.thenByDescending{printable}`
+     * 等价（稳定排序 + 同一 sweep 顺序）；空数组 = 没有候选通过闸门。
+     * `null` = 走 Kotlin 全量实现（库不可用 / 异常）。
+     */
+    fun strDecryptRank(data: ByteArray): IntArray? {
+        if (!loaded || data.isEmpty()) return null
+        return runCatching { nativeStrDecryptRank(data) }.getOrNull()
+    }
+
+    /**
+     * 差异区间（`PatchByteUtils.byteDiffRanges`）：扁平 `[start, end, ...]`（半开区间）。
+     * 空数组 = 完全相同；`null` = 走 Kotlin 实现。
+     */
+    fun diffRanges(a: ByteArray, b: ByteArray): IntArray? {
+        if (!loaded) return null
+        return runCatching { nativeDiffRanges(a, b) }.getOrNull()
     }
 }

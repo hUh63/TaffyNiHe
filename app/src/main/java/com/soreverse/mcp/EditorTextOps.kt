@@ -592,6 +592,11 @@ private class JsonPretty(private val s: String) {
     }
 
     private fun value(depth: Int): Boolean {
+        // 递归下降必须限深：`"[".repeat(100000)` 这种畸形输入原来会一路递归到
+        // StackOverflowError（Error，用户点「格式化」直接闪退），而且每层
+        // `indent(depth)` 的 "  ".repeat(depth) 是 O(depth) —— 总代价 O(depth²)。
+        // 真实 JSON 不会嵌套 128 层；超限按「不是合法 JSON」返回 null（调用方已有空值处理）。
+        if (depth > MAX_DEPTH) return false
         if (i >= s.length) return false
         return when (s[i]) {
             '{' -> obj(depth)
@@ -602,6 +607,10 @@ private class JsonPretty(private val s: String) {
             'n' -> lit("null")
             else -> num()
         }
+    }
+
+    private companion object {
+        const val MAX_DEPTH = 128
     }
 
     private fun obj(depth: Int): Boolean {

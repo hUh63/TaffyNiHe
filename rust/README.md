@@ -10,7 +10,13 @@ rust/
     src/lib.rs          JNI 导出（Java_com_soreverse_mcp_core_RustCore_nativeXxx）
     src/jni_min.rs      最小 JNI 绑定（手写表索引，不引 jni crate）
     src/crc32.rs        CRC32 IEEE，slicing-by-8
-    src/bytesearch.rs   带掩码的字节模式搜索（首字节预筛、非重叠）
+    src/bytesearch.rs   带掩码的字节模式搜索（首字节预筛、非重叠）+ 精确子串查找
+    src/bytesops.rs     首异字节 / key 循环 XOR / 差异区间（diff_ranges）
+    src/entropy.rs      Shannon 熵 / 分段熵
+    src/hex.rs          十六进制编解码（小写、容错解码、大写空格串）
+    src/strdecrypt.rs   字符串解密 1280 个单字节候选的评分 / 闸门 / 排序
+    src/strscan.rs      NUL 分段 UTF-8 串 / UTF-16LE 可打印串 候选扫描
+    src/xordex.rs       XOR-DEX 候选扫描（无分配头部校验）
     src/toolname.rs     工具名纠错（归一化 + Levenshtein + 前缀/包含）
     src/vscript.rs      虚拟屏脚本决策（插值 / 日志命中 / 周期走向）
     examples/bench.rs   基准（cargo run --release --example bench）

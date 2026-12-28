@@ -66,6 +66,9 @@ class RustCoreTest {
         assertNull(RustCore.nextRound(true, 1, 3, false))
         assertNull(RustCore.hexEncode(byteArrayOf(1, 2)))
         assertNull(RustCore.hexDecode("0102"))
+        assertNull(RustCore.hexBytesSpaced(byteArrayOf(1, 2)))
+        assertNull(RustCore.strDecryptRank("hello world!".toByteArray()))
+        assertNull(RustCore.diffRanges(byteArrayOf(1, 2), byteArrayOf(1, 3)))
     }
 
     @Test

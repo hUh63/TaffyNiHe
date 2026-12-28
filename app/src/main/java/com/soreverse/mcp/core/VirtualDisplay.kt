@@ -356,6 +356,9 @@ internal object VirtualDisplay {
     }
 
     fun swipe(ctx: Context, x1: Int, y1: Int, x2: Int, y2: Int, durationMs: Int = 300, pkg: String = ""): JSONObject {
+        // 缺参兜底 -1 时不能静静地把 `swipe -1 -1 -1 -1` 丢给 input（它接受负坐标并退出 0，
+        // 一步什么都没滑的操作会被报成 ok=true —— 和 tap 的校验口径保持一致）。
+        if (x1 < 0 || y1 < 0 || x2 < 0 || y2 < 0) return errorJson("invalid_coordinates")
         val d = durationMs.coerceIn(50, 5000)
         val m = call(ctx, "swipe $x1 $y1 $x2 $y2 $d" + pkgSuffix(pkg), 20)
         return kvJson(m)

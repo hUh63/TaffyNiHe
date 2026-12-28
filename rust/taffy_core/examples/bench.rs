@@ -4,7 +4,7 @@
 //! 在 Android 上以「同样算法、同样数据」横向对比，量级一致）。
 
 use std::time::Instant;
-use taffy_core::{bytesearch, crc32, hex, toolname, vscript};
+use taffy_core::{bytesearch, crc32, hex, strdecrypt, toolname, vscript};
 
 fn main() {
     // 10 MiB pseudo-random 数据（模拟一份 libxxx.so）
@@ -199,5 +199,42 @@ fn main() {
         secs * 1000.0,
         mbps(encoded.len(), secs),
         dec_len
+    );
+
+    // --- 大写空格十六进制（PatchByteUtils.hexBytes，1 MiB）
+    let t = Instant::now();
+    let mut spaced_len = 0usize;
+    for _ in 0..5 {
+        spaced_len = hex::encode_hex_upper_spaced(one_mb).len();
+    }
+    let secs = t.elapsed().as_secs_f64() / 5.0;
+    println!(
+        "hexbytes 1 MiB: {:.2} ms  ({:.0} MiB/s out)  len={}",
+        secs * 1000.0,
+        mbps(spaced_len, secs),
+        spaced_len
+    );
+
+    // --- 字符串解密单字节候选评分（4 KiB 密文 × 1280 候选）
+    let plain = b"content://media/external/images/media/42?bucket=1001&orientation=0";
+    let mut blob: Vec<u8> = Vec::with_capacity(4096);
+    while blob.len() < 4096 {
+        let n = plain.len().min(4096 - blob.len());
+        blob.extend_from_slice(&plain[..n]);
+    }
+    for b in blob.iter_mut() {
+        *b ^= 0x37;
+    }
+    let t = Instant::now();
+    let mut hit_total = 0usize;
+    let rounds = 10;
+    for _ in 0..rounds {
+        hit_total += strdecrypt::rank_single_byte(&blob).len();
+    }
+    let secs = t.elapsed().as_secs_f64() / rounds as f64;
+    println!(
+        "strdecrypt 4 KiB (1280 cand): {:.2} ms  hits={}",
+        secs * 1000.0,
+        hit_total / rounds
     );
 }

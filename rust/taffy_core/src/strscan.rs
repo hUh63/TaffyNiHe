@@ -120,7 +120,7 @@ mod tests {
         // 要求至少 8 字节 → 6 字节的 run 被过滤
         assert!(super::scan_utf16le_runs(&d, 0, d.len(), 8).is_empty());
         // 奇数字节起始（未对齐）也能扫到（i += 1 错位）
-        let mut d2 = vec![0xFFu8, 0x41, 0x00, 0x42, 0x00, 0x43, 0x00, 0x44, 0x00, 0x45, 0x00, 0x00, 0x00];
+        let d2 = vec![0xFFu8, 0x41, 0x00, 0x42, 0x00, 0x43, 0x00, 0x44, 0x00, 0x45, 0x00, 0x00, 0x00];
         let got2 = super::scan_utf16le_runs(&d2, 0, d2.len(), 8);
         assert_eq!(got2, vec![1, 10]);
         // 截断（末尾不足 u16）不影响

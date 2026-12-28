@@ -17,7 +17,9 @@ import java.io.File
  *
  * 与周期巡检（`jobrun intervalSec`）互补：周期是「到点跑」，这里是「有事才跑」。
  * 一条监听 = 关键字 + 要跑的脚本 + 检查间隔 + 冷却：
- *  - 每 [Watch.intervalSec] 秒用特权通道取最近 150 行 logcat（`logcat -d -t 150 -v brief`）；
+ *  - 每 [Watch.intervalSec] 秒用特权通道取最近 150 行 logcat（`logcat -d -t 150 -v threadtime`，
+ *    带时间戳：`-v brief` 没有时间戳，同一 pid 反复打完全相同的日志行时与上次的 lastLine
+ *    一字不差 → 永远被判成「不是新行」，cooldownSec 形同虚设）；
  *  - 命中关键字的**新**行且不在冷却期、虚拟屏没有脚本在跑 → 调 `taffy_vdisplay(jobrun)` 起一次脚本；
  *  - 新增监听时先记下当前最后一条命中行作为基线，不会因为尾部的历史日志立刻被触发；
  *  - 监听状态（已触发次数 / 上次触发时间 / 上次命中行）持久化在 `files/vd-jobs/watches.json`。
@@ -262,10 +264,12 @@ internal object VirtualDisplayWatch {
     }
 
     private fun readTail(ctx: Context): List<String>? = runCatching {
-        var r = PermissionManager.exec("logcat -d -t 150 -v brief", 12)
+        // 必须带时间戳（threadtime）：Java 侧用「行文本是否变化」判定新事件，
+        // brief 格式（`E/Tag(pid): msg`）下周期性重复的同一行会被当成旧行永远不再触发。
+        var r = PermissionManager.exec("logcat -d -t 150 -v threadtime", 12)
         if (!r.success && r.stdout.isBlank()) {
             // 老 ROM 的 logcat 不支持 -t N：退回「全量 | tail」（输出有界）
-            r = PermissionManager.exec("logcat -d -v brief | tail -n 150", 15)
+            r = PermissionManager.exec("logcat -d -v threadtime | tail -n 150", 15)
         }
         if (!r.success && r.stdout.isBlank()) {
             null

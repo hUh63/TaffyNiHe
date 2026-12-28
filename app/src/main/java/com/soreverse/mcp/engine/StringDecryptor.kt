@@ -17,6 +17,7 @@
 package com.soreverse.mcp.engine
 
 import com.soreverse.mcp.core.HexCodec
+import com.soreverse.mcp.core.RustCore
 import com.soreverse.mcp.core.err
 import com.soreverse.mcp.core.ok
 import org.json.JSONArray
@@ -248,16 +249,6 @@ internal object StringDecryptor {
                 .put("reason", "Sample is ${data.size} bytes; at least $MIN_BLOB_BYTES are needed to score a transform.")
         }
         val before = entropy(data)
-        val scored = mutableListOf<JSONObject>()
-
-        for (key in 0..255) {
-            val k = byteArrayOf(key.toByte())
-            scored.add(candidate("xor", k, "0x%02x".format(key), xor(data, k), data))
-            scored.add(candidate("add", k, "$key", addSub(data, key), data))
-            scored.add(candidate("sub", k, "$key", addSub(data, -key), data))
-            scored.add(candidate("rol", k, "$key", rotate(data, key), data))
-            scored.add(candidate("ror", k, "$key", rotate(data, -key), data))
-        }
 
         val suppliedVerified = suppliedKey?.takeIf { it.isNotEmpty() }?.let { key ->
             listOf(
@@ -266,12 +257,48 @@ internal object StringDecryptor {
             )
         }
 
-        val ranked = scored
-            .filter { it.optDouble("textualRatio") >= MIN_TEXTUAL_RATIO && it.optDouble("printableRatio") >= MIN_PRINTABLE_RATIO }
-            .sortedWith(
-                compareByDescending<JSONObject> { it.optDouble("textualRatio") }
-                    .thenByDescending { it.optDouble("printableRatio") }
-            )
+        // 1280 个单字节候选（256 key × xor/add/sub/rol/ror）的评分与排序下沉到 Rust：
+        // 只把「通过 textual/printable 闸门、已按 (textual, printable) 降序稳定排序」的
+        // (algo, key) 返回，Kotlin 侧才构造 JSONObject（原实现 1280 个候选每个都建一个
+        // JSONObject：asText/escaped 字符串 + 两次 entropy，4 KiB 样本约 1300 次构造）。
+        // 库不可用 / 返回 null 时回落原来的全量 Kotlin 扫描（行为逐字一致）。
+        val rustRanked = RustCore.strDecryptRank(data)?.let { flat ->
+            val out = ArrayList<JSONObject>(flat.size / 2)
+            var i = 0
+            while (i + 1 < flat.size) {
+                val algo = flat[i]
+                val key = flat[i + 1]
+                val k = byteArrayOf(key.toByte())
+                out.add(
+                    when (algo) {
+                        0 -> candidate("xor", k, "0x%02x".format(key), xor(data, k), data)
+                        1 -> candidate("add", k, "$key", addSub(data, key), data)
+                        2 -> candidate("sub", k, "$key", addSub(data, -key), data)
+                        3 -> candidate("rol", k, "$key", rotate(data, key), data)
+                        else -> candidate("ror", k, "$key", rotate(data, -key), data)
+                    }
+                )
+                i += 2
+            }
+            out
+        }
+        val ranked: List<JSONObject> = rustRanked ?: run {
+            val scored = mutableListOf<JSONObject>()
+            for (key in 0..255) {
+                val k = byteArrayOf(key.toByte())
+                scored.add(candidate("xor", k, "0x%02x".format(key), xor(data, k), data))
+                scored.add(candidate("add", k, "$key", addSub(data, key), data))
+                scored.add(candidate("sub", k, "$key", addSub(data, -key), data))
+                scored.add(candidate("rol", k, "$key", rotate(data, key), data))
+                scored.add(candidate("ror", k, "$key", rotate(data, -key), data))
+            }
+            scored
+                .filter { it.optDouble("textualRatio") >= MIN_TEXTUAL_RATIO && it.optDouble("printableRatio") >= MIN_PRINTABLE_RATIO }
+                .sortedWith(
+                    compareByDescending<JSONObject> { it.optDouble("textualRatio") }
+                        .thenByDescending { it.optDouble("printableRatio") }
+                )
+        }
 
         // A caller-supplied key is not a guess: the caller already knows it, so
         // a result that decodes to text is reported at high confidence even

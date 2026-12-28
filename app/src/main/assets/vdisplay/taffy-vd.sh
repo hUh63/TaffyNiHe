@@ -611,6 +611,9 @@ wait)
   T=${2:-20}
   [ "$T" -gt 30 ] 2>/dev/null && T=30
   [ "$T" -lt 2 ] 2>/dev/null && T=2
+  # 新建/清理过 /data/local/tmp 后 .vs 目录不存在：wait 是唯一漏了建目录的截图类动作，
+  # 结果 screencap 写文件失败被报成 shot_failed（误报「显示器未运行」）。
+  mkdir -p "$SHOT_DIR" 2>/dev/null
   D=$(cur_disp "$3")
   [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
   A=$SHOT_DIR/w-$D-$$-a.png

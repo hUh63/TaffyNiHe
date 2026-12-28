@@ -397,7 +397,7 @@ internal object VirtualDisplayJob {
             if (run.autoStop) {
                 runCatching {
                     logAt(run, run.index, "stop", true, 0, "autoStop：收尾关闭虚拟屏")
-                    runner(JSONObject().put("action", "stop"))
+                    runner.run(JSONObject().put("action", "stop"))
                 }
             }
             run.nextRoundAt = 0L

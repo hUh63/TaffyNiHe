@@ -1,7 +1,5 @@
 package com.soreverse.mcp.engine
 
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import kotlin.math.min
 
 /**
@@ -112,15 +110,22 @@ internal object ElfGnuVersions {
         return bytes.copyOfRange(offset, end).toString(Charsets.UTF_8)
     }
 
-    private class Reader(private val bytes: ByteArray, little: Boolean) {
-        private val order = if (little) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN
-
+    /** 零分配整数读取（原每字段一次 ByteBuffer.wrap）。 */
+    private class Reader(private val bytes: ByteArray, private val little: Boolean) {
         private fun has(o: Int, n: Int): Boolean = o >= 0 && n >= 0 && o <= bytes.size - n
+        private fun b(o: Int): Int = bytes[o].toInt() and 0xff
 
-        fun u16(o: Int): Int =
-            if (has(o, 2)) ByteBuffer.wrap(bytes, o, 2).order(order).short.toInt() and 0xffff else 0
+        fun u16(o: Int): Int = if (!has(o, 2)) 0 else {
+            val b0 = b(o); val b1 = b(o + 1)
+            if (little) b0 or (b1 shl 8) else (b0 shl 8) or b1
+        }
 
-        fun u32(o: Int): Long =
-            if (has(o, 4)) ByteBuffer.wrap(bytes, o, 4).order(order).int.toLong() and 0xffffffffL else 0L
+        fun u32(o: Int): Long = if (!has(o, 4)) 0L else {
+            val v = if (little)
+                b(o) or (b(o + 1) shl 8) or (b(o + 2) shl 16) or (b(o + 3) shl 24)
+            else
+                (b(o) shl 24) or (b(o + 1) shl 16) or (b(o + 2) shl 8) or b(o + 3)
+            v.toLong() and 0xffffffffL
+        }
     }
 }

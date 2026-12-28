@@ -2,7 +2,6 @@ package com.soreverse.mcp.engine
 
 import com.soreverse.mcp.core.RustCore
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.nio.charset.CodingErrorAction
 import kotlin.math.min
 
@@ -253,7 +252,7 @@ class ElfParser(private val data: ByteArray) {
             var k = 0
             while (k + 1 < rustScan.size) {
                 val s = rustScan[k]
-                emitStringCandidate(bytes, s, s + rustScan[k + 1], base, section, out)
+                emitStringCandidate(bytes, s, s + rustScan[k + 1], base, section, out, knownUtf8 = true)
                 k += 2
             }
             return
@@ -269,14 +268,18 @@ class ElfParser(private val data: ByteArray) {
         }
     }
 
-    private fun emitStringCandidate(bytes: ByteArray, start: Int, end: Int, base: Long, section: String, out: MutableList<StringInfo>) {
+    private fun emitStringCandidate(
+        bytes: ByteArray, start: Int, end: Int, base: Long, section: String, out: MutableList<StringInfo>,
+        knownUtf8: Boolean = false,
+    ) {
         if (end - start < 4) return
-        val raw = bytes.copyOfRange(start, end)
-        val text = runCatching {
+        val size = end - start
+        // Rust 路径已做过严格 UTF-8 校验：直接按偏移解码，免 copyOfRange + 新建 CharsetDecoder（一 SO 上万个字符串）
+        val text = if (knownUtf8) String(bytes, start, size, Charsets.UTF_8) else runCatching {
             Charsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
                 .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(raw))
+                .decode(ByteBuffer.wrap(bytes.copyOfRange(start, end)))
                 .toString()
         }.getOrNull() ?: return
         val clean = text.takeWhile { it == '\t' || it == '\n' || it == '\r' || !it.isISOControl() }.trimEnd()
@@ -284,7 +287,7 @@ class ElfParser(private val data: ByteArray) {
         val useful = clean.any { it.isLetterOrDigit() || Character.UnicodeScript.of(it.code) == Character.UnicodeScript.HAN }
         val mostlyText = clean.count { it == '\t' || it == '\n' || it == '\r' || !it.isISOControl() } >= clean.length
         if (useful && mostlyText) {
-            out += StringInfo(base + start, clean.take(1024), raw.size, section)
+            out += StringInfo(base + start, clean.take(1024), size, section)
         }
     }
 
@@ -316,18 +319,29 @@ class ElfParser(private val data: ByteArray) {
         }
     }
 
-    private class Reader(private val bytes: ByteArray, little: Boolean) {
-        private val order = if (little) ByteOrder.LITTLE_ENDIAN else ByteOrder.BIG_ENDIAN
+    /** 零分配整数读取：旧实现每读一个字段就 new 一个 HeapByteBuffer（10 万符号 × 6 次 = 十万级短命对象）。 */
+    private class Reader(private val bytes: ByteArray, private val little: Boolean) {
         /** 越界检查：畸形 ELF 的 sh_offset/size 会把读取推到文件外，旧实现直接 IndexOutOfBounds。 */
         private fun has(o: Int, n: Int): Boolean = o >= 0 && n >= 0 && o <= bytes.size - n
+        private fun b(o: Int): Int = bytes[o].toInt() and 0xff
 
-        fun u8(o: Int): Int = if (has(o, 1)) bytes[o].toInt() and 0xff else 0
-        fun u16(o: Int): Int =
-            if (has(o, 2)) ByteBuffer.wrap(bytes, o, 2).order(order).short.toInt() and 0xffff else 0
-        fun u32(o: Int): Long =
-            if (has(o, 4)) ByteBuffer.wrap(bytes, o, 4).order(order).int.toLong() and 0xffffffffL else 0L
-        fun s32(o: Int): Int = if (has(o, 4)) ByteBuffer.wrap(bytes, o, 4).order(order).int else 0
-        fun u64(o: Int): Long = if (has(o, 8)) ByteBuffer.wrap(bytes, o, 8).order(order).long else 0L
-        fun s64(o: Int): Long = if (has(o, 8)) ByteBuffer.wrap(bytes, o, 8).order(order).long else 0L
+        fun u8(o: Int): Int = if (has(o, 1)) b(o) else 0
+        fun u16(o: Int): Int = if (!has(o, 2)) 0 else {
+            val b0 = b(o); val b1 = b(o + 1)
+            if (little) b0 or (b1 shl 8) else (b0 shl 8) or b1
+        }
+        /** o 处 4 字节，调用方已保证 has(o, 4)。 */
+        private fun raw32(o: Int): Int = if (little)
+            b(o) or (b(o + 1) shl 8) or (b(o + 2) shl 16) or (b(o + 3) shl 24)
+        else
+            (b(o) shl 24) or (b(o + 1) shl 16) or (b(o + 2) shl 8) or b(o + 3)
+        fun u32(o: Int): Long = if (has(o, 4)) raw32(o).toLong() and 0xffffffffL else 0L
+        fun s32(o: Int): Int = if (has(o, 4)) raw32(o) else 0
+        fun u64(o: Int): Long = if (!has(o, 8)) 0L else {
+            val lo = raw32(if (little) o else o + 4).toLong() and 0xffffffffL
+            val hi = raw32(if (little) o + 4 else o).toLong() and 0xffffffffL
+            (hi shl 32) or lo
+        }
+        fun s64(o: Int): Long = u64(o)
     }
 }

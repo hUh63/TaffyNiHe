@@ -155,6 +155,30 @@ class AbuseInputTest {
         assertNull(EditorTextOps.formatJson("{"))
     }
 
+    // ── GuardSignatures.scanBytes（多关键字计数） ──
+
+    @Test
+    fun guardScanBytesCountsRepeatsAndSurvivesHostileInput() {
+        val raw = "frida TracerPid frida frida magisk".toByteArray()
+        val hits = GuardSignatures.scanBytes(raw)
+        val frida = hits.firstOrNull { it.evidence == "frida" }
+        assertNotNull("应命中 frida 特征", frida)
+        assertEquals(3, frida!!.count)
+        val magisk = hits.firstOrNull { it.evidence == "magisk" }
+        assertNotNull("应命中 magisk 特征", magisk)
+
+        // 空输入安全；hitLimit 生效（超限后不再继续收集）
+        assertTrue(GuardSignatures.scanBytes(ByteArray(0)).isEmpty())
+        // 上万次重复命中：计数封顶 999，且 hitLimit 生效
+        val many = "TracerPid ".repeat(1200).toByteArray()
+        val one = GuardSignatures.scanBytes(many, hitLimit = 1)
+        assertEquals(1, one.size)
+        assertEquals(999, one[0].count)
+        // 二进制垃圾（含高位字节 / 0x00）不崩
+        val junk = ByteArray(4096) { (it * 37).toByte() }
+        GuardSignatures.scanBytes(junk)
+    }
+
     // ── 虚拟屏脚本 ──
 
     @Test

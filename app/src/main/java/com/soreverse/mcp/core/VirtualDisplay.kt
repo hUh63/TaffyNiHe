@@ -284,7 +284,9 @@ internal object VirtualDisplay {
 
     fun start(ctx: Context, timeoutSec: Long = 30): JSONObject = action(ctx, "start", timeoutSec)
 
-    fun stop(ctx: Context, timeoutSec: Long = 25): JSONObject = action(ctx, "stop", timeoutSec)
+    // 45s：stop 要清虚拟屏上的任务（每个 force-stop）+ 等宿主退出，脚本已把「恢复系统设置」前移；
+    // 原来的 25s 在任务多时容易顶到超时，把用户手机的息屏时间/动画缩放留在被改状态。
+    fun stop(ctx: Context, timeoutSec: Long = 45): JSONObject = action(ctx, "stop", timeoutSec)
 
     fun park(ctx: Context): JSONObject = action(ctx, "park", 30)
 
@@ -833,17 +835,37 @@ internal object VirtualDisplay {
         return kvJson(call(ctx, "record start $sec $br", 25))
     }
 
+    /**
+     * 设备侧是否正在录屏（`record state`）。
+     * 页面组合会被销毁、App 也可能重启 —— 只看本地状态会出现「设备还在录、界面显示未录」，
+     * 再点录制就会起第二个 screenrecord（脚本侧已拒绝 already_recording，这里用于把界面显示对齐）。
+     */
+    fun recordState(ctx: Context): JSONObject {
+        val m = call(ctx, "record state", 20)
+        val o = kvJson(m)
+        val on = m["RECORDING"] == "1"
+        o.put("recording", on)
+        o.put("file", if (on) (m["FILE"] ?: "") else "")
+        return o
+    }
+
     /** 停止录屏并取回 mp4（设备侧文件删除）。返回 {ok, file, bytes} 或 {ok=false, error}。 */
     fun recordStop(ctx: Context): JSONObject {
         val m = call(ctx, "record stop", 90)
         if (m["OK"] == "false") return kvJson(m)
         val path = m["FILE"] ?: return errorJson("no_recording")
         val size = m["SIZE"]?.toLongOrNull() ?: 0L
-        if (size <= 0L) return errorJson("record_empty")
+        // 空文件 / 超限的两条早退分支：设备侧 rec.pid 已删、screenrecord 已杀，这份 mp4
+        // 再没有引用方 —— 不删就会永久留在 /data/local/tmp/.vs（还会被后续 start 留成「最新一份」）。
+        if (size <= 0L) {
+            exec("rm -f $path", 15)
+            return errorJson("record_empty")
+        }
         if (size > MAX_REMOTE_BYTES) {
+            exec("rm -f $path", 15)
             val o = errorJson("record_too_large")
             o.put("bytes", size)
-            o.put("hint", "录制文件 ${size / 1048576}MB 超过回传上限 ${MAX_REMOTE_BYTES / 1048576}MB")
+            o.put("hint", "录制文件 ${size / 1048576}MB 超过回传上限 ${MAX_REMOTE_BYTES / 1048576}MB，设备侧临时文件已删除")
             return o
         }
         val saved = saveRemote(ctx, path, size, "mp4") ?: return errorJson("record_fetch_failed")

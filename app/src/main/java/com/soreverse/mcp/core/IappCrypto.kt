@@ -33,6 +33,9 @@ object IappCrypto {
 
     fun cyclicXor(data: ByteArray, key: ByteArray): ByteArray {
         require(key.isNotEmpty()) { "empty xor key" }
+        if (data.isEmpty()) return ByteArray(0)
+        // 复用已下沉的按 key 循环 XOR（RustCore.xorApply）：大 ciphertext 上省掉逐字节 Kotlin 循环
+        RustCore.xorApply(data, 0, data.size, key)?.let { return it }
         val out = ByteArray(data.size)
         for (i in data.indices) out[i] = (data[i].toInt() xor key[i % key.size].toInt()).toByte()
         return out

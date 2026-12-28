@@ -111,7 +111,7 @@ object VirtualDisplayTool {
                 "settleMs" int "open: 投放后等待首帧的毫秒数（默认 800）"
                 "force" bool "shot: 跳过 md5 去重，强制返回画面（默认 false）"
                 "taskId" int "parktask: 要搬回主屏的任务 id（来自 tasks）"
-                "mode".oneOf("record: start (默认) | stop", "start", "stop")
+                "mode".oneOf("record: start (默认) | stop | state（查询设备侧是否正在录）", "start", "stop", "state")
                 "timeoutSec" int "wait: 最多等多少秒（默认 20，上限 30）；record: 录制时长秒数（默认 60，上限 180）"
                 "bitRate" int "record: 码率（默认 4000000）"
                 "stayOn" bool "screenon: true 保持亮屏（默认），false 恢复系统设置"
@@ -743,6 +743,9 @@ object VirtualDisplayTool {
                 val r = VirtualDisplay.recordStop(ctx.context)
                 return if (r.optBoolean("ok", false)) ok(r)
                 else reply(r)
+            }
+            if (mode == "state") {
+                return ok(VirtualDisplay.recordState(ctx.context))
             }
             val secs = args.optInt("timeoutSec", 60).coerceIn(5, 180)
             return reply(VirtualDisplay.recordStart(ctx.context, secs, args.optInt("bitRate", 4_000_000)))

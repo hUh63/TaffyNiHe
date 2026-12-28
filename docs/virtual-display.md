@@ -547,3 +547,20 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 - **`waitact`**：设备侧按「累计睡眠 vs 墙钟」取大值计时，不再被每轮 dumpsys 拖长超时。
 - **`assert type=pixel`**：`BitmapRegionDecoder` 只解 1×1 区域（回落整图），不再为 1 个像素解 10MB 位图。
 - **`assert type=ui`**：仅 `dump_failed` / `dump_empty` 报 `UI_DUMP_FAILED`，`no_display` / `no_privileged_channel` 按真实错误码返回。
+
+## v1.8.71 / v1.8.72 审计修复（坐标换算 / 录制状态 / 停放复核 / 停流）
+
+- **帧尺寸跟帧走**：页面 `frameDw/frameDh`、小窗 `frameDw/frameDh` 与位图一起更新（流帧记握手尺寸，全尺寸帧记 0），
+  触控时不再读 `VirtualDisplayStream.deviceWidth` —— 它是进程级静态量、停流即清零，仍拿着旧下采样帧时会被按位图尺寸换算，点击缩到左上 1/4。
+- **录制状态**：`VirtualDisplayRecord.recording/recPath` 放进程级；进页面用 `record state` 与设备侧对齐（App 重启后仍显示「停止录制」）；
+  设备侧 `record start` 拒绝已有录制（`already_recording`）；`record start` 写 `rec.path`，`record stop` 只认 `rec.path`（不再 `ls -t | head -1` 把上一轮遗留文件当本次录像）。
+- **`taffy-vd.sh` `wait`** 补 `mkdir -p "$SHOT_DIR"`（首条命令就是 wait 时不再误报 shot_failed）。
+- **`park` / `parktask` / `takeover`**：`move-stack` 后用 `task_on <id> 0`（dumpsys 复核）判定，没搬动回 `move_failed`（不再写错 `.restore` 并清 task/pkg）。
+- **`stop`**：恢复系统设置（stayon / screen_off_timeout / 动画缩放）前移到清任务之前；App 侧超时 25s → 45s。
+- **`setkv`/`delkv`**：`mkdir "$S.lock"` 互斥锁串行化读-改-写（并发写不再丢键 → 不再偶发 `no_display`）。
+- **`recordStop`** 空文件/超限早退分支删掉设备侧 mp4；`record state` 暴露为 MCP `action=record mode=state`。
+- **`VirtualDisplayWatch`**：`-v threadtime`（同一行内容重复出现也能再次触发，cooldown 生效）。
+- **页面 `liveMode="other"`**（悬浮小窗在推流）：忽略本页画面触摸（旧帧不再能点到别处）。
+- **`VirtualDisplay.swipe`**：缺坐标回 `invalid_coordinates`。
+- **`VirtualDisplayStream.cleanup`**：复位 `deviceWidth/Height/mode/note/lastFrameAt`。
+- **`VirtualDisplayScript.expandChecked`**：深层 repeat / 缺 steps 报 overflow；`jobrun` 回 `JOB_TOO_LONG`。

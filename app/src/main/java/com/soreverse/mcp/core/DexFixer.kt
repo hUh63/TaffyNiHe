@@ -116,18 +116,30 @@ object DexFixer {
         var i = 0
         val end = data.size - 112
         while (i <= end && out.size < limit) {
-            if (data[i] == MAGIC[0] && data[i + 1] == MAGIC[1] && data[i + 2] == MAGIC[2] && data[i + 3] == MAGIC[3]) {
-                val headerSize = u32(data, i + 36)
-                val endian = u32(data, i + 40)
-                val fileSize = u32(data, i + 32)
-                if (headerSize == 0x70L && (endian == 0x12345678L || endian == 0x78563412L) &&
-                    fileSize in 112..(data.size - i).toLong()
-                ) {
-                    out.add(i)
-                    // 跳到该 dex 末尾，避免把同一个 dex 内部的字节序列误判成新头
-                    i += fileSize.toInt()
-                    continue
-                }
+            // 找下一个 magic：走已下沉的 Rust findBytes（首字节预筛，100MB 级 dump 上省掉逐字节循环）；
+            // 库不可用时退回原来的逐字节比较，找到的位置完全一致。
+            val found = RustCore.findBytes(data, MAGIC, i)
+            if (found != null) {
+                if (found < 0 || found > end) break
+                i = found
+            } else {
+                var j = i
+                while (j <= end && !(data[j] == MAGIC[0] && data[j + 1] == MAGIC[1] &&
+                        data[j + 2] == MAGIC[2] && data[j + 3] == MAGIC[3])
+                ) j++
+                if (j > end) break
+                i = j
+            }
+            val headerSize = u32(data, i + 36)
+            val endian = u32(data, i + 40)
+            val fileSize = u32(data, i + 32)
+            if (headerSize == 0x70L && (endian == 0x12345678L || endian == 0x78563412L) &&
+                fileSize in 112..(data.size - i).toLong()
+            ) {
+                out.add(i)
+                // 跳到该 dex 末尾，避免把同一个 dex 内部的字节序列误判成新头
+                i += fileSize.toInt()
+                continue
             }
             i++
         }

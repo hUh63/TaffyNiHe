@@ -76,6 +76,7 @@ internal object RustCore {
     private external fun nativeHexBytes(bytes: ByteArray): String?
     private external fun nativeStrDecryptRank(data: ByteArray): IntArray?
     private external fun nativeDiffRanges(a: ByteArray, b: ByteArray): IntArray?
+    private external fun nativeCountNeedles(data: ByteArray, blob: ByteArray, count: Int): IntArray?
 
     private external fun nativeEntropy(data: ByteArray, offset: Int, length: Int): Double
     private external fun nativeEntropyBuckets(data: ByteArray, bucketCount: Int): DoubleArray?
@@ -341,5 +342,34 @@ internal object RustCore {
     fun diffRanges(a: ByteArray, b: ByteArray): IntArray? {
         if (!loaded) return null
         return runCatching { nativeDiffRanges(a, b) }.getOrNull()
+    }
+
+    /**
+     * 多关键字出现次数统计（`GuardSignatures.scanBytes` 的 countOf 批量版）。
+     *
+     * 每个 needle 按 ISO-8859-1 单字节编码（= Kotlin `String(bytes, ISO_8859_1)` 里与字节一一对应的字符），
+     * 以 0x00 分隔拼成一个 blob 一次传入：32 MiB 输入 × 36 个特征一次遍历（原实现先造一份
+     * 32 MiB 的 String，再对每个 needle 整段 `indexOf`）。与 `countOf` 同语义：不重叠、上限 999。
+     *
+     * `null` = 走 Kotlin 实现（库不可用 / 异常 / needle 含 NUL 或 >0xFF 的字符）。
+     */
+    fun countNeedles(data: ByteArray, needles: List<String>): IntArray? {
+        if (!loaded || data.isEmpty() || needles.isEmpty()) return null
+        var size = 0
+        for (n in needles) {
+            for (c in n) {
+                if (c.code == 0 || c.code > 0xFF) return null
+            }
+            size += n.length + 1
+        }
+        val blob = ByteArray(size)
+        var p = 0
+        for (n in needles) {
+            for (c in n) {
+                blob[p++] = c.code.toByte()
+            }
+            p++ // 0x00 分隔
+        }
+        return runCatching { nativeCountNeedles(data, blob, needles.size) }.getOrNull()
     }
 }

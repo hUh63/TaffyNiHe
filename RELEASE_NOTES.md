@@ -1,3 +1,43 @@
+## 塔菲逆核 v1.8.72 —— Rust 第九批（多关键字计数）+ ELF 解析零分配 + 虚拟屏第二轮审计 8 处修复
+
+### Rust 重构第九批：`GuardSignatures.scanBytes` 的多关键字计数下沉 Rust
+- 新增 `needles::count_needles(haystack, blob, count)`（+5 项 cargo test，共 **48** 项）+ JNI `nativeCountNeedles`
+  （RustCore 共 **21** 个 native 符号，库版本 `VERSION = 4`）。
+- 旧实现 `scanBytes` 先 `String(bytes, ISO_8859_1)` 造一份与输入等长的副本（`GuardScanTool` 的 SO 抽样上限 **32 MiB**，
+  每扫一份 SO 就多一份 32 MiB 分配），再对每个 needle 做一次整段 `indexOf`（36+ 个加固/反调试特征 = 36+ 次全量扫描）。
+  Rust 版对原始字节**一次遍历**：首字节桶 + 前两字节 65536 项掩码预筛（随机数据上把内层比较降到万分之几），
+  不重叠计数 + 上限 999 与 Kotlin `countOf` 逐字同语义；命中列表的遍历顺序/`found>=3` 截断/`hitLimit` 规则在 Kotlin 侧照旧。
+- 实测：32 MiB × 36 个特征 **36.7 ms（872 MiB/s）**；`null`（库不可用 / needle 含 NUL 或 >0xFF 字符）自动回落 Kotlin 原实现。
+- 顺手把两处已有能力接上 Rust：`DexFixer.findDexHeaders` 找 `dex\n` 改走 `RustCore.findBytes`（100MB 级 dump 不再逐字节扫），
+  `IappCrypto.cyclicXor` 改走 `RustCore.xorApply`（已有按 key 循环 XOR）。
+
+### ELF 解析：每字段一次 ByteBuffer 分配 → 零分配位运算
+- `ElfParser.Reader` 的 `u16/u32/s32/u64/s64` 原来是 `ByteBuffer.wrap(bytes, o, n).order(order).int` —— **每读一个字段就 new 一个 HeapByteBuffer**
+  （10 万符号 × 6 次读取 + 数万重定位 = 十万级短命对象）；改为直接按字节拼位运算（little/big 两个分支），零分配；
+  `ElfGnuVersions.Reader` 同样问题一并改掉。
+- `ElfParser.extractStrings` 的 Rust 路径：`scan_utf8_strings` 已保证严格 UTF-8 合法 → 直接 `String(bytes, start, len, UTF_8)` 解码，
+  不再对每个候选 `copyOfRange` + new `CharsetDecoder`（一个 SO 上万个字符串 → 上万个解码器与临时数组）。
+
+### 虚拟屏第二轮审计：8 处修复
+1. **停流后点击坐标缩小一半（高）**：`deviceWidth/Height` 是进程级静态量、停流即清零，但页面/悬浮小窗仍显示停流前的下采样帧（≤540 宽）；
+   触控换算退回位图尺寸（rx 从 2 变 1）→ 点哪都落在左上 1/4。改为 **帧尺寸跟帧走**：页面 `frameDw/frameDh`、小窗 `frameDw/frameDh`
+   与位图同步更新（流帧记握手尺寸，全尺寸帧/截图记 0）。
+2. **录制状态 `remember` 丢失（高）**：页面组合销毁（切设置子页）或 App 重启后 `recording=false`，设备侧 screenrecord 还在录 →
+   再点「录制」起第二个、`rec.pid` 被覆盖、旧进程成孤儿。状态挪到 `VirtualDisplayRecord`（进程级）+ 进页用 `record state` 与设备侧对齐；
+   设备侧 `record start` 已有录制时拒绝（`already_recording`）。
+3. **`record stop` 拿旧录像冒充本次（中高）**：兜底 `ls -t rec-*.mp4 | head -1` 会命中上一轮遗留文件。改为 `record start` 写 `rec.path`、`stop` 只认它。
+4. **`park` / `parktask` / `takeover` 假成功（高）**：`move-stack` 后不复核，失败也 `OK=true` 并写错 `.restore`。
+   新增 `task_on <id> <display>`（dumpsys 复核），没搬动回 `move_failed`。
+5. **`stop` 恢复系统设置排最后（中）**：任务清理可能顶到 App 超时（25s）被杀 → `screen_off_timeout=2147483647` / 动画缩放=0 永久留在用户手机。
+   恢复块（stayon / screen_off_timeout / 动画缩放）**前移到清任务之前**，App 侧 stop 超时 25s → 45s。
+6. **`setkv`/`delkv` 读-改-写无锁（中）**：并发写丢键（丢 `display=` → 全部输入命令 `no_display`）。加 `mkdir "$S.lock"` 互斥锁（3s 超时强拆防死锁）。
+7. **`recordStop` 早退分支不删设备侧 mp4（中）**：空文件 / 超限返回时不删文件 → 永久留在 `/data/local/tmp/.vs`；补 `rm -f`（超限提示注明已删）。
+8. **页面在 `liveMode="other"` 时仍可触摸（中）**：悬浮小窗推流时本页画面定格旧帧但点击照样注入 → 忽略触摸。
+
+### 测试
+- `RustCoreTest` fallback 契约 +1（`countNeedles`）+1（不可编码 needle）；
+- `AbuseInputTest` +1：`scanBytes` 重复计数 / 封顶 999 / `hitLimit` / 二进制垃圾（含高位字节与 NUL）不崩。
+
 ## 塔菲逆核 v1.8.71 —— Rust 第八批（字符串解密候选排序 / 大写空格 hex / 差异区间）+ 虚拟屏 5 处 bug + 暴力输入回归
 
 ### Rust 重构第八批：`StringDecryptor.recover` 候选排序 / `PatchByteUtils.hexBytes` / `byteDiffRanges` 下沉

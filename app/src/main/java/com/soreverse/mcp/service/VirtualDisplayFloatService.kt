@@ -102,6 +102,11 @@ class VirtualDisplayFloatService : Service() {
 
     private var bmpW = 0
     private var bmpH = 0
+    // 当前帧对应的虚拟屏真实尺寸（帧流帧是下采样位图，坐标换算要用它）。
+    // 不能读 VirtualDisplayStream.deviceWidth：那个静态量停流即清零（暂停小窗就停流），
+    // 而界面还挂着停流前的下采样帧 —— 换算会退回位图尺寸 → 点击坐标缩到左上 1/4。
+    private var frameDw = 0
+    private var frameDh = 0
     private var userResized = false
     private var contentVisible = true
     private var savedHeight = 0
@@ -331,7 +336,9 @@ class VirtualDisplayFloatService : Service() {
                         maxWidth = minOf(prof.width, 540),
                         owner = streamOwner,
                         onFrame = { bmp ->
-                            if (!paused.get()) updateFrame(bmp)
+                            if (!paused.get()) {
+                                updateFrame(bmp, VirtualDisplayStream.deviceWidth, VirtualDisplayStream.deviceHeight)
+                            }
                         },
                     )
                     if (streamed) {
@@ -403,10 +410,12 @@ class VirtualDisplayFloatService : Service() {
         t.start()
     }
 
-    private fun updateFrame(bmp: Bitmap) {
+    private fun updateFrame(bmp: Bitmap, dw: Int = 0, dh: Int = 0) {
         if (!alive.get()) return
         bmpW = bmp.width
         bmpH = bmp.height
+        frameDw = dw
+        frameDh = dh
         image?.setImageBitmap(bmp)
         hint?.visibility = View.GONE
         // 未手动调过尺寸时：按画面比例自动定高（像小窗一样贴合屏幕比例）
@@ -589,9 +598,10 @@ class VirtualDisplayFloatService : Service() {
                     if (bw > 0 && bh > 0) {
                         val m = VdView.mapFor(VdViewMode.FIT, v.width.toFloat(), v.height.toFloat(), bw, bh)
                         val app = applicationContext
-                        // 帧流位图是下采样的（maxWidth ≤ 540），触控坐标要按虚拟屏真实尺寸换算
-                        val dw = VirtualDisplayStream.deviceWidth
-                        val dh = VirtualDisplayStream.deviceHeight
+                        // 帧流位图是下采样的（maxWidth ≤ 540），触控坐标要按虚拟屏真实尺寸换算；
+                        // 尺寸跟着「当前这张帧」走（frameDw/frameDh），不读全局静态量（停流会清零）
+                        val dw = frameDw
+                        val dh = frameDh
                         if (moved) {
                             val (x1, y1) = m.toDevice(downX, downY, bw, bh, dw, dh)
                             val (x2, y2) = m.toDevice(lastX, lastY, bw, bh, dw, dh)

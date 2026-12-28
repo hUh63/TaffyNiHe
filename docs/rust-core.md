@@ -15,6 +15,7 @@ Kotlin 调用点 ──► com.soreverse.mcp.core.RustCore（JNI 桥 + 同语义
                    ├─ bytesops    首个不同字节（first_diff）/ key 循环 XOR / 差异区间（diff_ranges）
                    ├─ entropy     Shannon 熵 / 分段熵（直方图统计）
                    ├─ hex         十六进制编解码（小写编码 + 容错清洗解码 + 大写空格串）
+                   ├─ needles     多关键字出现次数（首字节/前两字节掩码 + 不分片单遍扫描）
                    ├─ strdecrypt  字符串解密 256-key 暴力枚举的评分/闸门/排序
                    ├─ xordex      XOR-DEX 候选扫描（无分配头部校验）
                    ├─ strscan     NUL 分段 UTF-8 串 / UTF-16LE 可打印串 候选扫描
@@ -30,7 +31,7 @@ CI 在 `build-apk.yml`（arm64）与 `build-multiabi.yml` prep job（4 ABI）里
 
 **库没打进包也没关系**：`RustCore.loaded == false` 时每个函数返回 `null`，调用方走原 Kotlin 实现。
 
-## 已接入的 15 个热路径
+## 已接入的 16 个热路径
 
 | Kotlin 调用点 | Rust 函数 | 说明 |
 |---|---|---|
@@ -49,6 +50,7 @@ CI 在 `build-apk.yml`（arm64）与 `build-multiabi.yml` prep job（4 ABI）里
 | `engine/StringDecryptor.kt` `recover` | `nativeStrDecryptRank` | 字符串解密 256 key × 5 变换 = 1280 个单字节候选：旧实现每个候选都建一个 JSONObject（`asText`/`escaped` 字符串 + 两次 entropy）；Rust 只做评分+闸门+稳定排序，Kotlin 仅对通过的少量候选建 JSON |
 | `engine/PatchByteUtils.kt` `hexBytes` | `nativeHexBytes` | 大写、空格分隔 hex（补丁/差异 JSON）：旧实现逐字节 `"%02X".format`（一次 Formatter 解析） |
 | `engine/PatchByteUtils.kt` `byteDiffRanges` | `nativeDiffRanges` | 差异区间扫描（两层 while）与切片区间 |
+| `core/GuardSignatures.kt` `scanBytes` | `nativeCountNeedles` | 加固/反调试特征扫描：原实现 `String(bytes, ISO_8859_1)` 造一份与输入等长的副本（SO 抽样上限 32 MiB）+ 每 needle 一次整段 `indexOf`（36+ 个特征）；Rust 一次遍历统计全部（不重叠、cap 999，与 `countOf` 同语义） |
 
 ## 实测收益（`cargo run --release --example bench`，x86_64 主机）
 
@@ -68,6 +70,7 @@ CI 在 `build-apk.yml`（arm64）与 `build-multiabi.yml` prep job（4 ABI）里
 | hex 解码 2 MiB（= 1 MiB 字节） | **10.39 ms (193 MiB/s 输入)** | 旧 Kotlin `filterNot` 造中间 `String` 再 `ByteArray(n) { init }` 逐对解析 |
 | hexbytes（大写空格）1 MiB | **1.75 ms (1717 MiB/s 输出)** | 输出 3 MiB 字符串（每字节 `"XX "`）；旧 Kotlin `joinToString` + `%02X` 逐字节 format |
 | 字符串解密 1280 候选（4 KiB 样本） | **2.47 ms（34 个候选通过）** | 五种变换各一个专用循环 + 256 项查表；旧 Kotlin 1280 个 JSONObject + 4 次遍历 |
+| 多关键字计数 32 MiB × 36 个特征 | **36.7 ms（872 MiB/s）** | 首字节桶 + 前两字节 65536 项掩码预筛；旧 Kotlin 是 32 MiB `String` 副本 + 36 次全表 `indexOf` |
 
 > 说明：单次 JNI 往返成本 ~1µs。字节级大数组（CRC / 搜索）收益明确；小字符串类收益有限，
 > 保留是因为**统一入口**方便后续把更多逻辑并入同一个库（且数据量变大会自然受益）。

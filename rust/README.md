@@ -14,6 +14,7 @@ rust/
     src/bytesops.rs     首异字节 / key 循环 XOR / 差异区间（diff_ranges）
     src/entropy.rs      Shannon 熵 / 分段熵
     src/hex.rs          十六进制编解码（小写、容错解码、大写空格串）
+    src/needles.rs      多关键字出现次数（首字节/两字节掩码 + 单遍扫描）
     src/strdecrypt.rs   字符串解密 1280 个单字节候选的评分 / 闸门 / 排序
     src/strscan.rs      NUL 分段 UTF-8 串 / UTF-16LE 可打印串 候选扫描
     src/xordex.rs       XOR-DEX 候选扫描（无分配头部校验）

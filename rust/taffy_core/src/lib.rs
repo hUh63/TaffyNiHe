@@ -18,6 +18,7 @@ pub mod bytesops;
 pub mod crc32;
 pub mod entropy;
 pub mod hex;
+pub mod needles;
 pub mod strdecrypt;
 pub mod strscan;
 pub mod toolname;
@@ -32,7 +33,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use jni_min::*;
 
 /// 库版本（Kotlin 侧可读来做自检 / 埋点）。
-pub const VERSION: i32 = 3;
+pub const VERSION: i32 = 4;
 
 const SEP: char = '\u{1}';
 
@@ -821,6 +822,51 @@ pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeDiffRan
             flat.push(e as i32);
         }
         let arr = new_int_array(env, &flat);
+        if arr.is_null() {
+            None
+        } else {
+            Some(arr)
+        }
+    }));
+    match r {
+        Ok(Some(p)) => p,
+        _ => std::ptr::null_mut(),
+    }
+}
+
+/// 多关键字出现次数统计（`GuardSignatures.scanBytes` 的 countOf 批量版）。
+/// `blob` = 各 needle 以 0x00 分隔拼接；返回等长计数数组；`null` = 库异常/参数无效 → 走 Kotlin 实现。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeCountNeedles(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    data: *mut c_void,
+    blob: *mut c_void,
+    count: i32,
+) -> *mut c_void {
+    if env.is_null() || data.is_null() || blob.is_null() || count <= 0 {
+        return std::ptr::null_mut();
+    }
+    let r = catch_unwind(AssertUnwindSafe(|| {
+        let la = array_length(env, data);
+        let lb = array_length(env, blob);
+        if la <= 0 || lb < 0 {
+            return None;
+        }
+        let nb = read_byte_array_range(env, blob, 0, lb as usize)?;
+        let counts: Vec<i32>;
+        match pin_byte_array(env, data) {
+            Some((ptr, plen)) => {
+                let slice = std::slice::from_raw_parts(ptr, plen as usize);
+                counts = needles::count_needles(slice, &nb, count as usize);
+                unpin_byte_array(env, data, ptr);
+            }
+            None => {
+                let hay = read_byte_array_range(env, data, 0, la as usize)?;
+                counts = needles::count_needles(&hay, &nb, count as usize);
+            }
+        }
+        let arr = new_int_array(env, &counts);
         if arr.is_null() {
             None
         } else {

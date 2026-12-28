@@ -36,19 +36,41 @@ running() {
   pid_ok "$(kv pid)"
 }
 
+# 状态文件是「读-改-写」：临时文件带 $$ 只防了写坏，防不了两个进程各自读到旧版再把对方的键
+# 覆盖掉（丢 display= → 后续所有输入命令 no_display）。用 mkdir 当互斥锁把读改写串行化；
+# 超过 ~3s 拿不到锁认为是死锁（上一次写入者被杀），强拆后继续，避免永久卡住。
+lock_state() {
+  i=0
+  while ! mkdir "$S.lock" 2>/dev/null; do
+    i=$((i+1))
+    if [ $i -ge 60 ]; then
+      rmdir "$S.lock" 2>/dev/null
+      mkdir "$S.lock" 2>/dev/null
+      break
+    fi
+    sleep 0.05
+  done
+}
+
+unlock_state() {
+  rmdir "$S.lock" 2>/dev/null
+}
+
 setkv() {
-  # 临时文件带 pid：并发的两次 setkv（如 launch 连写 4 个键 + 另一路写 size）原来共用 "$S.tmp"，
-  # 后一次的 grep 覆盖前一次的 .tmp → 整段键丢失（丢 display= 后所有输入命令都变 no_display）。
+  lock_state
   T="$S.tmp.$$"
   { [ -f "$S" ] && grep -v "^$1=" "$S" 2>/dev/null; echo "$1=$2"; } > "$T" 2>/dev/null
   mv -f "$T" "$S" 2>/dev/null
+  unlock_state
 }
 
 delkv() {
   [ -f "$S" ] || return 0
+  lock_state
   T="$S.tmp.$$"
   grep -v "^$1=" "$S" > "$T" 2>/dev/null
   mv -f "$T" "$S" 2>/dev/null
+  unlock_state
 }
 
 sf_of() {
@@ -236,6 +258,14 @@ task_of() {
   tasks_on "$1" | awk -F'|' -v p="$2" '$2 == p { print $1; exit }'
 }
 
+# 某任务是否已在指定 display 上（0 = 是，1 = 否）。
+# 给 park / parktask / takeover 用：move-stack 的退出码在部分 ROM 上不可靠（命令找不到 / 任务已被回收），
+# 所以移动后再用 dumpsys 复核一次，别把没搬动报成 OK=true（.restore 还会据此写错）。
+task_on() {
+  [ -z "$1" ] && return 1
+  tasks_on "$2" 2>/dev/null | awk -F'|' -v t="$1" '$1 == t { f = 1 } END { exit f ? 0 : 1 }'
+}
+
 # 某 display 当前 resumed（最顶层）的包名
 top_pkg() {
   dumpsys activity activities 2>/dev/null | awk -v want="$1" '
@@ -337,6 +367,29 @@ stop)
   if ! running && ! [ -f "$S" ]; then echo "STATE=STOPPED"; exit 0; fi
   # state 文件在下面会被删掉，先读出来（否则后面 kv stayon 恒空 → 恢复逻辑失效）
   STAY=$(kv stayon)
+  # 恢复系统设置必须放在「清虚拟屏任务」之前：任务清理对每个 App 都要 force-stop、还可能等 10s，
+  # 整个 stop 一旦顶到 App 侧超时被杀（原来 25s），被改掉的 screen_off_timeout / 动画缩放
+  # 就会永久留在用户手机上（状态文件还在但进程已死，没人再恢复）。
+  # 只有真的开过「保持亮屏」才恢复；否则会把用户原本的充电常亮等设置一并改掉
+  if [ -f "$B/.orig_timeout" ] || [ "$STAY" = "1" ]; then
+    svc power stayon false >/dev/null 2>&1
+  fi
+  if [ -f "$B/.orig_timeout" ]; then
+    OT=$(cat "$B/.orig_timeout" 2>/dev/null)
+    case "$OT" in
+      ''|null|*[!0-9]*) ;;
+      *) settings put system screen_off_timeout "$OT" >/dev/null 2>&1 ;;
+    esac
+    rm -f "$B/.orig_timeout"
+  fi
+  # 恢复被「关闭动画」改动过的系统设置
+  if [ -f "$B/.orig_anim" ]; then
+    . "$B/.orig_anim"
+    case "$WAS_WIN" in ''|null) ;; *) settings put global window_animation_scale "$WAS_WIN" >/dev/null 2>&1 ;; esac
+    case "$WAS_TRA" in ''|null) ;; *) settings put global transition_animation_scale "$WAS_TRA" >/dev/null 2>&1 ;; esac
+    case "$WAS_ANI" in ''|null) ;; *) settings put global animator_duration_scale "$WAS_ANI" >/dev/null 2>&1 ;; esac
+    rm -f "$B/.orig_anim"
+  fi
   # 先清虚拟屏上的任务：直接销毁 display 时系统可能把这些任务搬回主屏 ——
   # 用户屏幕会突然被切到那个 App（就是「操作完跳转到对应软件前台」）。只在虚拟屏里跑的直接结束进程；
   # 主屏本来也有同包任务的只按任务移除（不动用户在手机上那份）。
@@ -372,26 +425,6 @@ stop)
   fi
   sleep 0.5
   rm -f "$S" "$B/vdisplay.stop"
-  # 只有真的开过「保持亮屏」才恢复；否则会把用户原本的充电常亮等设置一并改掉
-  if [ -f "$B/.orig_timeout" ] || [ "$STAY" = "1" ]; then
-    svc power stayon false >/dev/null 2>&1
-  fi
-  if [ -f "$B/.orig_timeout" ]; then
-    OT=$(cat "$B/.orig_timeout" 2>/dev/null)
-    case "$OT" in
-      ''|null|*[!0-9]*) ;;
-      *) settings put system screen_off_timeout "$OT" >/dev/null 2>&1 ;;
-    esac
-    rm -f "$B/.orig_timeout"
-  fi
-  # 恢复被「关闭动画」改动过的系统设置
-  if [ -f "$B/.orig_anim" ]; then
-    . "$B/.orig_anim"
-    case "$WAS_WIN" in ''|null) ;; *) settings put global window_animation_scale "$WAS_WIN" >/dev/null 2>&1 ;; esac
-    case "$WAS_TRA" in ''|null) ;; *) settings put global transition_animation_scale "$WAS_TRA" >/dev/null 2>&1 ;; esac
-    case "$WAS_ANI" in ''|null) ;; *) settings put global animator_duration_scale "$WAS_ANI" >/dev/null 2>&1 ;; esac
-    rm -f "$B/.orig_anim"
-  fi
   # 销毁显示会触发焦点重算，可能把已停放的任务重新顶到前台 —— 补一次恢复
   if [ -f "$B/.restore" ]; then
     RG=$(cat "$B/.restore" 2>/dev/null)
@@ -1025,12 +1058,29 @@ parktask)
   [ -z "$T" ] && { echo "OK=false"; echo "ERROR=task_required"; exit 1; }
   cmd activity display move-stack "$T" 0 >/dev/null 2>&1 || am display move-stack "$T" 0 >/dev/null 2>&1
   sleep 1
-  echo "OK=true"; echo "MOVED=$T"
+  if task_on "$T" 0; then
+    echo "OK=true"; echo "MOVED=$T"
+  else
+    echo "OK=false"; echo "ERROR=move_failed"; echo "TASK=$T"
+    exit 1
+  fi
   ;;
 # 录屏（虚拟屏），默认 60s / 4Mbps；stop 时返回文件路径
 record)
   SUB=$2
   mkdir -p "$SHOT_DIR" 2>/dev/null
+  # record state：设备侧是否正在录（页面/App 重启后对齐状态用；否则「设备在录、界面显示未录」
+  # 再点录制会起第二个 screenrecord）。
+  if [ "$SUB" = "state" ]; then
+    PID=$(cat "$SHOT_DIR/rec.pid" 2>/dev/null)
+    if [ -n "$PID" ] && kill -0 "$PID" 2>/dev/null; then
+      echo "OK=true"; echo "RECORDING=1"; echo "PID=$PID"
+      echo "FILE=$(cat "$SHOT_DIR/rec.path" 2>/dev/null)"
+    else
+      echo "OK=true"; echo "RECORDING=0"
+    fi
+    exit 0
+  fi
   if [ "$SUB" = "stop" ]; then
     PIDF=$SHOT_DIR/rec.pid
     if [ -f "$PIDF" ]; then
@@ -1046,14 +1096,23 @@ record)
       fi
       rm -f "$PIDF"
     fi
-    F=$(ls -t "$SHOT_DIR"/rec-*.mp4 2>/dev/null | head -1)
-    if [ -n "$F" ]; then
+    # 只认本次 start 记下的 rec.path：原来用 ls -t | head -1 兜底，start 没产出文件时会把
+    # 上一轮遗留的 rec-*.mp4 当成本次录制交回（用户拿到一段与刚才操作无关的视频）。
+    F=$(cat "$SHOT_DIR/rec.path" 2>/dev/null)
+    rm -f "$SHOT_DIR/rec.path"
+    if [ -n "$F" ] && [ -f "$F" ]; then
       echo "OK=true"; echo "FILE=$F"
       echo "SIZE=$(stat -c %s "$F" 2>/dev/null || echo 0)"
     else
       echo "OK=false"; echo "ERROR=no_recording"
     fi
     exit 0
+  fi
+  # 已有 screenrecord 还在跑：拒绝再起一个（旧实现覆盖 rec.pid → 旧进程永远杀不掉、成孤儿）。
+  OP=$(cat "$SHOT_DIR/rec.pid" 2>/dev/null)
+  if [ -n "$OP" ] && kill -0 "$OP" 2>/dev/null; then
+    echo "OK=false"; echo "ERROR=already_recording"; echo "PID=$OP"
+    exit 1
   fi
   D=$(kv display)
   [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
@@ -1071,12 +1130,13 @@ record)
   P=$SHOT_DIR/rec-$(date +%s).mp4
   rm -f "$P"
   ( screenrecord --display-id "$D" --time-limit "$TL" --bit-rate "$BR" "$P" > "$SHOT_DIR/rec.log" 2>&1 & echo $! > "$SHOT_DIR/rec.pid" )
+  echo "$P" > "$SHOT_DIR/rec.path"
   sleep 0.8
   RPID=$(cat "$SHOT_DIR/rec.pid" 2>/dev/null)
   if [ -n "$RPID" ] && kill -0 "$RPID" 2>/dev/null; then
     echo "OK=true"; echo "FILE=$P"; echo "PID=$RPID"
   else
-    rm -f "$SHOT_DIR/rec.pid"
+    rm -f "$SHOT_DIR/rec.pid" "$SHOT_DIR/rec.path"
     echo "OK=false"; echo "ERROR=record_start_failed"
     tail -n 3 "$SHOT_DIR/rec.log" 2>/dev/null | sed 's/^/LN=/'
   fi
@@ -1090,6 +1150,12 @@ park)
   TOPPKG=${TOP%%/*}
   cmd activity display move-stack "$T" 0 >/dev/null 2>&1 || am display move-stack "$T" 0 >/dev/null 2>&1
   sleep 1.5
+  # move-stack 没搬动（ROM 不支持 / 任务已被回收）：不能继续写 .restore + 清 task/pkg，
+  # 否则界面显示已停放，stop 时还会按错误的 .restore 把手机切到不相干的 App。
+  if ! task_on "$T" 0; then
+    echo "OK=false"; echo "ERROR=move_failed"; echo "TASK=$T"
+    exit 1
+  fi
   RESTORE=""
   if [ -n "$TOPPKG" ] && [ "$TOPPKG" != "$MYPKG" ] \
      && [ "$TOPPKG" != "com.android.systemui" ] && [ "$TOPPKG" != "com.android.settings" ]; then
@@ -1122,6 +1188,10 @@ takeover)
   [ -z "$T" ] && { echo "OK=false"; echo "ERROR=no_task"; exit 1; }
   cmd activity display move-stack "$T" 0 >/dev/null 2>&1 || am display move-stack "$T" 0 >/dev/null 2>&1
   sleep 1.5
+  if ! task_on "$T" 0; then
+    echo "OK=false"; echo "ERROR=move_failed"; echo "TASK=$T"
+    exit 1
+  fi
   delkv task
   delkv pkg
   rm -f "$B/.restore"
@@ -1151,7 +1221,7 @@ reclaim)
   ;;
 *)
   echo "ERROR=unknown_action"
-  echo "USAGE=start|stop|status|snapshot|info|diag|log|launch <pkg> [activity]|where [pkg]|tasks|tap x y [pkg]|longpress x y [pkg]|dtap x y [pkg]|swipe x1 y1 x2 y2 [ms] [pkg]|key CODE [pkg]|text S [pkg]|textb64 B64|ime|shot [pkg] [force]|wait [sec] [pkg]|waitact [sec] [pkg] [activity]|waitstable [sec] [stableMs] [pkg]|ui <text> [pkg]|uilist [pkg] [max]|taptext <text> [pkg] [nth]|waittext <text> [sec] [nth] [pkg]|waitgone <text> [sec] [pkg]|screenon on|off|wake|anim on|off|park|parktask <taskId>|takeover|reclaim [pkg]|record start [sec] [bps]|record stop"
+  echo "USAGE=start|stop|status|snapshot|info|diag|log|launch <pkg> [activity]|where [pkg]|tasks|tap x y [pkg]|longpress x y [pkg]|dtap x y [pkg]|swipe x1 y1 x2 y2 [ms] [pkg]|key CODE [pkg]|text S [pkg]|textb64 B64|ime|shot [pkg] [force]|wait [sec] [pkg]|waitact [sec] [pkg] [activity]|waitstable [sec] [stableMs] [pkg]|ui <text> [pkg]|uilist [pkg] [max]|taptext <text> [pkg] [nth]|waittext <text> [sec] [nth] [pkg]|waitgone <text> [sec] [pkg]|screenon on|off|wake|anim on|off|park|parktask <taskId>|takeover|reclaim [pkg]|record start [sec] [bps]|record stop|record state"
   exit 1
   ;;
 esac

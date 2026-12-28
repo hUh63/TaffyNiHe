@@ -69,6 +69,16 @@ class RustCoreTest {
         assertNull(RustCore.hexBytesSpaced(byteArrayOf(1, 2)))
         assertNull(RustCore.strDecryptRank("hello world!".toByteArray()))
         assertNull(RustCore.diffRanges(byteArrayOf(1, 2), byteArrayOf(1, 3)))
+        assertNull(RustCore.countNeedles("frida TracerPid".toByteArray(), listOf("frida", "TracerPid")))
+    }
+
+    @Test
+    fun countNeedlesRejectsUnencodableNeedleWhenLibraryPresent() {
+        // 含 >0xFF 字符 / NUL 的 needle 无法用 ISO-8859-1 单字节编码：一律返回 null 走 Kotlin
+        if (!RustCore.available) return
+        val data = "abc".toByteArray()
+        assertNull(RustCore.countNeedles(data, listOf("abc\u0000")))
+        assertNull(RustCore.countNeedles(data, listOf("ＡＢＣ")))
     }
 
     @Test

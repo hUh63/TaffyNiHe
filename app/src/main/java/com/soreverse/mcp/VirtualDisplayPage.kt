@@ -58,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -134,6 +135,17 @@ internal fun VirtualDisplayPage(
     // 最近一帧画面放在 State 对象里：只给「画面区 / 全屏对话框」这些叶子读，
     // 不让顶层 composable 直接读值 —— 否则实时帧流 30~60fps 每帧都把整个页面重组一遍。
     val frameState = remember { mutableStateOf<Bitmap?>(null) }
+    // 当前帧对应的「虚拟屏真实尺寸」：帧流帧是下采样的（maxWidth ≤ 540），触控坐标换算需要真实尺寸；
+    // 而 VirtualDisplayStream.deviceWidth 是进程级静态量、停流即清零 —— 仍拿着旧下采样帧时会退回
+    // 按位图尺寸换算（rx 从 2 变 1），点击整体缩到左上 1/4。所以 (dw, dh) 跟着帧一起记。
+    var frameDw by remember { mutableIntStateOf(0) }
+    var frameDh by remember { mutableIntStateOf(0) }
+    // 所有写帧的地方都走这里：帧与它的设备尺寸必须同时更新（全尺寸帧/截图传 0 = 按位图尺寸）
+    fun putFrame(b: Bitmap?, dw: Int = 0, dh: Int = 0) {
+        frameDw = dw
+        frameDh = dh
+        frameState.value = b
+    }
     var logs by remember { mutableStateOf("") }
     var showApps by remember { mutableStateOf(false) }
     var showText by remember { mutableStateOf(false) }
@@ -172,8 +184,10 @@ internal fun VirtualDisplayPage(
     val streamOwner = remember { Any() }
     var tasks by remember { mutableStateOf<List<VirtualDisplay.TaskRow>>(emptyList()) }
     var fullView by remember { mutableStateOf(false) }
-    var recording by remember { mutableStateOf(false) }
-    var recPath by remember { mutableStateOf("") }
+    // 录制状态放进程内（同 VirtualDisplayRecord.on）：页面组合销毁后设备侧 screenrecord 仍在录，
+    // 用 remember 会丢成「未录」→ 再点录制又起一个 screenrecord（rec.pid 被覆盖，旧进程成孤儿）。
+    var recording by VirtualDisplayRecord.recording
+    var recPath by VirtualDisplayRecord.recPath
     var stayOn by remember { mutableStateOf(false) }
     var recordOn by VirtualDisplayRecord.on
     var recSteps by VirtualDisplayRecord.steps
@@ -191,6 +205,27 @@ internal fun VirtualDisplayPage(
     }
 
     val running = status?.optBoolean("running", false) == true
+
+    // 录制状态与设备侧对齐：VirtualDisplayRecord 能跨组合存活，但 App 被杀重启后它又是 false ——
+    // 设备侧 screenrecord 还在录时界面必须显示「停止录制」（否则再点「录制」会被 already_recording 拒掉，
+    // 用户既停不掉也拿不回刚才那段）。
+    LaunchedEffect(running, enabled, appFg) {
+        if (!enabled) return@LaunchedEffect
+        if (!running) {
+            if (VirtualDisplayRecord.recording.value) {
+                VirtualDisplayRecord.recording.value = false
+                VirtualDisplayRecord.recPath.value = ""
+            }
+            return@LaunchedEffect
+        }
+        val st = withContext(Dispatchers.IO) {
+            runCatchingCancellable { VirtualDisplay.recordState(ctx) }.getOrNull()
+        } ?: return@LaunchedEffect
+        val on = st.optBoolean("recording", false)
+        VirtualDisplayRecord.recording.value = on
+        val f = st.optString("file")
+        if (on && f.isNotBlank()) VirtualDisplayRecord.recPath.value = f
+    }
 
     fun failText(r: JSONObject): String {
         // open/launch 这类「多阶段」动作把失败原因放在 result 里，外层只有 stage——
@@ -272,7 +307,7 @@ internal fun VirtualDisplayPage(
                 status = null
                 tasks = emptyList()
                 shot = null
-                frameState.value = null
+                putFrame(null)
                 jobBadge = ""
             }
         }
@@ -302,7 +337,7 @@ internal fun VirtualDisplayPage(
                 if (!frame.changed || s == null) return@safeLaunch
                 val bmp = withContext(Dispatchers.IO) { BitmapFactory.decodeFile(s.file.absolutePath) }
                 shot = s
-                frameState.value = bmp
+                putFrame(bmp)
                 blackHint = bmp != null && com.soreverse.mcp.core.ScreenLuma.looksBlack(bmp)
                 if (bmp == null) error = if (zh) "截图解码失败" else "Decode failed"
             } finally {
@@ -480,7 +515,8 @@ internal fun VirtualDisplayPage(
                         maxWidth = prof.width,
                         owner = streamOwner,
                         onFrame = { b ->
-                            frameState.value = b
+                            // 记下这一帧的设备尺寸：流停了 deviceWidth 会被清零，但旧帧还挂在界面上
+                            putFrame(b, VirtualDisplayStream.deviceWidth, VirtualDisplayStream.deviceHeight)
                             val now = System.currentTimeMillis()
                             if (now - lastLumaAt >= 800L) {
                                 lastLumaAt = now
@@ -519,7 +555,7 @@ internal fun VirtualDisplayPage(
                         }
                         if (b != null) {
                             shot = s
-                            frameState.value = b
+                            putFrame(b)
                             val now = System.currentTimeMillis()
                             if (now - lastLumaAt >= 800L) {
                                 lastLumaAt = now
@@ -838,7 +874,7 @@ internal fun VirtualDisplayPage(
                                 delay(1600)
                                 val sh = VirtualDisplay.shot(ctx, "com.android.settings", force = true)?.shot
                                 if (sh != null) {
-                                    frameState.value = BitmapFactory.decodeFile(sh.file.absolutePath)
+                                    putFrame(BitmapFactory.decodeFile(sh.file.absolutePath))
                                     shot = sh
                                 }
                                 JSONObject().put("ok", l.optBoolean("ok", false)).put("launch", l)
@@ -1169,7 +1205,10 @@ internal fun VirtualDisplayPage(
                                         // 手势协程 —— 按下还没抬手就被打断，实时画面里点不动/滑不动。
                                         .pointerInput(vmMode) {
                                             remoteTouch(
-                                                onTap = { off ->
+                                                onTap = tapLbl@{ off ->
+                                                    // liveMode="other"：悬浮小窗在推流，本页画面是旧帧且不会刷新
+                                                    // —— 照旧图算坐标去 tap 只会点到别处，直接忽略。
+                                                    if (liveMode == "other") return@tapLbl
                                                     val bb = bmpNow.value
                                                     if (bb != null && bb.width > 0 && bb.height > 0 &&
                                                         boxSize.width > 0 && boxSize.height > 0
@@ -1181,12 +1220,13 @@ internal fun VirtualDisplayPage(
                                                         // 帧流位图是下采样的：按虚拟屏真实尺寸把坐标换算回设备坐标
                                                         val (vx, vy) = m.toDevice(
                                                             off.x, off.y, bb.width, bb.height,
-                                                            VirtualDisplayStream.deviceWidth, VirtualDisplayStream.deviceHeight,
+                                                            frameDw, frameDh,
                                                         )
                                                         tapAt(vx, vy)
                                                     }
                                                 },
-                                                onSwipe = { a, b, ms ->
+                                                onSwipe = swipeLbl@{ a, b, ms ->
+                                                    if (liveMode == "other") return@swipeLbl
                                                     val bb = bmpNow.value
                                                     if (bb != null && bb.width > 0 && bb.height > 0 &&
                                                         boxSize.width > 0 && boxSize.height > 0
@@ -1197,11 +1237,11 @@ internal fun VirtualDisplayPage(
                                                         )
                                                         val (x1, y1) = m.toDevice(
                                                             a.x, a.y, bb.width, bb.height,
-                                                            VirtualDisplayStream.deviceWidth, VirtualDisplayStream.deviceHeight,
+                                                            frameDw, frameDh,
                                                         )
                                                         val (x2, y2) = m.toDevice(
                                                             b.x, b.y, bb.width, bb.height,
-                                                            VirtualDisplayStream.deviceWidth, VirtualDisplayStream.deviceHeight,
+                                                            frameDw, frameDh,
                                                         )
                                                         rec(
                                                             JSONObject().put("action", "swipe")
@@ -1294,7 +1334,7 @@ internal fun VirtualDisplayPage(
                                     val f = VirtualDisplay.waitFrame(ctx, pkg, 20)
                                     val s2 = f?.shot
                                     if (s2 != null) {
-                                        frameState.value = BitmapFactory.decodeFile(s2.file.absolutePath)
+                                        putFrame(BitmapFactory.decodeFile(s2.file.absolutePath))
                                         shot = s2
                                     }
                                     JSONObject().put("ok", f != null).put("changed", f?.changed ?: false)
@@ -1805,4 +1845,7 @@ private fun jsonOf(m: Map<String, String>): JSONObject {
 internal object VirtualDisplayRecord {
     val on = androidx.compose.runtime.mutableStateOf(false)
     val steps = androidx.compose.runtime.mutableStateOf<List<JSONObject>>(emptyList())
+    /** 设备侧 screenrecord 是否在录 + 本次录像的设备侧路径（页面重建/切页后仍在）。 */
+    val recording = androidx.compose.runtime.mutableStateOf(false)
+    val recPath = androidx.compose.runtime.mutableStateOf("")
 }

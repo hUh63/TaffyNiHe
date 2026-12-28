@@ -4,7 +4,7 @@
 //! 在 Android 上以「同样算法、同样数据」横向对比，量级一致）。
 
 use std::time::Instant;
-use taffy_core::{bytesearch, crc32, hex, strdecrypt, toolname, vscript};
+use taffy_core::{bytesearch, crc32, hex, needles, strdecrypt, toolname, vscript};
 
 fn main() {
     // 10 MiB pseudo-random 数据（模拟一份 libxxx.so）
@@ -236,5 +236,32 @@ fn main() {
         "strdecrypt 4 KiB (1280 cand): {:.2} ms  hits={}",
         secs * 1000.0,
         hit_total / rounds
+    );
+
+    // --- 多关键字计数（32 MiB × 36 个加固/反调试特征，模拟 GuardScanTool 扫一份 SO 抽样）
+    let guard_needles = [
+        "getPackageInfo", "GET_SIGNATURES", "getSigningInfo", "toCharsString", "getCertificateChain",
+        "GET_SIGNING_CERTIFICATES", "signatures", "CRC32", "checksum", "MessageDigest", "SHA-1",
+        "SHA-256", "MD5", "TracerPid", "ptrace", "isDebuggerConnected", "/proc/self/status",
+        "PTRACE_TRACEME", "goldfish", "ranchu", "qemu", "genymotion", "bluestacks", "XposedBridge",
+        "de.robv.android.xposed", "de.robv", "substrate", "frida", "magisk", "Superuser.apk",
+        "busybox", "libDexHelper", "libjiagu", "libshell", "libmobisec", "libexec.so",
+    ];
+    let mut nblob: Vec<u8> = Vec::new();
+    for nd in guard_needles.iter() {
+        nblob.extend_from_slice(nd.as_bytes());
+        nblob.push(0);
+    }
+    let big: Vec<u8> = data.iter().cycle().take(32 * 1024 * 1024).copied().collect();
+    let t = Instant::now();
+    let counts = needles::count_needles(&big, &nblob, guard_needles.len());
+    let secs = t.elapsed().as_secs_f64();
+    let total: i32 = counts.iter().sum();
+    println!(
+        "needles 32 MiB x {}: {:.2} ms  ({:.0} MiB/s)  hits={}",
+        guard_needles.len(),
+        secs * 1000.0,
+        mbps(big.len(), secs),
+        total
     );
 }

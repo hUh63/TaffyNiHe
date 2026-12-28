@@ -208,7 +208,35 @@ object GuardSignatures {
      */
     fun scanBytes(bytes: ByteArray, categories: List<Category> = CATEGORIES, hitLimit: Int = HIT_LIMIT): List<Hit> {
         if (bytes.isEmpty()) return emptyList()
+        // Rust：一次遍历统计全部 needle 的出现次数。原实现先 String(bytes, ISO_8859_1) 造一份
+        // 与输入等长的副本（GuardScanTool 的 SO 抽样上限 32 MiB → 每份 SO 一次 32 MiB 分配），
+        // 再对每个 needle 整段 indexOf（36+ 个特征 = 36+ 次全量扫描）。
+        val flat = ArrayList<String>()
+        for (c in categories) flat.addAll(c.needles)
+        val counts = RustCore.countNeedles(bytes, flat)
+        if (counts != null) return scanHitsFromCounts(categories, counts, hitLimit)
         return scanText(String(bytes, Charsets.ISO_8859_1), categories, hitLimit)
+    }
+
+    /** 由计数数组按 [scanText] 的遍历顺序与截断规则生成命中（每条与旧实现一一对应）。 */
+    private fun scanHitsFromCounts(categories: List<Category>, counts: IntArray, hitLimit: Int): List<Hit> {
+        val out = ArrayList<Hit>()
+        var base = 0
+        for (c in categories) {
+            var found = 0
+            val ns = c.needles
+            for (i in ns.indices) {
+                if (found >= 3) break
+                val cnt = counts.getOrElse(base + i) { 0 }
+                if (cnt > 0) {
+                    out.add(Hit(c.id, c.label, ns[i], c.advice, cnt))
+                    found++
+                }
+                if (out.size >= hitLimit) return out
+            }
+            base += ns.size
+        }
+        return out
     }
 
     /** 按 APK 条目名识别加固厂商，返回 厂商 -> 命中条目。 */

@@ -188,8 +188,9 @@ class AbuseInputTest {
         assertEquals("x x", VirtualDisplayScript.interpolate("{{a}} {{a}}", mapOf("a" to "x")))
         assertEquals("{{a}}", VirtualDisplayScript.interpolate("{{a}}", emptyMap()))
         assertEquals("{{missing}}", VirtualDisplayScript.interpolate("{{missing}}", mapOf("a" to "b")))
-        // 值本身包含另一个占位符：按插入顺序顺序替换（与 Rust 侧同一语义）
-        assertEquals("c", VirtualDisplayScript.interpolate("{{a}}", linkedMapOf("a" to "{{b}}", "b" to "c")))
+        // 值本身包含另一个占位符：单遍扫描，替换结果不再参与匹配（与 Rust 侧同一语义；旧实现按顺序
+        // 逐个 replace 会二次展开成 "c"，结果还取决于 map 迭代顺序）
+        assertEquals("{{b}}", VirtualDisplayScript.interpolate("{{a}}", linkedMapOf("a" to "{{b}}", "b" to "c")))
         // 超长不崩
         val huge = "{{a}}".repeat(20_000)
         assertEquals(huge.replace("{{a}}", "X"), VirtualDisplayScript.interpolate(huge, mapOf("a" to "X")))

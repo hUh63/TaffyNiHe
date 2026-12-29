@@ -4,7 +4,7 @@
 //! 在 Android 上以「同样算法、同样数据」横向对比，量级一致）。
 
 use std::time::Instant;
-use taffy_core::{bytesearch, crc32, hex, jsonfmt, needles, strdecrypt, toolname, vscript};
+use taffy_core::{bytesearch, crc32, hex, hexdump, jsonfmt, needles, strdecrypt, toolname, vscript};
 
 fn main() {
     // 10 MiB pseudo-random 数据（模拟一份 libxxx.so）
@@ -294,5 +294,20 @@ fn main() {
         secs * 1000.0,
         mbps(jbytes, secs),
         jlen
+    );
+
+    // --- hex dump 文本 64 KiB（地址查看器 / 十六进制面板同款）
+    let hd: Vec<u8> = data.iter().take(64 * 1024).copied().collect();
+    let t = Instant::now();
+    let mut hlen = 0usize;
+    for _ in 0..5 {
+        hlen = hexdump::format(&hd, 0x1000).len();
+    }
+    let secs = t.elapsed().as_secs_f64() / 5.0;
+    println!(
+        "hexdump 64 KiB -> {} KiB: {:.2} ms  ({:.1} MiB/s out)",
+        hlen / 1024,
+        secs * 1000.0,
+        mbps(hlen, secs)
     );
 }

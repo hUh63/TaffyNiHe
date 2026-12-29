@@ -108,6 +108,8 @@ class VirtualDisplayFloatService : Service() {
     private var frameDw = 0
     private var frameDh = 0
     private var userResized = false
+    /** 进入最大化前的 userResized（还原时恢复，而不是无条件置 false 丢掉手动尺寸）。 */
+    private var userResizedBeforeMax = false
     private var contentVisible = true
     private var savedHeight = 0
     // 标题栏双击 → 最大化 / 还原（还原时回到最大化之前的窗口大小与位置）
@@ -324,7 +326,14 @@ class VirtualDisplayFloatService : Service() {
                     }
                     if (paused.get()) {
                         VirtualDisplayStream.stop(streamOwner)
-                        Thread.sleep(400)
+                        // 暂停态也要看虚拟屏还在不在：屏被 stop / autoStop 后小窗不该永久挂着一帧冻结画面
+                        val stillRunning = runCatching { VirtualDisplay.status(app).optBoolean("running", true) }
+                            .getOrDefault(true)
+                        if (!stillRunning) {
+                            main.post { stopSelf() }
+                            break
+                        }
+                        Thread.sleep(1500)
                         continue
                     }
                     val prof = VirtualDisplayStream.profile(app)
@@ -574,6 +583,8 @@ class VirtualDisplayFloatService : Service() {
         private var downAt = 0L
 
         override fun onTouch(v: View, e: MotionEvent): Boolean {
+            // 暂停 = 停流省 CPU（画面冻结）：暂停中点画面不应再向虚拟屏注入真实点击（盲点）
+            if (paused.get()) return false
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     downX = e.x
@@ -647,6 +658,7 @@ class VirtualDisplayFloatService : Service() {
             lp.height = h
             lp.x = ((screenW() - w) / 2).coerceAtLeast(0)
             lp.y = ((screenH() - h) / 2).coerceAtLeast(0)
+            userResizedBeforeMax = userResized
             userResized = true
         } else {
             maxed = false
@@ -654,8 +666,8 @@ class VirtualDisplayFloatService : Service() {
             lp.height = if (savedH > 0) savedH else dp(360)
             lp.x = savedX
             lp.y = savedY
-            // 还原后恢复「按画面比例自动定高」（除非之前手动拖过右下角）
-            userResized = false
+            // 还原后恢复「按画面比例自动定高」——之前手动拖过右下角的话保持手动（旧实现无条件置 false）
+            userResized = userResizedBeforeMax
         }
         runCatching { wm?.updateViewLayout(r, lp) }
     }

@@ -71,6 +71,7 @@ class RustCoreTest {
         assertNull(RustCore.diffRanges(byteArrayOf(1, 2), byteArrayOf(1, 3)))
         assertNull(RustCore.countNeedles("frida TracerPid".toByteArray(), listOf("frida", "TracerPid")))
         assertNull(RustCore.formatJson("{\"a\":1}"))
+        assertNull(RustCore.hexdump(byteArrayOf(1, 2)))
     }
 
     @Test

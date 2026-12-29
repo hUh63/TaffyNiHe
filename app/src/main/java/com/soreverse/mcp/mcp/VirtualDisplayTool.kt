@@ -528,7 +528,7 @@ object VirtualDisplayTool {
                     // no_display / no_privileged_channel 不是「dump 失败」：原来一律报 UI_DUMP_FAILED，
                     // 会让人误以为是 ROM 不支持 uiautomator
                     val code = r.optString("error").ifBlank { "VDISPLAY_FAILED" }
-                    if (code == "dump_failed" || code == "dump_empty") {
+                    if (code == "dump_failed" || code == "dump_empty" || code == "dump_unsupported") {
                         return err(
                             "UI_DUMP_FAILED", "界面层级 dump 失败（部分 ROM 不支持）",
                             "pkg", step.optString("pkg"), "cause" to code,

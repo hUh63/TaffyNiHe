@@ -159,8 +159,11 @@ ui_nodes() {
 # Android 11+ 的 `uiautomator dump --windows` 按 <display id="N"> 分别输出所有屏，
 # 这里只抽出目标 display 那段，其余 XML 形状与普通 dump 完全一致（ui_find/ui_nodes 不用改）。
 # 老系统没有 --windows（参数被忽略，只给单屏结果）→ 原样退回，行为和以前一致。
+# 失败原因写入全局 UI_ERR（dump_failed / dump_unsupported），调用方用它填 ERROR=。
+# dump 必须能自证「这份层级属于目标屏 $UD」：拿别的屏（主屏）的 bounds 去点虚拟屏比报错更糟。
 ui_dump_disp() {
   UF=$1; UD=$2; UW=$1.w
+  UI_ERR=dump_failed
   rm -f "$UF" "$UW"
   if uiautomator dump --windows --compressed "$UW" >/dev/null 2>&1 && [ -s "$UW" ]; then
     if grep -q '<displays>' "$UW" 2>/dev/null; then
@@ -179,14 +182,26 @@ ui_dump_disp() {
       rm -f "$UF"
       return 1
     fi
-    mv -f "$UW" "$UF" 2>/dev/null
-    [ -s "$UF" ] && return 0
+    # --windows 输出不是 <displays> 包裹：只有 XML 里明写 <display id="$UD" 才认
+    if grep -qF "<display id=\"$UD\"" "$UW" 2>/dev/null; then
+      mv -f "$UW" "$UF" 2>/dev/null
+      [ -s "$UF" ] && return 0
+      return 1
+    fi
+    rm -f "$UW"
+    UI_ERR=dump_unsupported
     return 1
   fi
   rm -f "$UW"
-  uiautomator dump --compressed "$UF" >/dev/null 2>&1 && [ -s "$UF" ]
+  if uiautomator dump --compressed "$UF" >/dev/null 2>&1 && [ -s "$UF" ]; then
+    # 老系统没有 --windows：dump 只给主屏（display 0），除非 XML 自证是 $UD，否则不接受
+    if grep -qF "<display id=\"$UD\"" "$UF" 2>/dev/null; then return 0; fi
+    rm -f "$UF"
+    UI_ERR=dump_unsupported
+    return 1
+  fi
+  return 1
 }
-
 ensure() {
   if ! running; then "$0" start >/dev/null 2>&1; fi
   kv display
@@ -773,7 +788,7 @@ taptext)
   mkdir -p "$SHOT_DIR" 2>/dev/null
   F=$SHOT_DIR/tap-$$-$(date +%s).xml
   if ! ui_dump_disp "$F" "$D"; then
-    rm -f "$F"; echo "OK=false"; echo "ERROR=dump_failed"; exit 1
+    rm -f "$F"; echo "OK=false"; echo "ERROR=${UI_ERR:-dump_failed}"; exit 1
   fi
   if [ ! -s "$F" ]; then
     rm -f "$F"; echo "OK=false"; echo "ERROR=dump_empty"; exit 1
@@ -810,6 +825,7 @@ waittext)
   [ "$T" -lt 1 ] && T=1
   [ "$T" -gt 30 ] && T=30
   case "$NTH" in ''|*[!0-9]*) NTH=1 ;; esac
+  [ "$NTH" -lt 1 ] && NTH=1
   [ -z "$NK" ] && { echo "OK=false"; echo "ERROR=needle_required"; exit 1; }
   D=$(cur_disp "$5")
   [ -z "$D" ] && { echo "OK=false"; echo "ERROR=no_display"; exit 1; }
@@ -840,7 +856,7 @@ waittext)
   WAITED=$(( ($(date +%s) - T0) * 1000 ))
   [ "$WAITED" -gt $((T * 1000)) ] && WAITED=$((T * 1000))
   if [ "$FOUND" != "1" ] && [ "$TRY" -gt 0 ] && [ "$BAD" -ge "$TRY" ]; then
-    echo "OK=false"; echo "ERROR=dump_failed"
+    echo "OK=false"; echo "ERROR=${UI_ERR:-dump_failed}"
     echo "HINT=uiautomator 需要系统可用的 Accessibility；部分 ROM 在虚拟屏上无法 dump"
     exit 1
   fi
@@ -885,7 +901,7 @@ waitgone)
   WAITED=$(( ($(date +%s) - T0) * 1000 ))
   [ "$WAITED" -gt $((T * 1000)) ] && WAITED=$((T * 1000))
   if [ "$GONE" != "1" ] && [ "$TRY" -gt 0 ] && [ "$BAD" -ge "$TRY" ]; then
-    echo "OK=false"; echo "ERROR=dump_failed"
+    echo "OK=false"; echo "ERROR=${UI_ERR:-dump_failed}"
     echo "HINT=uiautomator 需要系统可用的 Accessibility；部分 ROM 在虚拟屏上无法 dump"
     exit 1
   fi
@@ -902,7 +918,7 @@ uilist)
   mkdir -p "$SHOT_DIR" 2>/dev/null
   F=$SHOT_DIR/list-$$-$(date +%s).xml
   if ! ui_dump_disp "$F" "$D"; then
-    rm -f "$F"; echo "OK=false"; echo "ERROR=dump_failed"
+    rm -f "$F"; echo "OK=false"; echo "ERROR=${UI_ERR:-dump_failed}"
     echo "HINT=uiautomator 需要系统可用的 Accessibility；部分 ROM 在虚拟屏上无法 dump"
     exit 1
   fi
@@ -927,7 +943,7 @@ ui)
   F=$SHOT_DIR/ui-$$-$(date +%s).xml
   if ! ui_dump_disp "$F" "$D"; then
     rm -f "$F"
-    echo "OK=false"; echo "ERROR=dump_failed"
+    echo "OK=false"; echo "ERROR=${UI_ERR:-dump_failed}"
     echo "HINT=uiautomator 需要系统可用的 Accessibility；部分 ROM 在虚拟屏上无法 dump"
     exit 1
   fi

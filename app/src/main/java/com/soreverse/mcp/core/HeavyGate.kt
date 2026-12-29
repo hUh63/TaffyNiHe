@@ -44,31 +44,51 @@ internal object HeavyGate {
 
     private class Lease(val startedAt: Long, val leaseMs: Long)
 
-    /** 立即尝试获取；0 表示当前没有空位。 */
+    /**
+     * 立即尝试获取；0 表示当前没有空位。
+     *
+     * 取许可与登记租约必须在同一把锁里：旧实现先 `gate.tryAcquire()` 再 `register()`，
+     * 两步之间另一线程 release 后 `leases.isEmpty()` 成立 → `applyPendingPermits` 换新闸；
+     * 已拿到的许可落在旧信号量上永久丢失，归还时还给新闸 → 新闸许可 = target+1（并发超限）。
+     */
     fun tryAcquire(leaseMs: Long = DEFAULT_LEASE_MS): Long {
         ensureWatcher()
-        if (!gate.tryAcquire()) return 0L
-        return register(leaseMs)
+        synchronized(lock) {
+            if (!gate.tryAcquire()) return 0L
+            return register(leaseMs)
+        }
     }
 
     /** 带等待的获取（脚本内部使用，避免一次竞争就失败）。 */
     fun acquire(timeoutMs: Long, leaseMs: Long = DEFAULT_LEASE_MS): Long {
         ensureWatcher()
-        if (!gate.tryAcquire(timeoutMs.coerceIn(1_000, 600_000), TimeUnit.MILLISECONDS)) return 0L
-        return register(leaseMs)
+        val deadline = System.currentTimeMillis() + timeoutMs.coerceIn(1_000, 600_000)
+        while (true) {
+            val left = deadline - System.currentTimeMillis()
+            if (left <= 0) return 0L
+            // 不能持锁等（release / 换闸都要这把锁）：锁外拿当前闸实例的许可，进锁后再核对没被换过
+            val g = gate
+            if (!g.tryAcquire(minOf(left, 200L), TimeUnit.MILLISECONDS)) continue
+            synchronized(lock) {
+                if (g === gate) return register(leaseMs)
+            }
+            g.release()
+        }
     }
 
     fun release(handle: Long) {
         if (handle == 0L) return
-        // 已被看门狗回收（或重复释放）就不还许可
-        if (leases.remove(handle) == null) return
-        gate.release()
-        applyPendingPermits()
+        synchronized(lock) {
+            // 已被看门狗回收（或重复释放）就不还许可
+            if (leases.remove(handle) == null) return
+            gate.release()
+            applyPendingPermitsLocked()
+        }
     }
 
     fun setPermits(p: Int) {
         permitTarget = p.coerceIn(1, 8)
-        applyPendingPermits()
+        synchronized(lock) { applyPendingPermitsLocked() }
     }
 
     fun inFlight(): Int = leases.size
@@ -111,15 +131,13 @@ internal object HeavyGate {
         return id
     }
 
-    /** 有任务在跑时不替换闸实例：在跑任务的 release 会还到旧实例上，新实例许可凭空翻倍。 */
-    private fun applyPendingPermits() {
-        synchronized(lock) {
-            if (permitTarget == appliedPermits) return
-            if (leases.isNotEmpty()) return
-            gate = Semaphore(permitTarget, true)
-            appliedPermits = permitTarget
-            AppLog.i("heavy gate permits=$permitTarget")
-        }
+    /** 有任务在跑时不替换闸实例：在跑任务的 release 会还到旧实例上，新实例许可凭空翻倍。调用方须持锁。 */
+    private fun applyPendingPermitsLocked() {
+        if (permitTarget == appliedPermits) return
+        if (leases.isNotEmpty()) return
+        gate = Semaphore(permitTarget, true)
+        appliedPermits = permitTarget
+        AppLog.i("heavy gate permits=$permitTarget")
     }
 
     private fun ensureWatcher() {
@@ -135,10 +153,13 @@ internal object HeavyGate {
                     val now = System.currentTimeMillis()
                     for ((id, lease) in leases.entries) {
                         if (now - lease.startedAt <= lease.leaseMs) continue
-                        if (leases.remove(id) == null) continue
-                        leaked++
-                        poisoned = true
-                        gate.release()
+                        synchronized(lock) {
+                            if (leases.remove(id) == null) continue
+                            leaked++
+                            poisoned = true
+                            gate.release()
+                            applyPendingPermitsLocked()
+                        }
                         AppLog.e(
                             "heavy slot lease expired after ${(now - lease.startedAt) / 1000}s; " +
                                 "recycled (leaked=$leaked)"

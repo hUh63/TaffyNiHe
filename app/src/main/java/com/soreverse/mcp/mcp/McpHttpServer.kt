@@ -88,6 +88,9 @@ class McpHttpServer(private val context: Context, private val port: Int, private
          */
         const val META_RESPONSE_CAP = 4_000_000
 
+        /** JSON-RPC batch 数组的最大条目数：单条可阻塞 600s 且串行执行，必须有条数硬上限。 */
+        const val MAX_BATCH_ENTRIES = 64
+
         /** 走元数据额度的 JSON-RPC 方法：它们的响应是协议结构，不能被工具结果闸门改写。 */
         private val META_METHODS = setOf(
             "initialize",
@@ -529,11 +532,27 @@ class McpHttpServer(private val context: Context, private val port: Int, private
             (if (savedPath != null) "Read it with taffy_file(action=\"read\", path=\"" + savedPath + "\")."
              else "Spill failed; narrow the query with limit/offset/filter.")
 
-        val obj = runCatching { JSONObject(text) }.getOrNull() ?: return text.take(cap)
-        val id = obj.opt("id") ?: JSONObject.NULL
-        return JSONObject()
+        // batch（JSON-RPC 数组）响应：旧实现 JSONObject(text) 必抛 → 落到 text.take(cap)，
+        // 在任意字符处截断 JSON 数组 —— 客户端直接解析失败、落盘提示也丢了。
+        // 这里逐项替换成落盘摘要，保持数组形状且每一项都是合法 JSON-RPC 响应。
+        val arr = if (text.trimStart().startsWith("[")) runCatching { JSONArray(text) }.getOrNull() else null
+        if (arr != null) {
+            val out = JSONArray()
+            for (i in 0 until arr.length()) {
+                val e = arr.optJSONObject(i) ?: continue
+                out.put(spilledEnvelope(e.opt("id"), note, savedPath, text.length, cap))
+            }
+            return out.toString()
+        }
+        val obj = runCatching { JSONObject(text) }.getOrNull() ?: return safeTake(text, cap)
+        return spilledEnvelope(obj.opt("id"), note, savedPath, text.length, cap).toString()
+    }
+
+    /** 超限响应的落盘摘要信封（单条与 batch 共用）。 */
+    private fun spilledEnvelope(id: Any?, note: String, savedPath: String?, originalLength: Int, cap: Int): JSONObject =
+        JSONObject()
             .put("jsonrpc", "2.0")
-            .put("id", id)
+            .put("id", id ?: JSONObject.NULL)
             .put(
                 "result",
                 JSONObject().put(
@@ -547,10 +566,15 @@ class McpHttpServer(private val context: Context, private val port: Int, private
                 "x-taffy-spilled",
                 JSONObject()
                     .put("savedTo", savedPath ?: JSONObject.NULL)
-                    .put("originalLength", text.length)
+                    .put("originalLength", originalLength)
                     .put("cap", cap)
             )
-            .toString()
+
+    /** 截断到 [n] 个字符，但若切点落在代理对中间就少切一个（否则末字符是孤立高位代理，UTF-8 写出变乱码）。 */
+    private fun safeTake(s: String, n: Int): String {
+        if (n <= 0) return ""
+        if (s.length <= n) return s
+        return if (s[n - 1].isHighSurrogate()) s.substring(0, n - 1) else s.substring(0, n)
     }
 
     // 同样全静态：GET / 与 /.well-known/mcp 每次都 toString 一遍没必要
@@ -701,6 +725,9 @@ $historyRows
             }
             val out = JSONArray()
             if (arr.length() == 0) return jsonRpcError(JSONObject.NULL, -32600, "Invalid Request")
+            if (arr.length() > MAX_BATCH_ENTRIES) {
+                return jsonRpcError(JSONObject.NULL, -32600, "Invalid Request: batch too large (max $MAX_BATCH_ENTRIES entries)")
+            }
             for (i in 0 until arr.length()) {
                 val req = arr.optJSONObject(i)
                 val res = if (req == null) jsonRpcError(JSONObject.NULL, -32600, "Invalid Request") else dispatch(req, methods)
@@ -1130,7 +1157,7 @@ $historyRows
                     if (savedPath != null) "完整结果已落盘：用 taffy_file（action=read）传入 path=" + savedPath + " 读取；也可缩小查询范围（limit/offset/filter）"
                     else "落盘失败，仅返回预览",
                 )
-                .put("preview", payloadText.substring(0, cap))
+                .put("preview", safeTake(payloadText, cap))
                 .toString()
         } else payloadText
         return JSONObject()
@@ -1313,10 +1340,13 @@ $historyRows
     private fun advertisesFullCatalog(): Boolean {
         val settings = settingsRef
         // 四个收窄开关任一开启，广告的就不是「全量目录」，不能对外声称 full catalog
+        // 虚拟屏总开关关闭时 taffy_vdisplay 被 ToolAdvertise.effectiveDisabled 额外隐藏（不写进
+        // disabledTools），tools/list 少一个 → 不能再声称「完整目录」，否则 _meta.fullToolCount 对不上。
         return !settings.leanTools &&
             settings.disabledTools.isBlank() &&
             settings.toolAdvertiseCategories.isBlank() &&
-            settings.toolAdvertiseNames.isBlank()
+            settings.toolAdvertiseNames.isBlank() &&
+            settings.virtualDisplayEnabled
     }
 
     private fun authError(): JSONObject =
@@ -1334,8 +1364,9 @@ $historyRows
      */
     // tools/list 每次都要为 160+ 工具重建整套 schema JSONObject。配置不变时结果完全一致，
     // 缓存整份数组：key 覆盖所有会影响输出的开关，以及桥接工具清单（增/删会改 hashCode）。
-    @Volatile private var toolsCacheKey: String? = null
-    @Volatile private var toolsCacheValue: JSONArray? = null
+    // key + value 合成一个 @Volatile 元组原子发布：原来两个字段分开写，读端可能拿「新 key + 旧 value」
+    // 命中，把上一份配置的工具目录返回给刚改过设置的新请求。
+    @Volatile private var toolsCache: Pair<String, JSONArray>? = null
 
     private fun tools(): JSONArray {
         val settings = settingsRef
@@ -1346,7 +1377,7 @@ $historyRows
         // 禁用的工具有变化时缓存必须失效，否则客户端继续看到旧列表
         val advNames = settings.toolAdvertiseNames
         val key = "$includeCategory|$lean|${settings.apkMcpMergeTools}|${settings.apkMcpAutoProbe}|$mergedHash|${settings.disabledTools}|${settings.virtualDisplayEnabled}|$advCats|$advNames"
-        toolsCacheValue?.takeIf { toolsCacheKey == key }?.let { return it }
+        toolsCache?.takeIf { it.first == key }?.second?.let { return it }
         val out = JSONArray()
         // 禁用集合只算一次：原来每个工具都 split 一遍 disabledTools（143 次字符串切分/分配），
         // 缓存未命中的首个 tools/list 请求会把这段白开销乘上工具总数。
@@ -1379,8 +1410,7 @@ $historyRows
                 out.put(obj)
             }
         }
-        toolsCacheKey = key
-        toolsCacheValue = out
+        toolsCache = key to out
         return out
     }
 

@@ -18,6 +18,7 @@ pub mod bytesops;
 pub mod crc32;
 pub mod entropy;
 pub mod hex;
+pub mod hexdump;
 pub mod jsonfmt;
 pub mod needles;
 pub mod strdecrypt;
@@ -34,7 +35,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use jni_min::*;
 
 /// 库版本（Kotlin 侧可读来做自检 / 埋点）。
-pub const VERSION: i32 = 5;
+pub const VERSION: i32 = 6;
 
 const SEP: char = '\u{1}';
 
@@ -894,6 +895,45 @@ pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeFormatJ
     let out = catch_unwind(AssertUnwindSafe(|| {
         let t = get_string(env, text)?;
         jsonfmt::pretty(&t)
+    }))
+    .unwrap_or(None);
+    match out {
+        Some(s) => new_string(env, &s),
+        None => std::ptr::null_mut(),
+    }
+}
+
+/// hex dump 文本（`core/HexDump.text`，原 `AnalysisWorkspace.hexDumpBytes`）。
+/// 空数组返回空串；`data` 无效返回 null（Kotlin 侧回落原实现）。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeHexdump(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    data: *mut c_void,
+    base: i64,
+) -> *mut c_void {
+    if env.is_null() || data.is_null() {
+        return std::ptr::null_mut();
+    }
+    let out = catch_unwind(AssertUnwindSafe(|| -> Option<String> {
+        let len = array_length(env, data);
+        if len < 0 {
+            return None;
+        }
+        let pinned = pin_byte_array(env, data);
+        let s = match pinned {
+            Some((ptr, _)) => {
+                let slice = if len == 0 { &[][..] } else { std::slice::from_raw_parts(ptr, len as usize) };
+                let v = hexdump::format(slice, base);
+                unpin_byte_array(env, data, ptr);
+                v
+            }
+            None => {
+                let bytes = read_byte_array_range(env, data, 0, len as usize)?;
+                hexdump::format(&bytes, base)
+            }
+        };
+        Some(s)
     }))
     .unwrap_or(None);
     match out {

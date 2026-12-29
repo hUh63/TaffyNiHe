@@ -109,6 +109,8 @@ internal object VirtualDisplayStream {
      *   （调用方不要长期持有旧帧以外的引用）
      * @param onStop 流意外结束时在主线程回调（主动 [stop] 不会触发）
      */
+    private val startLock = Any()
+
     fun start(
         ctx: Context,
         maxFps: Int = 30,
@@ -118,7 +120,16 @@ internal object VirtualDisplayStream {
         onFrame: (Bitmap, Int, Int) -> Unit,
         onStop: () -> Unit = {},
     ): Boolean {
-        stop()
+        synchronized(startLock) {
+            // owner 隔离的 TOCTOU：调用方「ownedByOther 检查 → start()」不是原子的，而 stop() 是无条件的 ——
+            // 页面与小窗同时起流时后到者会把先到者的流掐掉。持锁复核：别的 owner 正在推流就拒绝（调用方走回落）。
+            val cur = ownerToken
+            if (running && owner != null && cur != null && cur !== owner) {
+                lastError = "owned_by_other"
+                return false
+            }
+            stop()
+        }
         lastError = ""
         fps = 0
         mode = ""
@@ -229,7 +240,7 @@ internal object VirtualDisplayStream {
             var frameDw = 0
             var frameDh = 0
             val hsLen = din.readInt()
-            if (hsLen in 1..256) {
+            if (hsLen in 1..1024) {
                 val hb = ByteArray(hsLen)
                 din.readFully(hb)
                 val hs = String(hb, Charsets.UTF_8)
@@ -306,7 +317,9 @@ internal object VirtualDisplayStream {
                     frames = 0
                     t0 = now
                 }
-                latest.set(bmp)
+                // 被替换的未消费帧要 recycle：背压抖动时 main 还没取走就来了新帧，
+                // 旧图既没进回调也没人回收（540x1200 ≈ 2.6MB native 内存/帧，只等 GC）。
+                latest.getAndSet(bmp)?.let { old -> if (old !== bmp) runCatching { old.recycle() } }
                 if (drain.compareAndSet(false, true)) main.post(deliver)
             }
         } catch (_: Throwable) {

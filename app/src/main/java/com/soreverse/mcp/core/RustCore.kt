@@ -78,6 +78,7 @@ internal object RustCore {
     private external fun nativeDiffRanges(a: ByteArray, b: ByteArray): IntArray?
     private external fun nativeCountNeedles(data: ByteArray, blob: ByteArray, count: Int): IntArray?
     private external fun nativeFormatJson(text: String): String?
+    private external fun nativeHexdump(data: ByteArray, base: Long): String?
 
     private external fun nativeEntropy(data: ByteArray, offset: Int, length: Int): Double
     private external fun nativeEntropyBuckets(data: ByteArray, bucketCount: Int): DoubleArray?
@@ -384,5 +385,15 @@ internal object RustCore {
     fun formatJson(text: String): String? {
         if (!loaded || text.isEmpty() || hasSurrogate(text) || text.indexOf('\u0000') >= 0) return null
         return runCatching { nativeFormatJson(text) }.getOrNull()
+    }
+
+    /**
+     * hex dump 文本（`core/HexDump.text`，原 `AnalysisWorkspace.hexDumpBytes`）。
+     * 空数组返回空串；`null` = 走 Kotlin 实现（库不可用 / 异常）。
+     */
+    fun hexdump(bytes: ByteArray, base: Long = 0L): String? {
+        if (!loaded) return null
+        if (bytes.isEmpty()) return ""
+        return runCatching { nativeHexdump(bytes, base) }.getOrNull()
     }
 }

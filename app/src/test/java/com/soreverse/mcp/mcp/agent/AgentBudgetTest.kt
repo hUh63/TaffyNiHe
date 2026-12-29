@@ -30,9 +30,12 @@ class AgentBudgetTest {
     }
 
     @Test
-    fun zeroOrNegativeBaseIsPassedThrough() {
-        assertEquals(0, budgetAt(9 * 60_000L).toolResultLimit(0))
-        assertEquals(-5, budgetAt(9 * 60_000L).toolResultLimit(-5))
+    fun zeroOrNegativeBaseFallsBackToDefaultLimit() {
+        // 设置项 toolResultMaxChars 默认 0：旧实现原样返回 0 → truncate 变 no-op（默认配置下完全不压缩）。
+        // 现在 0/负数回退到内置默认 60_000，再按预算比例收紧（90% → 25% = 15_000）。
+        assertEquals(15_000, budgetAt(9 * 60_000L).toolResultLimit(0))
+        assertEquals(15_000, budgetAt(9 * 60_000L).toolResultLimit(-5))
+        assertEquals(AgentBudget.DEFAULT_TOOL_RESULT_LIMIT, budgetAt(0).toolResultLimit(0))
     }
 
     @Test

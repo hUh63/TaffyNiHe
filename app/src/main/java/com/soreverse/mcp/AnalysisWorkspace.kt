@@ -145,6 +145,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.soreverse.mcp.core.EngineProvider
+import com.soreverse.mcp.core.HexDump
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -7799,29 +7800,6 @@ private fun hexToBytesLoose(raw: String): ByteArray? {
     return runCatching { ByteArray(t.length / 2) { i -> t.substring(i * 2, i * 2 + 2).toInt(16).toByte() } }.getOrNull()
 }
 
-/** 标准 hex dump：偏移 + 16 字节 hex（中点分隔）+ ASCII。 */
-private fun hexDumpBytes(bytes: ByteArray, base: Long = 0L): String {
-    if (bytes.isEmpty()) return ""
-    val sb = StringBuilder()
-    var i = 0
-    while (i < bytes.size) {
-        val n = minOf(16, bytes.size - i)
-        sb.append("%08x  ".format(base + i))
-        for (j in 0 until 16) {
-            if (j < n) sb.append("%02x ".format(bytes[i + j].toInt() and 0xff)) else sb.append("   ")
-            if (j == 7) sb.append(' ')
-        }
-        sb.append(' ')
-        for (j in 0 until n) {
-            val c = bytes[i + j].toInt() and 0xff
-            sb.append(if (c in 32..126) c.toChar() else '.')
-        }
-        sb.append('\n')
-        i += 16
-    }
-    return sb.toString().trimEnd('\n')
-}
-
 /** 可打印 ASCII 表示（非可打印用 '.'）。 */
 private fun bytesToAscii(bytes: ByteArray): String =
     bytes.map { b -> val c = b.toInt() and 0xff; if (c in 32..126) c.toChar() else '.' }.joinToString("")
@@ -7998,7 +7976,7 @@ private fun XorDecryptView(zh: Boolean, context: android.content.Context) {
                         val o = out!!
                         ToolResultBlock(
                             if (zh) "解密结果（hex dump）" else "Result (hex dump)",
-                            hexDumpBytes(o),
+                            HexDump.text(o),
                             zh = zh,
                             onCopy = { copyWithToast(context, o.joinToString(" ") { "%02x".format(it.toInt() and 0xff) }, zh) },
                         )

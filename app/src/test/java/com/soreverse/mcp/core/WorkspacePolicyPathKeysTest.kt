@@ -24,6 +24,8 @@ class WorkspacePolicyPathKeysTest {
             "pathA", "pathB",
             // 2026-11 补齐的三个
             "mappingPath", "saveDir", "logFile",
+            // 2026-12 补齐：数组型路径参数与目录对比/打包基础目录
+            "leftDir", "rightDir", "baseDir", "files",
         )
         val missing = required.filter { it !in WorkspacePolicy.PATH_KEYS }
         assertTrue("以下路径参数未登记到 WorkspacePolicy.PATH_KEYS（会绕过工作区策略）: $missing", missing.isEmpty())

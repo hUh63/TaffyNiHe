@@ -263,6 +263,7 @@ internal fun VirtualDisplayPage(
             "record_fetch_failed" -> if (zh) "录制文件取回失败" else "Failed to fetch recording"
             "dump_empty" -> if (zh) "无障碍层级 dump 为空（画面可能还没渲染完）" else "Accessibility dump was empty"
             "dump_failed" -> if (zh) "无障碍层级 dump 失败（部分 ROM 不支持，可用坐标点击替代）" else "uiautomator dump failed"
+            "dump_unsupported" -> if (zh) "无法确认这份层级属于虚拟屏（系统不支持按屏 dump，可用坐标点击替代）" else "Accessibility dump is not verifiably from the virtual display"
             "NON_ASCII_INPUT_UNSUPPORTED", "non_ascii_input_unsupported" ->
                 if (zh) "input text 只支持 ASCII；装 ADBKeyboard 并设为当前输入法后可自动输入中文"
                 else "input text only supports ASCII; install ADBKeyboard and set it as the current IME"

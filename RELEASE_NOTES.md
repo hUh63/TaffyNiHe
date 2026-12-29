@@ -1,3 +1,53 @@
+## 塔菲逆核 v1.8.74 —— Rust 第十一批（hex dump）+ 虚拟屏第四轮审计 11 处修复 + MCP/核心层安全与并发修复
+
+### Rust 重构第十一批：`AnalysisWorkspace.hexDumpBytes` → `core/HexDump` + Rust `hexdump`
+- 新增 `hexdump::format(bytes, base)`（+5 项 cargo test，共 **61** 项）+ JNI `nativeHexdump`（RustCore 共 **23** 个 native 符号，`VERSION = 6`）：
+  `%08x` 偏移 + 16 字节 hex（第 8 字节后多空格）+ ASCII 列，与旧 Kotlin 输出逐字一致；空数组返回空串。
+- 旧实现每字节一次 `String.format("%02x ")` + 每行一次 `"%08x".format`（4 KiB 就是 4000+ 次 Formatter 解析）。
+  实测 64 KiB → 307 KiB 文本 **0.38 ms（798 MiB/s 输出）**。
+- `hexDumpBytes` 从 `AnalysisWorkspace.kt` 挪到新文件 `core/HexDump.kt`（`internal object HexDump.text`，库不可用回落原实现），
+  主文件 13761 → 13739 行（arch-baseline 更宽松）。
+
+### 虚拟屏第四轮审计：11 处修复
+1. **设备侧 png 兜底把旧帧当新帧无限重发（中高）**：`tryPng` 不清旧文件、不查 `screencap` 退出码 → 截屏失败时仍解出上一帧 PNG，`fails` 归零、
+   以 maxFps 重发同一张过期画面（流看着健康实际冻结）。改为每轮先删旧文件、`exit == 0` 才解码。
+2. **md5 去重缺「本进程首帧强制」（中）**：`last-<d>-<key>.md5` 跨进程保留，App 重启后页面（`ui` / `live`）首张若与上次末帧相同会恒回
+   `UNCHANGED` → 页面永久空白。`shotSeen` 改为按命名空间的已见集合（`""` / `"ui"` / `"live"` 各自本进程第一次强制取图）。
+3. **`ui_dump_disp` 兜底不校验屏归属（中）**：`--windows` 输出非 `<displays>` 包裹、或老系统回落主屏 dump 时，可能拿主屏 bounds 去点虚拟屏。
+   现在只有 XML 自证 `<display id="$UD"` 才接受，否则 `UI_ERR=dump_unsupported`（工具报 `UI_DUMP_FAILED` + cause）。
+4. **`readRemote` 的 `&& rm -f` 依据错误管道退出码（中）**：sh 管道取最后一个命令（base64 恒 0）→ dd 失败也照样删文件。
+   改为全部块解码成功后再单独 `rm -f`。
+5. **悬浮小窗暂停态仍注入点击（中低）**：`ScreenTouchListener.onTouch` 开头 `if (paused.get()) return false`。
+6. **暂停态不检测虚拟屏已停（低）**：每 1.5s 看一次 `VirtualDisplay.status().running`，为 false 时 `stopSelf()`。
+7. **`toggleMaximize` 还原无条件 `userResized=false`（低）**：改为记录 `userResizedBeforeMax`，还原时恢复（不再丢掉手动尺寸）。
+8. **握手长度字符/字节口径不一致（低）**：设备侧 `take(200)` 是字符数（中文 3 字节 → 600B），App 侧按字节 256 判 `bad handshake` 直接断流。
+   设备侧改按 UTF-8 字节截 ≤180（清竖线/换行），App 侧上限放宽到 1024。
+9. **背压抖动漏回收位图（低）**：`latest.set` 被替换的未消费帧从不 recycle（≈2.6MB/帧）；改 `getAndSet` 后回收旧图。
+10. **`VirtualDisplayStream.start()` 无条件 `stop()` 的 owner TOCTOU（低）**：持 `startLock` 复核当前 owner，别人在推流时返回 false（`owned_by_other`）走回落。
+11. **`waittext` 的 NTH 未 clamp 到 ≥1（低）**：`nth=0` 让 `ui_find` 恒空、白跑满超时；补 `[ "$NTH" -lt 1 ] && NTH=1`。
+
+### MCP 服务端 + 核心层审计修复
+1. **子代理工具调用绕过 `ToolPolicy` 与 `HeavyGate`（高）**：`AgentKernel.catalogTools` 直接 `handler.handle` —— 禁用工具/破坏性拦截/限频/`SelfArtifactGuard`/
+   `WorkspacePolicy` 全部不生效，heavy 工具也不排队。现改为先 `ToolPolicy.precheck(..., "agent")`，再对 `ToolCatalog.heavyNames` 走 `HeavyGate.acquire/release`。
+2. **工作区路径策略两类绕过（高）**：`validateContainer` 只校验字符串、不校验数组里的字符串元素；`PATH_KEYS` 缺 `leftDir/rightDir/baseDir/files`。
+   已补（数组型路径键逐元素校验；四个键登记）。
+3. **batch 响应超限被 `take(cap)` 截成非法 JSON（中）**：`capResponseSize` 对 JSON 数组逐项换成落盘摘要信封（保持数组形状），不再截断原文。
+4. **JSON-RPC batch 无条数上限（中）**：`MAX_BATCH_ENTRIES = 64`，超出回 `-32600`。
+5. **`HeavyGate` 换闸与 `tryAcquire` 竞态导致许可膨胀（中）**：取许可 + 登记租约进同一把锁；`acquire` 改为循环核对闸实例（换过就归还旧许可重试）；
+   `release` 与看门狗回收同锁内更新并 `applyPendingPermitsLocked`。
+6. **`tools/list` 缓存双 volatile 撕裂（中）**：`toolsCacheKey/Value` 合并为单个 `@Volatile Pair` 原子发布。
+7. **`AgentRuntime.jobs` 写入竞态（中）**：协程秒失败时 `finally` 已 remove，随后 `jobs[runId] = job` 又把已完成 Job 写回 → 永久「进行中」。
+   写入后 `if (job.isCompleted) jobs.remove(runId, job)`（start / resume 两处）。
+8. **`toolResultLimit` 默认 0 让压缩失效（中）**：`toolResultMaxChars` 默认 0 时回退到内置默认 **60 000** 字符，再按预算比例收紧。
+9. **截断点切出孤立代理对（低）**：新增 `safeTake`，预览与兜底截断统一使用。
+10. **`fullToolCount` 与 `tools/list` 口径不一致（低）**：`advertisesFullCatalog()` 计入「虚拟屏总开关关闭时 taffy_vdisplay 被额外隐藏」。
+11. **`loadRun` runId 可 `..` 越界（低）**：runId 白名单（字母数字与 `-`/`_`）+ canonical 前缀校验。
+
+### 测试
+- Rust：`hexdump` 5 项 → cargo test **61** 项；bench 新增 hexdump 行。
+- Kotlin：新增 `HexDumpTest`（4 条，与 Rust 期望值逐字一致）；`RustCoreTest` 补 `hexdump` 回落契约；
+  `WorkspacePolicyPathKeysTest` 补 4 个新键；`AgentBudgetTest` 改为 `zeroOrNegativeBaseFallsBackToDefaultLimit`（默认 60_000 × 预算比例）。
+
 ## 塔菲逆核 v1.8.73 —— Rust 第十批（JSON 校验+美化）+ 虚拟屏第三轮审计 8 处修复
 
 ### Rust 重构第十批：`EditorTextOps.formatJson` 的 JSON 校验 + 美化下沉 Rust

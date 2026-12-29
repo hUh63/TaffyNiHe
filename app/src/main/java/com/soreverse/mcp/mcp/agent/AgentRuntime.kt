@@ -125,6 +125,9 @@ internal object AgentRuntime {
             }
         }
         jobs[runId] = job
+        // 协程可能已在上一行之前跑完并在 finally 里 remove 过（建引擎/开工作区秒失败）：
+        // 无条件写回会把已完成的 Job 永久留在注册表（resume 永远 ALREADY_RUNNING、界面一直「进行中」）。
+        if (job.isCompleted) jobs.remove(runId, job)
         return JSONObject().put("ok", true).put("runId", runId).put("status", "running")
     }
 
@@ -232,6 +235,7 @@ internal object AgentRuntime {
             }
         }
         jobs[runId] = job
+        if (job.isCompleted) jobs.remove(runId, job)
         return JSONObject().put("ok", true).put("runId", runId).put("status", "running").put("resumed", true)
     }
 

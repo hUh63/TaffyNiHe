@@ -578,3 +578,22 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 - **设备侧 `shot` / `wait` / `waitstable` 失败分支 `rm -f` 临时 png**（`/data/local/tmp/.vs` 不再堆积半截文件）。
 - **帧尺寸随帧回调**：`VirtualDisplayStream.start(onFrame: (Bitmap, Int, Int) -> Unit)`，
   握手尺寸作为局部快照随帧带上；页面 / 悬浮小窗不再在回调里现读停流即清零的 `deviceWidth/Height`。
+
+## v1.8.74 虚拟屏第四轮审计修复
+
+- **设备侧 png 兜底把旧帧当新帧无限重发**：`tryPng` 原来不清旧文件、不查 `screencap` 退出码 —— 截屏失败时 `decodeFile` 仍解出上一帧 PNG，
+  `fails` 归零、以 maxFps 重发同一张过期画面（流看着健康实际冻结）。改为每轮先删旧文件、`exit==0` 才解码。
+- **md5 去重命名空间缺「本进程首帧强制」**：`last-<d>-<key>.md5` 跨进程保留不清理，App 重启后页面（`ui` / `live`）首张若与上次末帧相同会恒回
+  `UNCHANGED` → 页面永久空白。`shotSeen` 改为按命名空间的已见集合（`""` / `"ui"` / `"live"` 各自本进程第一次强制取图）。
+- **`ui_dump_disp` 兜底不校验屏归属**：`--windows` 输出非 `<displays>` 包裹、或老系统回落主屏 dump 时，可能拿主屏 bounds 去点虚拟屏。
+  现在只有 XML 自证 `<display id="$UD"` 才接受，否则 `UI_ERR=dump_unsupported`（调用方 `ERROR=${UI_ERR:-dump_failed}`，工具报 `UI_DUMP_FAILED`）。
+- **`readRemote` 的 `&& rm -f` 依据错误的管道退出码**：sh 管道取最后一个命令（base64 恒 0）→ dd 失败也删文件。
+  改为全部块解码成功后再单独 `rm -f`。
+- **悬浮小窗暂停态仍注入点击**：`ScreenTouchListener.onTouch` 开头 `if (paused.get()) return false`（暂停 = 画面冻结，不能再盲点）。
+- **暂停态不检测虚拟屏已停**：每 1.5s 看一次 `VirtualDisplay.status().running`，为 false 时 `stopSelf()`。
+- **`toggleMaximize` 还原无条件 `userResized=false`**：改为进最大化前记录 `userResizedBeforeMax`，还原时恢复。
+- **握手长度按字符/字节口径不一致**：设备侧 `take(200)` 是字符数（中文 3 字节 → 600B）而 App 侧按字节 256 判 `bad handshake` 直接断流。
+  设备侧改为按 UTF-8 字节截到 ≤180（清竖线/换行），App 侧上限放宽到 1024。
+- **背压抖动漏回收位图**：`latest.set(bmp)` 被替换的未消费帧从不 recycle（540×1200 ≈ 2.6MB/帧）。改 `getAndSet` 后回收旧图。
+- **`VirtualDisplayStream.start()` 无条件 `stop()` 的 owner TOCTOU**：持 `startLock` 复核当前 owner，别的 owner 在推流时返回 false（`owned_by_other`）走回落。
+- **`waittext` 的 NTH 未 clamp 到 ≥1**：`nth=0` 会让 `ui_find` 恒空、白跑满超时；补 `[ "$NTH" -lt 1 ] && NTH=1`（与 `taptext` 对齐）。

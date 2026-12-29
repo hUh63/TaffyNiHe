@@ -447,8 +447,14 @@ internal object AgentOrchestrator {
 
     /** 读一次历史运行的完整记录。 */
     fun loadRun(ctx: ToolContext, runId: String): JSONObject? {
-        val safe = runId.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val file = File(File(ctx.context.filesDir, "agent-runs"), "$safe/run.json")
+        // 旧实现净化保留了 `.`：runId=".." 会拼出 filesDir/run.json（越出 agent-runs/）。
+        // 这里改成白名单（runId 由 AgentRuntime 生成，只含字母数字与 -/_），并做 canonical 前缀校验。
+        if (runId.isEmpty() || runId.length > 80 || runId.any { !(it.isLetterOrDigit() || it == '-' || it == '_') }) return null
+        val root = File(ctx.context.filesDir, "agent-runs")
+        val file = File(File(root, runId), "run.json")
+        val rootPath = runCatching { root.canonicalPath }.getOrNull() ?: return null
+        val path = runCatching { file.canonicalPath }.getOrNull() ?: return null
+        if (!path.startsWith(rootPath + File.separator)) return null
         if (!file.exists()) return null
         return runCatching { JSONObject(file.readText(Charsets.UTF_8)) }.getOrNull()
     }

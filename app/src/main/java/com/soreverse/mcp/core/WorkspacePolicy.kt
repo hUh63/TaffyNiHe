@@ -46,6 +46,10 @@ object WorkspacePolicy {
         //   output / outDir     —— 编译产物、解密/脱壳输出目录
         //   path2 / signOutput  —— apk_diff 的第二个输入、smali 批量重打包后的签名产物
         "apk", "file", "so", "output", "outDir", "path2", "signOutput",
+        // 2026-12 第三轮：数组型路径参数与目录对比/打包的基础目录。漏登记 + 数组元素不校验
+        // 曾让 taffy_dir_diff(leftDir/rightDir) 能遍历任意目录、taffy_archive(files=[...])
+        // 能把任意可读文件打包带走。
+        "leftDir", "rightDir", "baseDir", "files",
     )
 
     /** 参数递归预检的最大深度，防止超深嵌套造成的栈/CPU 放大。 */
@@ -201,6 +205,20 @@ object WorkspacePolicy {
                         if (child.startsWith("content://") || child.startsWith("file://")) continue
                         val error = validatePath(context, child, baseDir)
                         if (error != null) return err("PATH_OUTSIDE_WORKSPACE", error, key, child)
+                    } else if (key in PATH_KEYS && child is JSONArray) {
+                        // 路径键的数组值（如 taffy_archive 的 files=["/a","/b"]）：只递归对象/数组、
+                        // 不校验字符串元素的旧实现等于放行任意可读文件。
+                        for (i in 0 until child.length()) {
+                            val item = child.opt(i)
+                            if (item is String) {
+                                if (item.isBlank()) continue
+                                if (item.startsWith("content://") || item.startsWith("file://")) continue
+                                val error = validatePath(context, item, baseDir)
+                                if (error != null) return err("PATH_OUTSIDE_WORKSPACE", error, key, item)
+                            } else if (item is JSONObject || item is JSONArray) {
+                                validateContainer(context, item, baseDir, depth + 1)?.let { return it }
+                            }
+                        }
                     } else if (child is JSONObject || child is JSONArray) {
                         validateContainer(context, child, baseDir, depth + 1)?.let { return it }
                     }

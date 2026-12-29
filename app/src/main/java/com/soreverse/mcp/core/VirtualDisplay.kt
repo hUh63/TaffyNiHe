@@ -62,7 +62,12 @@ internal object VirtualDisplay {
     @Volatile private var deployedStamp: String = ""
 
     /** 本进程是否已经取过帧（首帧强制绕开设备侧 md5 去重）。 */
-    @Volatile private var shotSeen: Boolean = false
+    /**
+     * 本进程已成功取到过帧的去重命名空间（"" = MCP/脚本默认空间；"ui" / "live" = 页面）。
+     * 设备侧 last-<d>-<key>.md5 跨进程保留且从不清理：App 重启后第一张若与上次末帧相同会回
+     * UNCHANGED → 页面永远停在「等待画面」。所以每个命名空间在本进程的第一次都要强制取图。
+     */
+    private val shotSeenKeys: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     data class Shot(
         val file: File,
@@ -498,9 +503,9 @@ internal object VirtualDisplay {
         // 最后一次截图」相同，会被判成 UNCHANGED 而拿不到画面。所以推模式首帧强制取图。
         // md5Key 非空 = 独立去重命名空间（页面实时刷新用 "live"、手动截图用 "ui"）：
         // 与默认空间（MCP/脚本 shot）互不干扰，否则页面 350ms 一刷就会把 MCP 的 shot 刷成 UNCHANGED。
-        val effForce = force || (md5Key.isEmpty() && !shotSeen)
         val effKey = md5Key.takeIf { it.isNotBlank() && it.all { c -> c.isLetterOrDigit() || c == '_' || c == '-' } }
             ?: ""
+        val effForce = force || !shotSeenKeys.contains(effKey)
         // 参数位置固定：shot <pkg> <force> <md5key>；key 非空时 force 位必须显式给 0/1 占位
         val args = when {
             effKey.isNotEmpty() -> "shot " + shq(pkg) + " " + (if (effForce) "1" else "0") + " " + effKey
@@ -512,7 +517,7 @@ internal object VirtualDisplay {
         if (m["UNCHANGED"] == "1") return Frame(false, null)
         val shot = downloadShot(ctx, m) ?: return null
         // 拿到过一帧之后才认为「设备侧已有可对比的上一帧」；之前失败不算，否则界面可能一直空白
-        shotSeen = true
+        shotSeenKeys.add(effKey)
         return Frame(true, shot)
     }
 
@@ -526,7 +531,10 @@ internal object VirtualDisplay {
     fun liveFrame(ctx: Context, pkg: String = "", timeoutSec: Long = 45): Frame? {
         // 独立 md5 命名空间 "live"：实时轮询与 MCP/脚本 shot 共用一份 md5 时，轮询一刷新
         // 就把设备侧 last-<d>.md5 改成当前画面，MCP shot(force=false) 之后恒回 UNCHANGED 且没有图。
-        val m = call(ctx, "shot " + shq(pkg) + " 0 live", timeoutSec)
+        // 本进程第一次实时取帧强制一次：last-<d>-live.md5 跨进程保留，复活后若画面与上次末帧
+        // 相同会一直回 UNCHANGED → 页面/小窗永远空白。之后照旧按 md5 去重。
+        val forceLive = !shotSeenKeys.contains("live")
+        val m = call(ctx, "shot " + shq(pkg) + (if (forceLive) " 1 live" else " 0 live"), timeoutSec)
         if (m["OK"] == "false") return null
         if (m["UNCHANGED"] == "1") return Frame(false, null)
         val path = m["SHOT"] ?: return null
@@ -537,7 +545,8 @@ internal object VirtualDisplay {
             exec("rm -f $path", 10)
             return null
         }
-        // 不清/不置 shotSeen：实时画面属于独立命名空间，不代表 MCP shot 那边已有可对比的上一帧
+        // 只记 "live" 这个命名空间：不代表 MCP shot 那边已有可对比的上一帧
+        shotSeenKeys.add("live")
         val dir = shotDir(ctx)
         val f = File(dir, "live.png")
         val okWrite = runCatching {
@@ -909,10 +918,7 @@ internal object VirtualDisplay {
         while (off < total) {
             val want = minOf(CHUNK, total - off)
             val count = (want + 1023) / 1024
-            // 最后一块顺手删掉设备侧文件（`&&` 保 pipeline 的退出码语义：管道失败就不删、r.success 为 false）：
-            // 实时轮询（liveFrame）与截图取回原来每帧都多跑一次 `rm -f` 特权 exec。
-            val del = if (deleteAfter && off + want >= total) " && rm -f $path" else ""
-            val r = exec("dd if=$path bs=1024 skip=${off / 1024} count=$count 2>/dev/null | base64" + del, 45)
+            val r = exec("dd if=$path bs=1024 skip=${off / 1024} count=$count 2>/dev/null | base64", 45)
             if (!r.success) return null
             // 快路径：`Base64.DEFAULT` 的解码器本身跳过换行/空白，直接解原串可省掉 b64Compact 的整串拷贝
             // （每块 384KB = 512KB base64 字符串，实时帧每帧都要来一次）。解码器若不接受空白再回落过滤路径。
@@ -923,6 +929,9 @@ internal object VirtualDisplay {
             System.arraycopy(part, 0, out, off, want)
             off += want
         }
+        // 全部块解码成功后再删设备侧文件：旧实现把 `&& rm -f` 拼在管道后面，sh 的管道退出码取最后一个
+        // 命令（base64 恒 0）→ dd 失败也照样删，结果是「数据没拿到、文件也没了」。
+        if (deleteAfter) runCatching { exec("rm -f $path", 15) }
         return out
     }
 

@@ -343,6 +343,23 @@ object VdStreamMain {
 
     // ──────────────── 路 2：screencap PNG → Bitmap → JPEG（稳，约 4~8fps） ────────────────
 
+    /** 按 UTF-8 字节数截断（握手长度 App 侧按字节限制）：不切断多字节字符。 */
+    private fun byteLimited(s: String, maxBytes: Int): String {
+        val sb = StringBuilder(minOf(s.length, maxBytes))
+        var n = 0
+        for (c in s) {
+            val b = when {
+                c.code < 0x80 -> 1
+                c.code < 0x800 -> 2
+                else -> 3
+            }
+            if (n + b > maxBytes) break
+            sb.append(c)
+            n += b
+        }
+        return sb.toString()
+    }
+
     private fun tryPng(
         displayId: Int,
         maxFps: Int,
@@ -354,7 +371,9 @@ object VdStreamMain {
         throttled: java.util.concurrent.atomic.AtomicBoolean,
     ): Boolean {
         val path = "/data/local/tmp/.taffy-vd-stream-$port.png"
-        val clean = reason.replace('|', ' ').trim().take(200)
+        // take(200) 是「字符数」：中文异常消息 1 字 3 字节 → 握手体可达 600+ 字节，App 侧
+        // 按字节限长会判 bad handshake 把整条流打死。这里按字节截到 ≤180 并清掉竖线/换行。
+        val clean = byteLimited(reason.replace('|', ' ').replace('\n', ' ').replace('\r', ' ').trim(), 180)
         val enc = FrameEncoder(maxWidth, quality)
         try {
             val cmd = if (displayId == 0) {
@@ -373,14 +392,17 @@ object VdStreamMain {
                     Thread.sleep(20)
                     continue
                 }
+                // 先删旧文件再截屏：screencap 失败时 decodeFile 会解出上一帧留下的旧 PNG，
+                // fails 归零 → 以 maxFps 无限重发同一张过期画面（流看着「健康」实际冻结）。
+                runCatching { File(path).delete() }
                 val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
                 runCatching {
                     proc.inputStream.use { inp ->
                         while (inp.read(drainBuf) >= 0) Unit
                     }
                 }
-                runCatching { proc.waitFor() }
-                val bmp = runCatching { BitmapFactory.decodeFile(path) }.getOrNull()
+                val exit = runCatching { proc.waitFor() }.getOrNull() ?: -1
+                val bmp = if (exit == 0) runCatching { BitmapFactory.decodeFile(path) }.getOrNull() else null
                 if (bmp == null) {
                     fails++
                     if (fails > 200) return false

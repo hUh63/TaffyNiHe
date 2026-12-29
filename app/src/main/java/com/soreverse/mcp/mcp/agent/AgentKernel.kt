@@ -2,6 +2,7 @@ package com.soreverse.mcp.mcp.agent
 
 import com.soreverse.mcp.core.AiEngineFactory
 import com.soreverse.mcp.core.AppLog
+import com.soreverse.mcp.core.HeavyGate
 import com.soreverse.mcp.core.RikkaAgentEngine
 import com.soreverse.mcp.core.RikkaTool
 import com.soreverse.mcp.core.SettingsStore
@@ -9,6 +10,7 @@ import com.soreverse.mcp.core.err
 import com.soreverse.mcp.mcp.SchemaBuilder
 import com.soreverse.mcp.mcp.ToolCatalog
 import com.soreverse.mcp.mcp.ToolContext
+import com.soreverse.mcp.mcp.ToolPolicy
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -42,6 +44,11 @@ internal class AgentBudget(
 
     fun expired(): Boolean = elapsedMs() > wallClockMs
 
+    companion object {
+        /** toolResultMaxChars 未设置（0）时使用的默认工具结果上限（字符）。 */
+        const val DEFAULT_TOOL_RESULT_LIMIT = 60_000
+    }
+
     fun cancel() {
         cancelledFlag = true
     }
@@ -58,7 +65,9 @@ internal class AgentBudget(
      * 越接近收尾，越应该「少灌数据、多给结论」。预算过半开始收紧，剩 15% 时压到 1/4。
      */
     fun toolResultLimit(base: Int): Int {
-        if (base <= 0) return base
+        // base 是设置项 toolResultMaxChars（默认 0 = 未设置）：旧实现 `if (base <= 0) return base` 让
+        // 整套预算压缩在默认配置下形同虚设（子代理工具结果数百 KB 原样进 messages，每步重发）。
+        val b = if (base <= 0) DEFAULT_TOOL_RESULT_LIMIT else base
         val pct = if (wallClockMs <= 0) 0 else (elapsedMs() * 100 / wallClockMs).toInt()
         val factor = when {
             pct >= 85 -> 25
@@ -66,7 +75,7 @@ internal class AgentBudget(
             pct >= 40 -> 75
             else -> 100
         }
-        return (base.toLong() * factor / 100).toInt().coerceAtLeast(2_000)
+        return (b.toLong() * factor / 100).toInt().coerceAtLeast(2_000)
     }
 
     fun toJson(): JSONObject = JSONObject()
@@ -154,17 +163,43 @@ internal object AgentKernel {
                         .toString()
                 } else {
                     val effective = inheritWorkspace(name, args, workspaceId())
-                    AppLog.i("agent[$nodeId] tool $name args=${effective.toString().take(400)}")
-                    val payload = withContext(Dispatchers.IO) {
-                        runCatchingCancellable { handler.handle(ctx, effective) }
-                            .getOrElse { error ->
-                                AppLog.e("agent[$nodeId] tool failed $name", error)
-                                err("TOOL_EXECUTION_FAILED", error.message ?: error.javaClass.simpleName, "tool", name)
+                    val limit = budget.toolResultLimit(ctx.settings.toolResultMaxChars)
+                    // 与服务端 / taffy_script 同一条入口策略：禁用工具 / 破坏性拦截 / 限频 / 自身 artifact
+                    // 守卫 / WorkspacePolicy。子代理是第四条入口，旧实现直接 handler.handle 全部绕过
+                    // （子代理能读写塔菲自己的 APK、能越过工作区限制写任意文件）。
+                    val denied = ToolPolicy.precheck(ctx.context, name, effective, "agent")
+                    if (denied != null) {
+                        AppLog.i("agent[$nodeId] tool $name denied by policy")
+                        onEvent(AgentEvent.ToolCalled(nodeId, name, false))
+                        truncate(denied.toString(), limit)
+                    } else {
+                        AppLog.i("agent[$nodeId] tool $name args=${effective.toString().take(400)}")
+                        // heavy 闸门同样共用：子代理并发调重工具必须排队，否则两个 native 引擎状态互踩
+                        val heavy = name in ToolCatalog.heavyNames
+                        val lease = if (heavy) HeavyGate.acquire(60_000, 60L * 60L * 1000L) else 0L
+                        if (heavy && lease == 0L) {
+                            onEvent(AgentEvent.ToolCalled(nodeId, name, false))
+                            truncate(
+                                err("SERVER_BUSY", "另一个分析任务正在运行，子代理重工具排队超时: $name", "tool", name).toString(),
+                                limit,
+                            )
+                        } else {
+                            try {
+                                val payload = withContext(Dispatchers.IO) {
+                                    runCatchingCancellable { handler.handle(ctx, effective) }
+                                        .getOrElse { error ->
+                                            AppLog.e("agent[$nodeId] tool failed $name", error)
+                                            err("TOOL_EXECUTION_FAILED", error.message ?: error.javaClass.simpleName, "tool", name)
+                                        }
+                                }
+                                onEvent(AgentEvent.ToolCalled(nodeId, name, payload.optBoolean("ok", true)))
+                                AppLog.i("agent[$nodeId] tool $name done ok=${payload.optBoolean("ok", true)}")
+                                truncate(payload.toString(), limit)
+                            } finally {
+                                if (heavy) HeavyGate.release(lease)
                             }
+                        }
                     }
-                    onEvent(AgentEvent.ToolCalled(nodeId, name, payload.optBoolean("ok", true)))
-                    AppLog.i("agent[$nodeId] tool $name done ok=${payload.optBoolean("ok", true)}")
-                    truncate(payload.toString(), budget.toolResultLimit(ctx.settings.toolResultMaxChars))
                 }
             }
         }

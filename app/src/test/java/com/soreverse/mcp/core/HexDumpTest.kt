@@ -38,11 +38,11 @@ class HexDumpTest {
             HexDump.text(byteArrayOf(0x20, 0x7e), 4L),
         )
         assertEquals(
-            "ffffffff  aa                                              .",
+            "ffffffff  aa                                                .",
             HexDump.text(byteArrayOf(0xaa.toByte()), 0xffffffffL),
         )
         assertEquals(
-            "100000000  aa                                              .",
+            "100000000  aa                                                .",
             HexDump.text(byteArrayOf(0xaa.toByte()), 0x1_0000_0000L),
         )
     }

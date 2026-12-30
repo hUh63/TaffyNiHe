@@ -72,8 +72,8 @@ class RustCoreTest {
         assertNull(RustCore.countNeedles("frida TracerPid".toByteArray(), listOf("frida", "TracerPid")))
         assertNull(RustCore.formatJson("{\"a\":1}"))
         assertNull(RustCore.hexdump(byteArrayOf(1, 2)))
-        assertNull(assertNull(RustCore.lineDiff("a\nb", "a\nc", 6000))
-        assertNull(assertNull(RustCore.lineDiff("a\nb", "a\nc", 0))
+        assertNull(RustCore.lineDiff("a\nb", "a\nc", 6000))
+        assertNull(RustCore.lineDiff("a\nb", "a\nc", 0))
     }
 
     @Test

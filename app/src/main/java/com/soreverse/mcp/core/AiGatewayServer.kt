@@ -101,9 +101,11 @@ internal object AiGatewayServer {
             server = embeddedServer(CIO, host = BIND_HOST, port = port) {
                 routing {
                     get("/health") {
+                        if (call.rejectUntrustedHost()) return@get
                         call.respondText(healthJson(settings).toString(), ContentType.Application.Json)
                     }
                     get("/v1/models") {
+                        if (call.rejectUntrustedHost()) return@get
                         if (!authorized(settings.aiGatewayToken, call.request.header("Authorization"))) {
                             call.respondText(authError().toString(), ContentType.Application.Json, status = HttpStatusCode.Unauthorized)
                             return@get
@@ -177,6 +179,8 @@ internal object AiGatewayServer {
     // ───────────────────────── 请求处理 ─────────────────────────
 
     private suspend fun handleChat(call: ApplicationCall, context: Context, settings: SettingsStore) {
+        // 网关开着也要先过 Host/Origin 闸门：只绑 127.0.0.1 挡不住 DNS rebinding（见 gateLocal helpers）
+        if (call.rejectUntrustedHost()) return
         // 转发本身是阻塞 IO，而 ktor CIO 的 worker 只有 CPU 核数那么多：
         // 并发一多请求就排在线程池外，客户端看到的是「没响应」而不是错误。
         // 超过上限直接回 429，让客户端立刻知道该退避。
@@ -467,6 +471,70 @@ internal object AiGatewayServer {
 
     private fun authError(): JSONObject = JSONObject()
         .put("error", JSONObject().put("message", "网关 token 不匹配").put("type", "invalid_request_error"))
+
+    // ───────────────────────── DNS rebinding / 跨源闸门 ─────────────────────────
+    // 只绑 127.0.0.1 挡不住「恶意网页把域名 rebind 到 127.0.0.1」：浏览器里这是同源 fetch，
+    // 响应可读。网关持有用户自己的上游 API key，默认 token 为空时 authorized() 恒真 ——
+    // 任意网页都能借它烧额度、读 /v1/models 与 /health。判据与 McpHttpServer.hostTrusted 一致：
+    // Host 必须是 IP 字面量或 localhost；带了 Origin/Referer（浏览器必带）则必须与 Host 同源。
+
+    /** Host 头 / 来源串里的主机名（去端口、转小写、IPv6 去方括号）；非法返回 null。 */
+    internal fun hostnameOfHostHeader(raw: String): String? {
+        var s = raw.trim()
+        if (s.isEmpty()) return null
+        if (s.startsWith("[")) {
+            val end = s.indexOf(']')
+            if (end <= 1) return null
+            val h = s.substring(1, end).lowercase()
+            val rest = s.substring(end + 1)
+            if (rest.isNotEmpty() && !rest.startsWith(":")) return null
+            return h
+        }
+        val colon = s.indexOf(':')
+        if (colon >= 0) s = s.substring(0, colon)
+        // 主机名里的空白/斜杠/反斜杠说明不是合法 Host（或来源串没剥干净）
+        if (s.any { it.isWhitespace() || it == '/' || it == '\\' }) return null
+        return s.trim().trimEnd('.').lowercase().ifEmpty { null }
+    }
+
+    /** 回环本机可用的主机名：localhost / IPv4 字面量 / IPv6 字面量。 */
+    internal fun isLocalHostname(host: String): Boolean {
+        if (host == "localhost") return true
+        val v4 = host.split('.')
+        if (v4.size == 4 && v4.all { p -> p.isNotEmpty() && p.length <= 3 && p.all { it.isDigit() } && p.toInt() in 0..255 }) return true
+        if (host.contains(':') && host.all { it.isDigit() || it in 'a'..'f' || it == ':' }) return true
+        return false
+    }
+
+    /** http(s) Origin / Referer → 主机名；无 scheme（如 "null"）返回 null。 */
+    internal fun originHost(origin: String): String? {
+        val s = origin.trim()
+        val i = s.indexOf("://")
+        if (i <= 0) return null
+        val rest = s.substring(i + 3)
+        val slash = rest.indexOf('/')
+        return hostnameOfHostHeader(if (slash >= 0) rest.substring(0, slash) else rest)
+    }
+
+    internal fun hostTrusted(hostHeader: String?, origin: String?, referer: String?): Boolean {
+        val host = hostnameOfHostHeader(hostHeader.orEmpty()) ?: return false
+        if (!isLocalHostname(host)) return false
+        if (origin != null && originHost(origin) != host) return false
+        if (referer != null && originHost(referer) != host) return false
+        return true
+    }
+
+    /** 返回 true 表示已拒绝并写好响应。 */
+    private suspend fun ApplicationCall.rejectUntrustedHost(): Boolean {
+        if (hostTrusted(request.header("Host"), request.header("Origin"), request.header("Referer"))) return false
+        AppLog.w("AI gateway rejected untrusted Host/Origin: ${request.header("Host")}")
+        respondText(
+            errorJson("Forbidden: Host/Origin is not localhost or an IP literal (DNS rebinding protection)").toString(),
+            ContentType.Application.Json,
+            status = HttpStatusCode.Forbidden,
+        )
+        return true
+    }
 
     private fun errorJson(message: String): JSONObject = JSONObject()
         .put("error", JSONObject().put("message", message).put("type", "gateway_error"))

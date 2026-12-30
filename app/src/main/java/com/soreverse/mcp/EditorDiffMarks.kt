@@ -1,5 +1,6 @@
 package com.soreverse.mcp
 
+import com.soreverse.mcp.core.RustCore
 import java.io.File
 
 /**
@@ -29,6 +30,25 @@ internal object EditorDiffMarks {
         // 先挡体积：原来不管多大都先 split 成两份全量行数组，再判断行数上限，
         // 2 MB 文本白分配几十万个 String 对象。超过 1.5 MB 的大文件不画行级标记。
         if (oldText.length > 1_500_000 || newText.length > 1_500_000) return emptyMap()
+        // 优先走 Rust（零分配切行，只产出命中行）；不可用/超行数上限返回 null → 走原实现。
+        val fast = RustCore.lineDiff(oldText, newText, MAX_LINES)
+        if (fast != null) {
+            if (fast.isEmpty()) return emptyMap()
+            val marks = Mark.values()
+            val out = HashMap<Int, Mark>(fast.size / 2 + 1)
+            var i = 0
+            while (i + 1 < fast.size) {
+                val m = marks.getOrNull(fast[i + 1])
+                if (m != null) out[fast[i]] = m
+                i += 2
+            }
+            return out
+        }
+        return diffSlow(oldText, newText)
+    }
+
+    /** 原 Kotlin 实现（Rust 库不可用或行数超限时的回落路径）。 */
+    private fun diffSlow(oldText: String, newText: String): Map<Int, Mark> {
         val old = oldText.split('\n')
         val new = newText.split('\n')
         if (old.size > MAX_LINES || new.size > MAX_LINES) return emptyMap()

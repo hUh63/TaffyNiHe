@@ -335,10 +335,12 @@ internal object VirtualDisplayStream {
      * 原来没有这个判定：stop() 之后马上 start()，旧线程的 finally 会把**新**流的 client
      * 关掉并把 running 置 false，表现为「刚连上就断」。
      */
-    private fun cleanup(notify: Boolean, bySocket: Socket? = null) {
+    private fun cleanup(notify: Boolean, bySocket: Socket? = null) = synchronized(startLock) {
+        // 「身份判定 → 改共享状态」必须与 start()/stop() 同锁原子：读线程的 finally 不在
+        // startLock 里，旧流的收尾若判定通过后被新 start() 插队，会把刚建立的新流整个清掉。
         if (bySocket != null && client !== bySocket) {
             runCatching { bySocket.close() }
-            return
+            return@synchronized
         }
         val wasRunning = runFlag.getAndSet(false) || running
         val cb = stopSink

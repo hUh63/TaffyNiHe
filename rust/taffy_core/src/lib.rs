@@ -20,6 +20,7 @@ pub mod entropy;
 pub mod hex;
 pub mod hexdump;
 pub mod jsonfmt;
+pub mod linediff;
 pub mod needles;
 pub mod strdecrypt;
 pub mod strscan;
@@ -35,7 +36,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use jni_min::*;
 
 /// 库版本（Kotlin 侧可读来做自检 / 埋点）。
-pub const VERSION: i32 = 6;
+pub const VERSION: i32 = 7;
 
 const SEP: char = '\u{1}';
 
@@ -939,5 +940,36 @@ pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeHexdump
     match out {
         Some(s) => new_string(env, &s),
         None => std::ptr::null_mut(),
+    }
+}
+
+/// 编辑器行级 diff 标记（`EditorDiffMarks.diff`）：返回扁平 `[行号(1-based), 标记]` 对
+/// （标记 0=新增 1=修改 2=删除，行号升序）；行数超 `max_lines` 或无法处理返回 null
+/// （Kotlin 侧回落原实现，结果同为空/原语义）。
+#[no_mangle]
+pub unsafe extern "system" fn Java_com_soreverse_mcp_core_RustCore_nativeLineDiff(
+    env: *mut JniEnvRaw,
+    _this: *mut c_void,
+    old_text: *mut c_void,
+    new_text: *mut c_void,
+    max_lines: i32,
+) -> *mut c_void {
+    if env.is_null() || old_text.is_null() || new_text.is_null() || max_lines <= 0 {
+        return std::ptr::null_mut();
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| -> Option<*mut c_void> {
+        let a = get_string(env, old_text)?;
+        let b = get_string(env, new_text)?;
+        let flat = linediff::diff(&a, &b, max_lines as usize)?;
+        let arr = new_int_array(env, &flat);
+        if arr.is_null() {
+            None
+        } else {
+            Some(arr)
+        }
+    }));
+    match res {
+        Ok(Some(a)) => a,
+        _ => std::ptr::null_mut(),
     }
 }

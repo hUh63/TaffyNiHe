@@ -658,6 +658,7 @@ shot)
 #   wait [timeoutSec] [pkg]
 wait)
   T=${2:-20}
+  case "$T" in ''|*[!0-9]*) T=20 ;; esac
   [ "$T" -gt 30 ] 2>/dev/null && T=30
   [ "$T" -lt 2 ] 2>/dev/null && T=2
   # 新建/清理过 /data/local/tmp 后 .vs 目录不存在：wait 是唯一漏了建目录的截图类动作，
@@ -695,6 +696,7 @@ wait)
 # 找不到时回 FOUND=0（不是错误：调用方可以据此降级），只有显示器不存在才 OK=false。
 waitact)
   T=${2:-15}
+  case "$T" in ''|*[!0-9]*) T=15 ;; esac
   [ "$T" -gt 30 ] 2>/dev/null && T=30
   [ "$T" -lt 2 ] 2>/dev/null && T=2
   WP=$3
@@ -731,9 +733,11 @@ waitact)
 # 「点进去 → 等它加载完」用它，比固定 sleep 更快也更稳（加载慢时不误判，加载快时不多等）。
 waitstable)
   T=${2:-12}
+  case "$T" in ''|*[!0-9]*) T=12 ;; esac
   [ "$T" -gt 30 ] 2>/dev/null && T=30
   [ "$T" -lt 2 ] 2>/dev/null && T=2
   SM=${3:-700}
+  case "$SM" in ''|*[!0-9]*) SM=700 ;; esac
   [ "$SM" -gt 5000 ] 2>/dev/null && SM=5000
   mkdir -p "$SHOT_DIR" 2>/dev/null
   D=$(cur_disp "$4")
@@ -1137,8 +1141,12 @@ record)
     echo "OK=false"; echo "ERROR=screenrecord_missing"; exit 1
   fi
   TL=${3:-60}
+  case "$TL" in ''|*[!0-9]*) TL=60 ;; esac
   [ "$TL" -gt 180 ] 2>/dev/null && TL=180
+  [ "$TL" -lt 1 ] && TL=1
   BR=${4:-4000000}
+  case "$BR" in ''|*[!0-9]*) BR=4000000 ;; esac
+  [ "$BR" -lt 500000 ] 2>/dev/null && BR=500000
   keep=$(ls -t "$SHOT_DIR"/rec-*.mp4 2>/dev/null | head -1)
   for old in $(ls -t "$SHOT_DIR"/rec-*.mp4 2>/dev/null); do
     [ "$old" = "$keep" ] && continue

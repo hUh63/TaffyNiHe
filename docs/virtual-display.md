@@ -597,3 +597,22 @@ AI 深度分析（`DEEP_TOOL_NAMES`）也加入了 `taffy_vdisplay`：分析结�
 - **背压抖动漏回收位图**：`latest.set(bmp)` 被替换的未消费帧从不 recycle（540×1200 ≈ 2.6MB/帧）。改 `getAndSet` 后回收旧图。
 - **`VirtualDisplayStream.start()` 无条件 `stop()` 的 owner TOCTOU**：持 `startLock` 复核当前 owner，别的 owner 在推流时返回 false（`owned_by_other`）走回落。
 - **`waittext` 的 NTH 未 clamp 到 ≥1**：`nth=0` 会让 `ui_find` 恒空、白跑满超时；补 `[ "$NTH" -lt 1 ] && NTH=1`（与 `taptext` 对齐）。
+
+## v1.8.75 虚拟屏第五轮审计修复
+
+- **`keepGoing` 轮间等待期状态仍是 "failed"（高）**：`attemptOnce` 单步失败即写 `status="failed"`，走 `NEXT_AFTER_FAIL` 时没复位
+  → 轮间 `sleepInterruptible`（最长 3600s，默认 30s）里 `running()` 为 false：`start()` 的互斥闸门失效（可并发起第二个脚本）、
+  `stop()` 找不到旧 run、`VirtualDisplayJob.isRunning()` 让 logcat 监听抢占触发、UI/`jobrun` 以为已结束。
+  修复：进入轮间等待前把 `status` 复位为 `"running"`；`start()` 的互斥判据改成「`current != null`」（`current` 只在 `finally` 按身份清除）。
+- **`pruneRuns` 把 `.meta.json` 也当一次运行计数（中）**：每个 run 有 `.json` / `.md` / `.meta.json` 三份，`.meta.json` 也以 `.json` 结尾 →
+  计数虚高一倍（保留量砍半），且给它算 base 得到 `run-x.meta` → 原 run 的三个文件都删不掉。抽纯函数 `pruneBases(entries, max)` 并单测。
+- **`VirtualDisplayStream.cleanup()` 非原子（中）**：读线程 `finally` 的 `cleanup(true, sock)` 不在 `startLock` 内，
+  「`client === bySocket` 判定」通过后被新 `start()` 插队 → 旧流收尾把刚建立的新流整个清掉（关新 socket、清 owner/回调）。整个函数改在 `synchronized(startLock)` 内。
+- **页面实时回落与悬浮小窗回落共用 `"live"` md5 命名空间 + 固定 `live.png.tmp`（中）**：回落轮询（帧流出不来时）不互斥，
+  两者抢同一 `last-<d>-live.md5` → 谁先到谁更新、另一方拿 `UNCHANGED` 随机丢帧；临时文件固定名并发写会互相截断。
+  `liveFrame(..., md5Key)` 支持命名空间（页面 `"live"` / 小窗 `"livef"`），落盘 `live-<key>.png`、临时文件名唯一。
+- **`repeat.count` 越界静默（中低）**：`count.coerceIn(0, 50)` 把 `-3` 变成 0 步、`10000` 变 50 份且仍报 done。改为越界 → `overflow=true`（与超 `maxSteps` 同一出口），`count=0` 仍允许（显式空循环）。
+- **失败现场截图（`withCrashShot`）复用默认 md5 空间且带 `force=1`（低）**：会把 `last-<d>.md5` 刷成当前画面 → 紧接着脚本下一步 `shot` / MCP `action=shot`（无 force）
+  在画面未变时恒回 `UNCHANGED` 拿不到图。改独立命名空间 `md5Key="crash"`。
+- **设备侧 `wait` / `waitact` / `waitstable` / `record` 数字参数无非数字兜底（低）**：`[ "$T" -gt 30 ]` 比较失败保留原值，
+  在 `$((T * 1000))` 里按 0 处理 → 立刻返回假结果；补同款 `case ''|*[!0-9]*)` 默认值，`record` 的 `BR` 再加 500000 下限、`TL` 下限 1。

@@ -526,15 +526,17 @@ internal object VirtualDisplay {
      *
      * 与 [shot] 的区别：
      *  - 不强制取图（force 不传）→ 静止画面省掉整帧传输；
-     *  - 落盘固定写 `<shotDir>/live.png`（覆盖写，不产生一堆临时截图，也不进 pruneShots 计数）。
+     *  - 落盘固定写 `<shotDir>/live-<md5Key>.png`（覆盖写，不产生一堆临时截图，也不进 pruneShots 计数）。
      */
-    fun liveFrame(ctx: Context, pkg: String = "", timeoutSec: Long = 45): Frame? {
-        // 独立 md5 命名空间 "live"：实时轮询与 MCP/脚本 shot 共用一份 md5 时，轮询一刷新
-        // 就把设备侧 last-<d>.md5 改成当前画面，MCP shot(force=false) 之后恒回 UNCHANGED 且没有图。
-        // 本进程第一次实时取帧强制一次：last-<d>-live.md5 跨进程保留，复活后若画面与上次末帧
-        // 相同会一直回 UNCHANGED → 页面/小窗永远空白。之后照旧按 md5 去重。
-        val forceLive = !shotSeenKeys.contains("live")
-        val m = call(ctx, "shot " + shq(pkg) + (if (forceLive) " 1 live" else " 0 live"), timeoutSec)
+    fun liveFrame(ctx: Context, pkg: String = "", timeoutSec: Long = 45, md5Key: String = "live"): Frame? {
+        // 独立 md5 命名空间（页面 "live"、悬浮小窗 "livef"）：实时轮询与 MCP/脚本 shot 共用一份 md5 时，
+        // 轮询一刷新就把设备侧 last-<d>.md5 改成当前画面，MCP shot(force=false) 之后恒回 UNCHANGED 且没有图。
+        // 页面与小窗若也共用一个命名空间：谁先到谁更新 md5，另一方拿到 UNCHANGED → 随机丢帧停旧图。
+        // 本进程第一次实时取帧强制一次：last-<d>-<key>.md5 跨进程保留，复活后若画面与上次末帧
+        // 相同会一直回 UNCHANGED → 画面永远空白。之后照旧按 md5 去重。
+        val key = md5Key.takeIf { it.isNotBlank() && it.all { c -> c.isLetterOrDigit() || c == '_' || c == '-' } } ?: "live"
+        val forceLive = !shotSeenKeys.contains(key)
+        val m = call(ctx, "shot " + shq(pkg) + (if (forceLive) " 1 " else " 0 ") + key, timeoutSec)
         if (m["OK"] == "false") return null
         if (m["UNCHANGED"] == "1") return Frame(false, null)
         val path = m["SHOT"] ?: return null
@@ -545,12 +547,13 @@ internal object VirtualDisplay {
             exec("rm -f $path", 10)
             return null
         }
-        // 只记 "live" 这个命名空间：不代表 MCP shot 那边已有可对比的上一帧
-        shotSeenKeys.add("live")
+        // 只记本命名空间：不代表 MCP shot 或别的调用方已有可对比的上一帧
+        shotSeenKeys.add(key)
         val dir = shotDir(ctx)
-        val f = File(dir, "live.png")
+        val f = File(dir, "live-$key.png")
         val okWrite = runCatching {
-            val tmp = File(dir, "live.png.tmp")
+            // 临时文件必须唯一：页面与小窗并发回落时固定名 tmp 会互相截断，rename 出半截 PNG
+            val tmp = File(dir, "live-$key-" + System.nanoTime() + "-" + (100..999).random() + ".tmp")
             tmp.writeBytes(bytes)
             if (!tmp.renameTo(f)) {
                 f.writeBytes(bytes)

@@ -51,8 +51,14 @@ internal object VirtualDisplayScript {
                     overflow = true
                     return false
                 }
-                // count=0 = 展开为空（不做 0→1 的静默改写）；上限仍 50
-                val n = src.optInt("count", 1).coerceIn(0, 50)
+                // count=0 = 展开为空（不做 0→1 的静默改写）；上限仍 50。
+                // 越界（负数 / >50）不能 coerceIn 静默改值：-3 会整段循环无声消失、10000 只跑 50 份
+                // 都仍报 done —— 与「超 maxSteps 静默截断」同类，统一走 overflow 出口。
+                val n = src.optInt("count", 1)
+                if (n < 0 || n > 50) {
+                    overflow = true
+                    return false
+                }
                 val inner = src.optJSONArray("steps")
                 if (inner == null) {
                     // 缺 steps 的 repeat 原来 return true 什么都不 emit → 整段循环无声消失

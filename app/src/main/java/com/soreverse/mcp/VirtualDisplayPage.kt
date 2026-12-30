@@ -547,7 +547,7 @@ internal fun VirtualDisplayPage(
                 var polls = 0
                 while (isActive && polls < 30) {
                     val f = withContext(Dispatchers.IO) {
-                        runCatchingCancellable { VirtualDisplay.liveFrame(ctx, pkg) }.getOrNull()
+                        runCatchingCancellable { VirtualDisplay.liveFrame(ctx, pkg, md5Key = "live") }.getOrNull()
                     }
                     val s = f?.shot
                     if (f?.changed == true && s != null) {

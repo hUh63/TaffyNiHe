@@ -144,7 +144,10 @@ object ScriptTool {
         .toString()
 
     // 真正落地的工具调用: 走 ToolCatalog.byName 的分发表, 任何异常都转成 ok:false 的 JSON 原文
-    private fun invokeTool(ctx: ToolContext, name: String, argJson: String): String {
+    private fun invokeTool(ctx: ToolContext, name: String, argJson: String, deadlineMs: Long): String {
+        // 外层已超时（worker.interrupt() 打断不了 Rhino 与阻塞工具调用）：超时后不再发起新的工具调用，
+        // 否则已回 TIMEOUT 的脚本还在后台继续写文件 / 吃限频额度 / 占 heavy 许可。
+        if (Thread.currentThread().isInterrupted || System.currentTimeMillis() > deadlineMs) throw ScriptTimeout()
         if (name == "taffy_script") return failureJson("FORBIDDEN", "不允许在脚本内递归调用 taffy_script")
         val handler = ToolCatalog.byName[name]
             ?: return failureJson(
@@ -171,7 +174,10 @@ object ScriptTool {
             return failureJson("SERVER_BUSY", "另一个分析任务正在运行，脚本内重工具调用排队超时: $name")
         }
         return try {
+            if (Thread.currentThread().isInterrupted || System.currentTimeMillis() > deadlineMs) throw ScriptTimeout()
             handler.handle(ctx, argObj).toString()
+        } catch (t: ScriptTimeout) {
+            throw t
         } catch (t: Throwable) {
             failureJson("TOOL_FAILED", "工具 $name 执行失败: ${t.javaClass.simpleName}: ${t.message ?: "no message"}")
         } finally {
@@ -185,11 +191,13 @@ object ScriptTool {
         private val asJson: Boolean,
         private val calls: AtomicInteger,
         private val maxCalls: Int,
+        private val deadlineMs: Long,
     ) : BaseFunction() {
 
         override fun getFunctionName(): String = if (asJson) "toolJson" else "tool"
 
         override fun call(cx: Context?, scope: Scriptable?, thisObj: Scriptable?, args: Array<out Any?>?): Any? {
+            if (Thread.currentThread().isInterrupted || System.currentTimeMillis() > deadlineMs) throw ScriptTimeout()
             val name = if (args != null && args.isNotEmpty()) Context.toString(args[0]).trim() else ""
             if (name.isEmpty()) {
                 throw ScriptRuntime.constructError("Error", "tool(name, args): name 不能为空")
@@ -200,7 +208,7 @@ object ScriptTool {
                 stringifyJs(cx!!, scope!!, args[1])
             }
             if (calls.incrementAndGet() > maxCalls) throw CallBudgetExceeded(maxCalls)
-            val raw = invokeTool(ctx, name, argJson)
+            val raw = invokeTool(ctx, name, argJson, deadlineMs)
             if (!asJson) return raw
             return try {
                 NativeJSON.parse(cx!!, scope!!, raw, NoReviver)
@@ -337,15 +345,16 @@ object ScriptTool {
             val logs = LogSink()
             val calls = AtomicInteger(0)
             val outcome = Outcome()
-            val factory = SandboxFactory(startedAt + timeoutMs)
+            val deadlineMs = startedAt + timeoutMs
+            val factory = SandboxFactory(deadlineMs)
 
             val worker = Thread({
                 try {
                     val cx = factory.enterContext()
                     try {
                         val scope = cx.initSafeStandardObjects(null, false)
-                        scope.put("tool", scope, JsToolFunction(ctx, false, calls, maxCalls))
-                        scope.put("toolJson", scope, JsToolFunction(ctx, true, calls, maxCalls))
+                        scope.put("tool", scope, JsToolFunction(ctx, false, calls, maxCalls, deadlineMs))
+                        scope.put("toolJson", scope, JsToolFunction(ctx, true, calls, maxCalls, deadlineMs))
                         scope.put("log", scope, JsLogFunction(logs))
                         scope.put("args", scope, parseInput(cx, scope, inputRaw))
                         // Rhino 的 compileFunction 只吃单个函数表达式(不接受顶层 return),

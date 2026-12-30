@@ -79,6 +79,7 @@ internal object RustCore {
     private external fun nativeCountNeedles(data: ByteArray, blob: ByteArray, count: Int): IntArray?
     private external fun nativeFormatJson(text: String): String?
     private external fun nativeHexdump(data: ByteArray, base: Long): String?
+    private external fun nativeLineDiff(oldText: String, newText: String, maxLines: Int): IntArray?
 
     private external fun nativeEntropy(data: ByteArray, offset: Int, length: Int): Double
     private external fun nativeEntropyBuckets(data: ByteArray, bucketCount: Int): DoubleArray?
@@ -395,5 +396,16 @@ internal object RustCore {
         if (!loaded) return null
         if (bytes.isEmpty()) return ""
         return runCatching { nativeHexdump(bytes, base) }.getOrNull()
+    }
+
+    /**
+     * 编辑器行级差异标记（[EditorDiffMarks.diff]）。返回扁平 `[行号(1-based), 标记]` 对
+     * （标记 0=新增 1=修改 2=删除，行号升序）；`null` = 走 Kotlin 实现（库不可用 / 异常 /
+     * 非 BMP 输入 / 行数超过 `maxLines`）。行数超限在原实现里同样不画标记，回落无语义差异。
+     */
+    fun lineDiff(oldText: String, newText: String, maxLines: Int): IntArray? {
+        if (!loaded || maxLines <= 0) return null
+        if (hasSurrogate(oldText) || hasSurrogate(newText)) return null
+        return runCatching { nativeLineDiff(oldText, newText, maxLines) }.getOrNull()
     }
 }

@@ -1,4 +1,5 @@
 package com.soreverse.mcp.mcp.agent
+import com.soreverse.mcp.core.safeTake
 
 import com.soreverse.mcp.core.AppLog
 import com.soreverse.mcp.mcp.ToolCatalog
@@ -264,11 +265,21 @@ internal object AgentOrchestrator {
             val batch = if (ready.size == 1 && ready.first().aggregate) ready else ready.filterNot { it.aggregate }.ifEmpty { ready }
 
             coroutineScope {
+                // CONCURRENCY 之前只声明没生效：拓扑分层一就绪就整批并发（最多 4~6 路同时打同一上游
+                // 端点、各自挤 HeavyGate）。用 Channel 当许可池把同时在跑的节点数压回 CONCURRENCY
+                // （不用协程 Semaphore：它带实验注解，Channel 是稳定 API）。
+                val gate = kotlinx.coroutines.channels.Channel<Unit>(CONCURRENCY)
+                repeat(CONCURRENCY) { gate.trySend(Unit) }
                 batch.map { node ->
                     async(Dispatchers.Default) {
                         val upstream = upstreamFor(node, results)
                         try {
-                            runner.run(node, ws, upstream, maxStepsPerNode)
+                            gate.send(Unit)
+                            try {
+                                runner.run(node, ws, upstream, maxStepsPerNode)
+                            } finally {
+                                gate.trySend(Unit)
+                            }
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Throwable) {
@@ -334,7 +345,7 @@ internal object AgentOrchestrator {
             val r = results[id] ?: return@forEach
             sb.append("### ").append(r.role).append(" / ").append(r.nodeId).append(" (").append(r.status).append(")\n")
             val body = r.text.trim()
-            sb.append(if (body.length > 1500) body.take(1500) + "…" else body).append("\n")
+            sb.append(if (body.length > 1500) body.safeTake(1500) + "…" else body).append("\n")
             if (r.evidence.isNotEmpty()) {
                 r.evidence.take(10).forEach { e ->
                     sb.append("- ").append(e.claim).append(" @ ").append(e.where)
@@ -391,9 +402,13 @@ internal object AgentOrchestrator {
         workspaceId: String,
         startedAt: Long,
         snapshot: JSONObject,
+        roles: List<String>? = null,
+        plannedNodes: List<AgentNode>? = null,
     ) {
         runCatching {
-            val planned = plan(goal, null)
+            // 落盘的 plan 必须是**这次真正计划过**的节点：旧实现一律 plan(goal, null)（全角色），
+            // 用 roles=["code"] 启动后取消 → resume 会按超集把从未请求过的 strings/packer/... 全跑一遍。
+            val planned = plannedNodes ?: plan(goal, roles)
             val snapNodes = snapshot.optJSONObject("nodes") ?: JSONObject()
             val results = planned.mapNotNull { n ->
                 val s = snapNodes.optJSONObject(n.id) ?: return@mapNotNull null
@@ -439,7 +454,7 @@ internal object AgentOrchestrator {
                     .put("startedAt", o.optLong("startedAt"))
                     .put("finishedAt", o.optLong("finishedAt"))
                     .put("nodes", o.optJSONArray("results")?.length() ?: 0)
-                    .put("conclusion", o.optString("conclusion").take(400))
+                    .put("conclusion", o.optString("conclusion").safeTake(400))
             )
         }
         return out

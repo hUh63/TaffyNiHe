@@ -280,8 +280,10 @@ internal object VirtualDisplayJob {
         // 占位与检查必须在同一把锁里：MCP 线程与 UI 线程同时点「运行」时，
         // 旧写法两边都能看到 current == null → 两个脚本同时操作同一块屏。
         val run = synchronized(startLock) {
+            // 互斥看「有没有 run 还挂着」而不是状态字符串：current 只在 finally 里按身份清除，
+            // 非空即代表有 run 尚未走完（含轮间等待、写报告尾段），状态字符串只是展示用。
             val busy = current
-            if (busy != null && busy.running()) {
+            if (busy != null) {
                 return err("JOB_BUSY", "已有脚本在运行", "runId", busy.runId).put("currentRunId", busy.runId)
             }
             Run(
@@ -368,6 +370,10 @@ internal object VirtualDisplayJob {
                     }
                     VirtualDisplayScript.RoundPlan.NEXT -> {}
                 }
+                // keepGoing 的失败轮在 attemptOnce 里已把 status 写成 "failed"：进入轮间等待前
+                // 必须复位回 running。否则等待期间 running()==false → start() 的互斥闸门失效
+                // （可并发第二个脚本、旧脚本停不掉），UI/工具 jobrun 也会以为已经结束。
+                run.status = "running"
                 val nextAt = System.currentTimeMillis() + intervalMs
                 if (nextAt > deadline) {
                     run.status = if (roundOk) "done" else "failed"
@@ -608,16 +614,26 @@ internal object VirtualDisplayJob {
         }
     }
 
+    /**
+     * 运行记录清理计划（纯函数，可单测）：每个 run 有 `run-<id>.json` / `.md` / `.meta.json` 三份文件，
+     * 只按 `run-<id>.json` 计数（`.meta.json` 也以 .json 结尾，混进来会把保留量砍半，
+     * 且给它算 base 会得到 `run-x.meta` 导致原 run 的三个文件都删不掉）。返回应删除的 base 名。
+     */
+    internal fun pruneBases(entries: List<Pair<String, Long>>, max: Int): List<String> {
+        val runs = entries.filter { (n, _) ->
+            n.startsWith("run-") && n.endsWith(".json") && !n.endsWith(".meta.json")
+        }
+        if (runs.size <= max) return emptyList()
+        return runs.sortedByDescending { it.second }.drop(max).map { it.first.removeSuffix(".json") }
+    }
+
     private fun pruneRuns(ctx: Context) {
         runCatching {
             val dir = runsDir(ctx)
-            // 按 .json 计数（每个 run 同时有 json + md，混在一起数会只保留一半次数）
-            val fs = dir.listFiles { f -> f.isFile && f.name.startsWith("run-") && f.name.endsWith(".json") }
-                ?: return
-            if (fs.size <= MAX_RUNS) return
-            fs.sortedByDescending { it.lastModified() }.drop(MAX_RUNS).forEach { f ->
-                f.delete()
-                val base = f.name.removeSuffix(".json")
+            val entries = dir.listFiles { f -> f.isFile && f.name.startsWith("run-") }
+                ?.map { it.name to it.lastModified() } ?: return
+            pruneBases(entries, MAX_RUNS).forEach { base ->
+                File(dir, base + ".json").delete()
                 File(dir, base + ".md").delete()
                 File(dir, base + ".meta.json").delete()
             }

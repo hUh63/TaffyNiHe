@@ -62,4 +62,36 @@ class EditorDiffMarksTest {
         assertTrue(EditorDiffMarks.diff(big, "a").isEmpty())
         assertTrue(EditorDiffMarks.diff(big, big).isEmpty())
     }
+
+    @Test
+    fun deletionAtFirstLineClampsToOne() {
+        val m = EditorDiffMarks.diff("x\na\nb", "a\nb")
+        assertEquals(EditorDiffMarks.Mark.DELETED, m[1])
+        assertEquals(1, m.size)
+    }
+
+    @Test
+    fun trailingNewlineAppendIsAnAddedLine() {
+        // "a\nb" -> "a\nb\n"：多出一个空行（与 Rust linediff 同语义）
+        val m = EditorDiffMarks.diff("a\nb", "a\nb\n")
+        assertEquals(EditorDiffMarks.Mark.ADDED, m[3])
+        assertEquals(1, m.size)
+    }
+
+    @Test
+    fun moreNewLinesThanOldMarksAddedAfterModified() {
+        val m = EditorDiffMarks.diff("a\nb\nz", "a\nB\nC\nD\nz")
+        assertEquals(EditorDiffMarks.Mark.MODIFIED, m[2])
+        assertEquals(EditorDiffMarks.Mark.ADDED, m[3])
+        assertEquals(EditorDiffMarks.Mark.ADDED, m[4])
+        assertEquals(3, m.size)
+    }
+
+    @Test
+    fun emojiLinesDoNotBreakDiff() {
+        // 代理对内容走 Kotlin 回落路径（Rust 侧 hasSurrogate 拦截），结果与纯文本一致
+        val m = EditorDiffMarks.diff("a\n😀", "a\n😀x")
+        assertEquals(EditorDiffMarks.Mark.MODIFIED, m[2])
+        assertEquals(1, m.size)
+    }
 }

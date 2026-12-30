@@ -156,4 +156,21 @@ class VirtualDisplayScriptTest {
         assertEquals(null, VirtualDisplayScript.pickHit(lines, "   "))
         assertEquals(null, VirtualDisplayScript.pickHit(emptyList(), "fatal"))
     }
+
+    @Test
+    fun expandCheckedRejectsOutOfRangeCount() {
+        // count 越界不能 coerceIn 静默改值：-3 整段循环无声消失、60 只跑 50 份都仍报 done
+        val inner = JSONArray().put(JSONObject().put("action", "tap"))
+        for (bad in intArrayOf(-3, 51, 10000)) {
+            val src = JSONArray().put(JSONObject().put("action", "repeat").put("count", bad).put("steps", inner))
+            val (out, overflow) = VirtualDisplayScript.expandChecked(src, 200)
+            assertTrue("count=$bad 应报 overflow", overflow)
+            assertEquals("count=$bad 不应产生步骤", 0, out.length())
+        }
+        // 0 是显式空循环：允许，不报 overflow
+        val zero = JSONArray().put(JSONObject().put("action", "repeat").put("count", 0).put("steps", inner))
+        val (zout, zof) = VirtualDisplayScript.expandChecked(zero, 200)
+        assertFalse(zof)
+        assertEquals(0, zout.length())
+    }
 }

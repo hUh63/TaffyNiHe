@@ -63,7 +63,7 @@ internal object ToolPolicy {
                 "source", source,
             )
         }
-        if (settings.blockDestructiveTools && ToolSafety.isDestructive(name)) {
+        if (settings.blockDestructiveTools && ToolSafety.isDestructive(name, args)) {
             return err(
                 "DESTRUCTIVE_BLOCKED",
                 "Tool $name is destructive (write/delete/sign) and blocked by settings.blockDestructiveTools.",

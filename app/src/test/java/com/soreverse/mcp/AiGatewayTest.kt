@@ -197,4 +197,40 @@ class AiGatewayTest {
         assertTrue(st.has("oldestLeaseSec"))
         assertTrue(st.has("nearestExpirySec"))
     }
+
+    // ───────── DNS rebinding / 跨源闸门（v1.8.75）─────────
+
+    @Test
+    fun hostTrusted_acceptsLoopbackAndIpLiterals() {
+        assertTrue(AiGatewayServer.hostTrusted("127.0.0.1:8123", null, null))
+        assertTrue(AiGatewayServer.hostTrusted("localhost:8123", null, null))
+        assertTrue(AiGatewayServer.hostTrusted("[::1]:8123", null, null))
+        assertTrue(AiGatewayServer.hostTrusted("LOCALHOST", null, null))
+    }
+
+    @Test
+    fun hostTrusted_rejectsReboundHostnamesAndCrossOrigin() {
+        // rebind 域名 / 空 Host
+        assertFalse(AiGatewayServer.hostTrusted("evil.com:8123", null, null))
+        assertFalse(AiGatewayServer.hostTrusted("", null, null))
+        assertFalse(AiGatewayServer.hostTrusted(null, null, null))
+        // 浏览器必带的 Origin 与 Host 不同源
+        assertFalse(AiGatewayServer.hostTrusted("127.0.0.1:8123", "http://evil.com", null))
+        assertFalse(AiGatewayServer.hostTrusted("127.0.0.1:8123", null, "http://evil.com/x"))
+        // "null" origin（sandboxed iframe / file://）
+        assertFalse(AiGatewayServer.hostTrusted("127.0.0.1:8123", "null", null))
+        // 同源放行
+        assertTrue(AiGatewayServer.hostTrusted("127.0.0.1:8123", "http://127.0.0.1:8123", null))
+        assertTrue(AiGatewayServer.hostTrusted("localhost:8123", "http://localhost:8123/app", "http://localhost:8123/"))
+    }
+
+    @Test
+    fun hostnameOfHostHeader_stripsPortAndBrackets() {
+        assertEquals("127.0.0.1", AiGatewayServer.hostnameOfHostHeader("127.0.0.1:8080"))
+        assertEquals("localhost", AiGatewayServer.hostnameOfHostHeader("LocalHost."))
+        assertEquals("::1", AiGatewayServer.hostnameOfHostHeader("[::1]:9000"))
+        assertNull(AiGatewayServer.hostnameOfHostHeader("[::1"))
+        assertNull(AiGatewayServer.hostnameOfHostHeader("a b"))
+        assertNull(AiGatewayServer.hostnameOfHostHeader("[::1]x"))
+    }
 }

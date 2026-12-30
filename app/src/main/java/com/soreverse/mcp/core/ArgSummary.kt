@@ -40,13 +40,13 @@ internal object ArgSummary {
             val raw = runCatching { args.opt(k)?.toString().orEmpty() }.getOrDefault("")
             // 换行/制表会把一行摘要撑成多行，压成空格
             val flat = raw.replace('\n', ' ').replace('\r', ' ').replace('\t', ' ')
-            val shown = if (isSensitiveKey(k)) "***" else if (flat.length > VALUE_MAX) flat.take(VALUE_MAX) + "…" else flat
+            val shown = if (isSensitiveKey(k)) "***" else if (flat.length > VALUE_MAX) flat.safeTake(VALUE_MAX) + "…" else flat
             sb.append(k).append('=').append(shown)
             if (sb.length >= maxTotal) {
                 sb.append(" …")
                 break
             }
         }
-        return sb.toString().take(maxTotal)
+        return sb.toString().safeTake(maxTotal)
     }
 }

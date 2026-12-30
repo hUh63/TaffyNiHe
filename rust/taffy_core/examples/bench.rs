@@ -4,7 +4,7 @@
 //! 在 Android 上以「同样算法、同样数据」横向对比，量级一致）。
 
 use std::time::Instant;
-use taffy_core::{bytesearch, crc32, hex, hexdump, jsonfmt, needles, strdecrypt, toolname, vscript};
+use taffy_core::{bytesearch, crc32, hex, hexdump, jsonfmt, linediff, needles, strdecrypt, toolname, vscript};
 
 fn main() {
     // 10 MiB pseudo-random 数据（模拟一份 libxxx.so）
@@ -309,5 +309,43 @@ fn main() {
         hlen / 1024,
         secs * 1000.0,
         mbps(hlen, secs)
+    );
+
+    // --- 编辑器行级差异标记（EditorDiffMarks.diff）
+    // 场景 A（最常见）：5950 行（约 218 KiB），中段改 10 行 → 前缀/后缀裁剪后中段只剩 10 行
+    let old_doc: String = (0..5950).map(|i| format!("int item_{:04} = compute({}, {});\n", i, i, i * 7)).collect();
+    let mut lines: Vec<String> = old_doc.split('\n').map(|s| s.to_string()).collect();
+    for i in 2000..2010 {
+        lines[i] = format!("long item_{:04} = compute({}, {});", i, i, i * 7);
+    }
+    let new_doc = lines.join("\n");
+    let t = Instant::now();
+    let mut marks = 0usize;
+    for _ in 0..50 {
+        marks = linediff::diff(&old_doc, &new_doc, 6000).map(|v| v.len() / 2).unwrap_or(0);
+    }
+    let secs = t.elapsed().as_secs_f64() / 50.0;
+    println!(
+        "linediff 5950 lines window-edit ({} KiB): {:.3} ms  marks={}",
+        old_doc.len() / 1024,
+        secs * 1000.0,
+        marks
+    );
+    // 场景 B（最坏）：首尾各改一处 → 中段覆盖整篇（仍只切行不分配行字符串）
+    let mut lines2: Vec<String> = old_doc.split('\n').map(|s| s.to_string()).collect();
+    lines2[5] = "// top edit".to_string();
+    let n = lines2.len();
+    lines2[n - 3] = "// bottom edit".to_string();
+    let new2 = lines2.join("\n");
+    let t = Instant::now();
+    let mut marks2 = 0usize;
+    for _ in 0..50 {
+        marks2 = linediff::diff(&old_doc, &new2, 6000).map(|v| v.len() / 2).unwrap_or(0);
+    }
+    let secs2 = t.elapsed().as_secs_f64() / 50.0;
+    println!(
+        "linediff 5950 lines wide-edit: {:.3} ms  marks={}",
+        secs2 * 1000.0,
+        marks2
     );
 }

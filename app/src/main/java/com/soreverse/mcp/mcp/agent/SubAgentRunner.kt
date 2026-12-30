@@ -1,4 +1,5 @@
 package com.soreverse.mcp.mcp.agent
+import com.soreverse.mcp.core.safeTake
 
 import com.soreverse.mcp.core.AppLog
 import com.soreverse.mcp.core.RikkaAgentEngine
@@ -136,10 +137,11 @@ internal class SubAgentRunner(
                     }
                 }
             }
+        } catch (e: TimeoutCancellationException) {
+            // 必须在 CancellationException 之前：它是其子类，原来排在后面永远不可达
+            null
         } catch (e: CancellationException) {
             throw e
-        } catch (e: TimeoutCancellationException) {
-            null
         } catch (e: Throwable) {
             AppLog.e("agent[$runId/${node.id}] run failed", e)
             onEvent(AgentEvent.NodeFinished(node.id, "failed", System.currentTimeMillis() - started))
@@ -191,10 +193,10 @@ internal class SubAgentRunner(
                         }
                     }
                 }
-            } catch (e: CancellationException) {
-                throw e
             } catch (e: TimeoutCancellationException) {
                 null
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 AppLog.w("agent[$runId/${node.id}] wrap-up failed: ${e.message}")
                 null
@@ -307,7 +309,7 @@ internal class SubAgentRunner(
                     appendLine("### ${r.role} · ${r.nodeId} (${r.status})")
                     if (r.task.isNotBlank()) appendLine("任务：${r.task}")
                     val body = r.text.trim()
-                    appendLine(if (body.length > 1200) body.take(1200) + "…" else body)
+                    appendLine(if (body.length > 1200) body.safeTake(1200) + "…" else body)
                     if (r.evidence.isNotEmpty()) {
                         appendLine("证据：")
                         r.evidence.take(12).forEach { e ->

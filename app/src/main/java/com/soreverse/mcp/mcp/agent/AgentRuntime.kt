@@ -107,6 +107,7 @@ internal object AgentRuntime {
                     snapshot.optString("workspaceId"),
                     snapshot.optLong("startedAt"),
                     snapshot,
+                    roles = roles,
                 )
                 throw e
             } catch (e: Throwable) {
@@ -217,6 +218,7 @@ internal object AgentRuntime {
                     snapshot.optString("workspaceId"),
                     snapshot.optLong("startedAt"),
                     snapshot,
+                    plannedNodes = AgentRecordCodec.decodePlan(saved),
                 )
                 throw e
             } catch (e: Throwable) {
@@ -319,7 +321,11 @@ internal object AgentRuntime {
     /** 进行中 + 已落盘的运行合并列表（最新在前）。 */
     fun list(ctx: ToolContext, limit: Int): JSONArray {
         val out = JSONArray()
+        // applyEvent 在 synchronized(snapshot) 内改 nodes/notes；原来这里无锁直接读正在被写的
+        // 可变 JSONObject → 脏条目（goal 空 / startedAt 0），极端并发会抛 ConcurrentModificationException。
         live.values
+            .map { s -> synchronized(s) { runCatching { JSONObject(s.toString()) }.getOrNull() } }
+            .filterNotNull()
             .sortedByDescending { it.optLong("startedAt") }
             .forEach { s ->
                 out.put(

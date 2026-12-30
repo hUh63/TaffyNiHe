@@ -376,7 +376,7 @@ class VirtualDisplayFloatService : Service() {
                     var nullPolls = 0
                     var gone = false
                     while (alive.get() && !paused.get() && polls < 30) {
-                        val f = VirtualDisplay.liveFrame(app, pkg)
+                        val f = VirtualDisplay.liveFrame(app, pkg, md5Key = "livef")
                         val s = f?.shot
                         if (f == null) {
                             nullPolls++

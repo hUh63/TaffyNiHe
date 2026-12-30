@@ -110,6 +110,8 @@ class McpHttpServer(private val context: Context, private val port: Int, private
     override val coroutineContext: CoroutineContext
         get() = scopeJob + Dispatchers.Default
     private val startedAt = System.currentTimeMillis()
+    /** 工具 worker 线程名：callToolWithPolicy 据它判断「是否已在 worker 内」（重入直接同步执行，见该函数）。 */
+    private val TOOL_WORKER_NAME = "mcp-tool-worker"
     private var engine: EmbeddedServer<*, *>? = null
     // heavy 许可统一由进程级 HeavyGate 管理（脚本内调用也走它），这里不再持有本地闸门
 
@@ -127,7 +129,7 @@ class McpHttpServer(private val context: Context, private val port: Int, private
     private fun newToolExecutor() = java.util.concurrent.ThreadPoolExecutor(
         8, 48, 60L, TimeUnit.SECONDS,
         java.util.concurrent.LinkedBlockingQueue<Runnable>(256),
-        { r -> Thread(r).apply { isDaemon = true; name = "mcp-tool-worker" } },
+        { r -> Thread(r).apply { isDaemon = true; name = TOOL_WORKER_NAME } },
         java.util.concurrent.ThreadPoolExecutor.AbortPolicy()
     ).apply { allowCoreThreadTimeOut(true) }
 
@@ -475,11 +477,22 @@ class McpHttpServer(private val context: Context, private val port: Int, private
             return
         }
 
-        // v2.1.0: Session management - create or validate session
+        // 会话只对「initialize 请求」或「已登记会话的后续请求」登记/续期：
+        // 旧实现每个 POST 都把请求头里的任意字符串登记成会话 —— 512 条伪造 key 就能灌满会话表，
+        // touchSession 的按创建时间淘汰会把真实的 SSE 会话挤掉；无会话头的匿名请求同样会白建一条。
+        // 响应头只对有效会话回写（MCP 协议只要求 initialize 响应带 Mcp-Session-Id）。
         val existingSessionId = call.request.header("Mcp-Session-Id")
-        val sessionId = existingSessionId ?: UUID.randomUUID().toString()
-        touchSession(sessionId, System.currentTimeMillis())
-        call.response.headers.append("Mcp-Session-Id", sessionId)
+        val knownSession = existingSessionId != null && sessions.containsKey(existingSessionId)
+        val bodyMethod = runCatching { JSONObject(body).optString("method") }.getOrDefault("")
+        val sessionId: String? = when {
+            knownSession -> existingSessionId
+            bodyMethod == "initialize" -> existingSessionId ?: UUID.randomUUID().toString()
+            else -> null
+        }
+        if (sessionId != null) {
+            touchSession(sessionId, System.currentTimeMillis())
+            call.response.headers.append("Mcp-Session-Id", sessionId)
+        }
 
         val methods = linkedSetOf<String>()
         val response = dispatchBody(body, methods)
@@ -571,11 +584,8 @@ class McpHttpServer(private val context: Context, private val port: Int, private
             )
 
     /** 截断到 [n] 个字符，但若切点落在代理对中间就少切一个（否则末字符是孤立高位代理，UTF-8 写出变乱码）。 */
-    private fun safeTake(s: String, n: Int): String {
-        if (n <= 0) return ""
-        if (s.length <= n) return s
-        return if (s[n - 1].isHighSurrogate()) s.substring(0, n - 1) else s.substring(0, n)
-    }
+    // 与 core.safeTake 同一实现（提到 core 供 ArgSummary/Agent 等热路径共用）
+    private fun safeTake(s: String, n: Int): String = com.soreverse.mcp.core.safeTake(s, n)
 
     // 同样全静态：GET / 与 /.well-known/mcp 每次都 toString 一遍没必要
     private val serverDiscoveryText: String by lazy { serverDiscovery().toString() }
@@ -758,7 +768,7 @@ $historyRows
         // reject the stream with an "initialized notification" protocol error.
         // We signal "no response" with NoResponse and let the caller answer 202.
         methods?.add(method)
-        val isNotification = !req.has("id") || method.startsWith("notifications/")
+        val isNotification = !req.has("id")
         if (isNotification) return NoResponse
         val params = req.optJSONObject("params") ?: JSONObject()
         // 客户端通过 initialize 消息携带 client 协议版本（params.protocolVersion 优先）；
@@ -903,6 +913,23 @@ $historyRows
             busy.getJSONObject("error").put("retrySameArguments", true).put("retryAfterMillis", 750)
             busy.put("nextActions", JSONArray(listOf("Retry the exact same tool call after a short delay.")))
             return busy
+        }
+        // 重入：工具 worker 自己又会调 callToolWithPolicy（taffy_unified / taffy_meta_info batch）。
+        // 向同一个池 submit 再 future.get() 会自己锁死自己：LinkedBlockingQueue 未满时线程池只保持
+        // corePoolSize(8) 个线程，8 个并发嵌套调用就能让所有 core 线程阻塞在自己的嵌套任务上，
+        // 队列里的嵌套任务永远没线程执行 → 整个服务卡到超时（默认 600s）。
+        // 已在工具 worker 线程上时直接同步执行，许可/统计语义与异步分支一致。
+        if (Thread.currentThread().name.startsWith(TOOL_WORKER_NAME)) {
+            val startedAt = System.currentTimeMillis()
+            var failed = true
+            return try {
+                val r = callToolPayload(name, args)
+                failed = r.has("error")
+                r
+            } finally {
+                ToolPerf.record(name, System.currentTimeMillis() - startedAt, failed)
+                if (heavy) HeavyGate.release(heavyHandle)
+            }
         }
         // 服务级调用超时：卡死的工具不再永久占用工作线程（超时后底层线程被
         // interrupt 标记，IO 收尾可能仍在后台进行，结果丢弃）。
@@ -1719,8 +1746,8 @@ $historyRows
         return tools()
     }
 
-    @Volatile private var unifiedCacheKey: String? = null
-    @Volatile private var unifiedCacheValue: JSONObject? = null
+    // 键 + 值一起原子发布（两字段分开写会撕裂：读到「旧 value + 新 key」→ 刚禁用/收窄的工具仍在清单里）
+    @Volatile private var unifiedCache: Pair<String, JSONObject>? = null
 
     /** 统一工具描述：tool 参数填目标工具名（内置 taffy_* 或桥接 MCP{n}_*），arguments 为目标工具参数。 */
 
@@ -1734,7 +1761,7 @@ $historyRows
         // 统一模式的描述里内嵌整份工具清单，字符串很大：配置不变时没必要每个请求都重建。
         // 缓存键用桥接指纹（不复制 ToolDef），命中时连 mergedTools() 都不用跑。
         val key = "${settings.disabledTools}|${settings.virtualDisplayEnabled}|$advCats|$advNames|${settings.leanTools}|${apkBridge.mergedSignature()}"
-        unifiedCacheValue?.takeIf { unifiedCacheKey == key }?.let { return it }
+        unifiedCache?.takeIf { it.first == key }?.second?.let { return it }
         val mergedNames = apkBridge.mergedTools().map { it.name }
         val allNames = mutableListOf<String>()
         // 描述里的清单与 tools/list 用同一套收窄规则（禁用/lean/分类），否则
@@ -1759,8 +1786,7 @@ $historyRows
                     .put("tool", JSONObject().put("type", "string").put("description", "目标工具名，如 taffy_so_open 或 MCP2_read_file"))
                     .put("arguments", JSONObject().put("type", "object").put("description", "目标工具的参数对象")))
                 .put("required", JSONArray(listOf("tool"))))
-        unifiedCacheKey = key
-        unifiedCacheValue = descriptor
+        unifiedCache = key to descriptor
         return descriptor
     }
 

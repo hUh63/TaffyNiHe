@@ -15,6 +15,7 @@ rust/
     src/entropy.rs      Shannon 熵 / 分段熵
     src/hexdump.rs      hex dump 文本（%08x 偏移 + 16 字节 hex + ASCII，逐字节查表）
     src/hex.rs          十六进制编解码（小写、容错解码、大写空格串）
+    src/linediff.rs     编辑器行级差异标记（前缀/后缀裁剪 + 中段配对，零分配切行）
     src/jsonfmt.rs        JSON 校验 + 美化（2 空格缩进、深度上限 128、单遍解析）
     src/needles.rs      多关键字出现次数（首字节/两字节掩码 + 单遍扫描）
     src/strdecrypt.rs   字符串解密 1280 个单字节候选的评分 / 闸门 / 排序

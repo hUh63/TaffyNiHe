@@ -1,4 +1,5 @@
 package com.soreverse.mcp.mcp.agent
+import com.soreverse.mcp.core.safeTake
 
 import com.soreverse.mcp.core.AiEngineFactory
 import com.soreverse.mcp.core.AppLog
@@ -134,7 +135,7 @@ internal object AgentKernel {
 
 
     private fun truncate(text: String, limit: Int): String =
-        if (limit <= 0 || text.length <= limit) text else text.take(limit) + "…[truncated ${text.length - limit} chars]"
+        if (limit <= 0 || text.length <= limit) text else text.safeTake(limit) + "…[truncated ${text.length - limit} chars]"
 
     /**
      * 把白名单里的工具包成 [RikkaTool]。
@@ -173,7 +174,7 @@ internal object AgentKernel {
                         onEvent(AgentEvent.ToolCalled(nodeId, name, false))
                         truncate(denied.toString(), limit)
                     } else {
-                        AppLog.i("agent[$nodeId] tool $name args=${effective.toString().take(400)}")
+                        AppLog.i("agent[$nodeId] tool $name args=${effective.toString().safeTake(400)}")
                         // heavy 闸门同样共用：子代理并发调重工具必须排队，否则两个 native 引擎状态互踩
                         val heavy = name in ToolCatalog.heavyNames
                         val lease = if (heavy) HeavyGate.acquire(60_000, 60L * 60L * 1000L) else 0L

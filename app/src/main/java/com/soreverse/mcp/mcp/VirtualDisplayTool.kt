@@ -511,7 +511,9 @@ object VirtualDisplayTool {
             if (r.optBoolean("ok", false)) return r
             if (action in noCrashShotActions) return r
             runCatching {
-                VirtualDisplay.shot(ctx.context, "", force = true)?.shot?.let {
+                // 独立 md5 命名空间 "crash"：原来用默认空间 + force=1，会把 last-<d>.md5 刷成当前画面，
+                // 紧接着脚本下一步 shot / MCP action=shot（不带 force）在画面没变时恒回 UNCHANGED 拿不到图。
+                VirtualDisplay.shot(ctx.context, "", force = true, md5Key = "crash")?.shot?.let {
                     r.put("shot", shotJson(it, false))
                 }
             }

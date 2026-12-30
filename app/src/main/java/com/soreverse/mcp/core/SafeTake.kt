@@ -6,12 +6,10 @@ package com.soreverse.mcp.core
  * 或 U+FFFD（日志里看着像乱码，JSON 里还可能是非法字符）。
  *
  * 截断点落在高位代理（即第 n 个字符是代理对的上半）时少留一个字符。
+ * 用法：`"…".safeTake(n)`（只导出扩展形式：同名的顶层函数与扩展在 JVM 上签名相同会冲突）。
  */
-internal fun safeTake(s: String, n: Int): String {
+internal fun String.safeTake(n: Int): String {
     if (n <= 0) return ""
-    if (s.length <= n) return s
-    return if (s[n - 1].isHighSurrogate()) s.substring(0, n - 1) else s.substring(0, n)
+    if (length <= n) return this
+    return if (this[n - 1].isHighSurrogate()) substring(0, n - 1) else substring(0, n)
 }
-
-/** 扩展形式：`"…".safeTake(n)`。 */
-internal fun String.safeTake(n: Int): String = safeTake(this, n)

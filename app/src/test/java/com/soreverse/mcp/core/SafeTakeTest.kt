@@ -9,19 +9,19 @@ class SafeTakeTest {
     @Test
     fun surrogatePairIsNeverSplit() {
         // "😀" 是两个 char；n=1 落在高位代理上 → 少留一个字符
-        assertEquals("", safeTake("😀", 1))
-        assertEquals("a", safeTake("a😀", 2))
-        assertEquals("a😀", safeTake("a😀", 3))
+        assertEquals("", "😀".safeTake(1))
+        assertEquals("a", "a😀".safeTake(2))
+        assertEquals("a😀", "a😀".safeTake(3))
         assertEquals("a😀", "a😀".safeTake(3))
     }
 
     @Test
     fun edgeCases() {
-        assertEquals("", safeTake("abc", 0))
-        assertEquals("", safeTake("abc", -5))
-        assertEquals("abc", safeTake("abc", 10))
-        assertEquals("ab", safeTake("abcdef", 2))
+        assertEquals("", "abc".safeTake(0))
+        assertEquals("", "abc".safeTake(-5))
+        assertEquals("abc", "abc".safeTake(10))
+        assertEquals("ab", "abcdef".safeTake(2))
         // 普通 BMP 字符照常切
-        assertEquals("中文", safeTake("中文测试", 2))
+        assertEquals("中文", "中文测试".safeTake(2))
     }
 }

@@ -15,6 +15,7 @@ import com.soreverse.mcp.core.bool
 import com.soreverse.mcp.core.err
 import com.soreverse.mcp.core.obj
 import com.soreverse.mcp.core.ok
+import com.soreverse.mcp.core.safeTake
 import com.soreverse.mcp.core.str
 import com.soreverse.mcp.core.ToolStats
 import com.soreverse.mcp.nativecore.NativeEngine
@@ -557,7 +558,7 @@ class McpHttpServer(private val context: Context, private val port: Int, private
             }
             return out.toString()
         }
-        val obj = runCatching { JSONObject(text) }.getOrNull() ?: return safeTake(text, cap)
+        val obj = runCatching { JSONObject(text) }.getOrNull() ?: return text.safeTake(cap)
         return spilledEnvelope(obj.opt("id"), note, savedPath, text.length, cap).toString()
     }
 
@@ -584,8 +585,6 @@ class McpHttpServer(private val context: Context, private val port: Int, private
             )
 
     /** 截断到 [n] 个字符，但若切点落在代理对中间就少切一个（否则末字符是孤立高位代理，UTF-8 写出变乱码）。 */
-    // 与 core.safeTake 同一实现（提到 core 供 ArgSummary/Agent 等热路径共用）
-    private fun safeTake(s: String, n: Int): String = com.soreverse.mcp.core.safeTake(s, n)
 
     // 同样全静态：GET / 与 /.well-known/mcp 每次都 toString 一遍没必要
     private val serverDiscoveryText: String by lazy { serverDiscovery().toString() }
@@ -1184,7 +1183,7 @@ $historyRows
                     if (savedPath != null) "完整结果已落盘：用 taffy_file（action=read）传入 path=" + savedPath + " 读取；也可缩小查询范围（limit/offset/filter）"
                     else "落盘失败，仅返回预览",
                 )
-                .put("preview", safeTake(payloadText, cap))
+                .put("preview", payloadText.safeTake(cap))
                 .toString()
         } else payloadText
         return JSONObject()
